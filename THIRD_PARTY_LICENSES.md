@@ -2,7 +2,7 @@
 
 ## Lucide (icônes de l'interface)
 
-Les tracés SVG de `ICONS` dans `ui/js/core/util.js` proviennent de [Lucide](https://lucide.dev), sous licence ISC.
+Les tracés des icônes (`src/icons.rs`) proviennent de [Lucide](https://lucide.dev), sous licence ISC.
 
 ISC License
 

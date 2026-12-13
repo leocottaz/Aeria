@@ -1,0 +1,115 @@
+//! Captures hors écran, pour vérifier le rendu (`tools/shot.py`, option `shot` de Cargo).
+//! Chaque image est écrite en BGRA prémultiplié : `<nom>_<largeur>x<hauteur>.raw`.
+
+use crate::gfx::{Canvas, Surface};
+use crate::ui::{Act, State, Tab, Ui, BAR_H, INSET};
+use crate::{appnotifs, lyrics, media, model::Model, store::Store};
+use std::time::Instant;
+
+const SCALE: f32 = 1.25;
+
+pub fn run(dir: &str) {
+    std::fs::create_dir_all(dir).expect("dossier de sortie");
+    let mut ui = Ui::new(Model::load(Store::open()));
+    let panel_h = ui.m.settings.panel_h;
+    let mut cv = Canvas::new(SCALE).expect("Direct2D");
+    ui.tick(0.0);
+    ui.measure_mini(&mut cv);
+    let first = ui.m.notes_by_recent().first().map(|&i| ui.m.notes[i]["id"].as_str().unwrap_or("").to_string());
+    let note = |a: Act| if first.is_some() { vec![a] } else { vec![] };
+    let shots = [
+        ("bar", State::Bar, Tab::Today, vec![]),
+        ("today", State::Panel, Tab::Today, vec![]),
+        ("todo", State::Panel, Tab::Todo, vec![]),
+        ("reminders", State::Panel, Tab::Reminders, vec![]),
+        ("timer", State::Panel, Tab::Timer, vec![]),
+        ("set-look", State::Panel, Tab::Settings, vec![Act::Page(1)]),
+        ("set-open", State::Panel, Tab::Settings, vec![Act::Page(2)]),
+        ("set-system", State::Panel, Tab::Settings, vec![Act::Page(6)]),
+        ("notes", State::Panel, Tab::Notes, vec![]),
+        ("note", State::Panel, Tab::Notes, note(Act::NoteOpen(first.clone().unwrap_or_default()))),
+        ("note-themes", State::Panel, Tab::Notes, note(Act::NoteThemes)),
+        ("set-music", State::Panel, Tab::Settings, vec![Act::Page(3)]),
+        ("chat", State::Panel, Tab::Chat, vec![]),
+        ("set-aeria", State::Panel, Tab::Settings, vec![Act::Page(0)]),
+        ("set-aeria-api", State::Panel, Tab::Settings, vec![Act::Page(0), Act::Set("backend", "api")]),
+        ("set-aeria-free", State::Panel, Tab::Settings, vec![Act::Page(0), Act::Set("category", "free"), Act::Adv(1)]),
+        ("set-modes", State::Panel, Tab::Settings, vec![Act::Page(5)]),
+        ("set-voice", State::Panel, Tab::Settings, vec![Act::Page(4)]),
+        ("upd-banner", State::Panel, Tab::Settings, vec![Act::Page(6)]),
+        ("upd-busy", State::Panel, Tab::Today, vec![]),
+        ("upd-notes", State::Panel, Tab::Today, vec![]),
+        ("listen", State::Listen, Tab::Today, vec![]),
+        ("listen-said", State::Listen, Tab::Today, vec![]),
+        ("listen-answer", State::Listen, Tab::Today, vec![]),
+        ("mini", State::Mini, Tab::Today, vec![]),
+        ("peek", State::Peek, Tab::Today, vec![]),
+    ];
+    let w = (ui.full_w() * SCALE).round() as i32;
+    let h = ((INSET + BAR_H + panel_h + 10.0) * SCALE).round() as i32;
+    let s = Surface::new(w, h).expect("bitmap");
+    let mut now = 100_000.0;
+    // Les mêmes écrans avec une musique, des paroles et une notification inventées.
+    let playing = [
+        ("np-bar", State::Bar, Tab::Today, vec![]),
+        ("np-card", State::Music, Tab::Today, vec![]),
+        ("np-today", State::Panel, Tab::Today, vec![]),
+        ("np-music", State::Panel, Tab::Music, vec![]),
+        ("np-alone", State::Panel, Tab::Music, vec![Act::LyricsOpen]),
+        ("np-loading", State::Panel, Tab::Music, vec![Act::LyricsOpen]),
+        ("np-missing", State::Panel, Tab::Music, vec![]),
+        ("np-look", State::Panel, Tab::Settings, vec![Act::Page(1)]),
+        ("np-mini", State::Mini, Tab::Today, vec![]),
+        ("np-note", State::Mini, Tab::Today, vec![]),
+    ];
+    let silent = ("music-none", State::Panel, Tab::Music, vec![]);
+    for (name, state, tab, acts) in shots.into_iter().chain([silent]).chain(playing) {
+        match name {
+            "np-bar" => {
+                let t = media::demo_track(1);
+                ui.got_track(Some(t.clone()), Some(Some(Box::new(media::demo_art(0)))), now);
+                ui.got_lyrics(&t.key(), lyrics::demo());
+            }
+            "set-aeria" => ui.chat_news(now, |c, _| c.claude_found(true, "2.4.1 (Claude Code)".into())),
+            "set-voice" => ui.voice_news(now, crate::voice::Msg { state: "downloading", pct: Some(42), model: "small", ..Default::default() }),
+            "upd-banner" => ui.update_demo(None, false),
+            "upd-busy" => ui.update_demo(Some(crate::updater::Step::Downloading(42)), false),
+            "upd-notes" => ui.update_demo(None, true),
+            "listen" => {
+                ui.pill_reset();
+                ui.voice_news(now, crate::voice::Msg { state: "awake", ..Default::default() });
+            }
+            "listen-said" => {
+                ui.voice_news(now, crate::voice::Msg { state: "partial", text: "Mets un minuteur de dix minutes pour les pâtes".into(), ..Default::default() })
+            }
+            "listen-answer" => ui.pill_demo("Quelle heure est-il ?", "Il est **17 h 46**. Tu as encore un rappel à 18 h : *appeler Camille*."),
+            "np-loading" => ui.got_lyrics(&media::demo_track(1).key(), lyrics::Lyrics::Loading),
+            "np-missing" => ui.got_lyrics(&media::demo_track(1).key(), lyrics::Lyrics::Missing),
+            "np-mini" => ui.got_lyrics(&media::demo_track(1).key(), lyrics::demo()),
+            "np-note" => {
+                ui.m.set("appNotifs", true);
+                ui.set_state(State::Mini, now);
+                ui.got_note(appnotifs::demo_note(), now);
+            }
+            _ => {}
+        }
+        ui.measure_mini(&mut cv);
+        ui.measure_card(&mut cv);
+        ui.open_tab(tab);
+        ui.set_state(state, now);
+        acts.into_iter().for_each(|a| ui.act(a));
+        // Plusieurs images, pour que les transitions arrivent au bout ; la dernière est chronométrée.
+        let mut ms = 0.0;
+        for _ in 0..12 {
+            let t = Instant::now();
+            cv.begin(&s, &crate::gfx::Px { left: 0, top: 0, right: w, bottom: h }).expect("begin");
+            ui.draw(&mut cv, 0.0, 0.0, now);
+            cv.end().expect("end");
+            ms = t.elapsed().as_secs_f64() * 1000.0;
+            now += 150.0;
+        }
+        std::fs::write(format!("{dir}/{name}_{}x{h}.raw", s.w), s.pixels()).expect("écriture");
+        println!("{name} : {ms:.1} ms par image");
+    }
+}
+

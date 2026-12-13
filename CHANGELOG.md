@@ -1,0 +1,23 @@
+# Nouveautés
+
+Notes de chaque version, de la plus récente à la plus ancienne. À la publication d'un tag `vX.Y.Z`, la section
+`## X.Y.Z` devient le texte de la release GitHub, et l'écran « Nouveautés » d'Aeria en affiche les lignes `- …`
+(une ligne = une nouveauté, en texte simple). Un tag de test `vX.Y.Z-devN` prend la section `## X.Y.Z-devN` si elle
+existe, sinon celle de `## X.Y.Z`.
+
+Les versions 1.4.0 et précédentes (version C++) : voir les
+[releases GitHub](https://github.com/leocottaz/Aeria/releases).
+
+## 2.0.0
+
+- Aeria a été entièrement réécrite en Rust : elle n'utilise plus WebView2 et consomme beaucoup moins de mémoire :
+
+|  | Avant | Maintenant |
+| --- | --- | --- |
+| CPU | ~10-15% | **~5%** |
+| RAM | ~130-350 Mo | **~20 Mo** |
+
+*Vos paramètres sont restés les mêmes et ont été migrés vers la nouvelle version Rust*
+
+- Une nouvelle option « Accepter les versions de développement » (Réglages › Système) permet de recevoir les préversions de test.
+- Linux : Aeria est disponible en paquet .deb et en archive.

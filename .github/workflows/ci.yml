@@ -8,13 +8,10 @@ on:
 jobs:
   windows:
     runs-on: windows-latest
-    defaults:
-      run:
-        shell: msys2 {0}
     steps:
       - uses: actions/checkout@v4
         with:
-          submodules: true
+          submodules: true # third_party/whisper.cpp (voix)
       - uses: msys2/setup-msys2@v2
         with:
           msystem: MINGW64
@@ -23,10 +20,16 @@ jobs:
             mingw-w64-x86_64-gcc
             mingw-w64-x86_64-cmake
             mingw-w64-x86_64-ninja
-      - name: Compiler
+            mingw-w64-x86_64-binutils
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
+      - name: Compiler et tester
+        shell: pwsh
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build build
+          $env:PATH = "${{ runner.temp }}\msys64\mingw64\bin;$env:PATH"
+          cargo test --target x86_64-pc-windows-gnu
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   linux:
     runs-on: ubuntu-24.04
@@ -35,8 +38,7 @@ jobs:
         with:
           submodules: true
       - name: Dépendances
-        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev libcurl4-openssl-dev libx11-dev
-      - name: Compiler
-        run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build build
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build pkg-config libgtk-3-dev libcurl4-openssl-dev libx11-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Compiler et tester
+        run: cargo test

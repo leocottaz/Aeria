@@ -1,10 +1,11 @@
-; Installateur Windows d'Aeria (Inno Setup 6).
+; Installateur Windows d'Aeria (Inno Setup 6). Construit par tools/package.ps1 :
 ;
-;   cmake --install build --prefix stage
 ;   ISCC /DAppVersion=0.1.0 /DStageDir=..\..\stage /DOutDir=..\..\dist aeria.iss
 ;
-; StageDir = le dossier produit par `cmake --install` : Aeria.exe, ui\, WebView2Loader.dll,
-; libwinpthread-1.dll. Installation par utilisateur, sans droits administrateur.
+; StageDir ne contient qu'Aeria.exe. Même AppId et même nom de fichier que l'installateur de l'ancienne version
+; C++/WebView2 (jusqu'à la v1.4.0, branche `cpp`) : une copie C++ installée se met à jour vers celle-ci par son
+; updater, et ce Setup retire les fichiers de l'ancienne version (voir [InstallDelete]).
+; Installation par utilisateur, sans droits administrateur.
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
@@ -37,7 +38,7 @@ OutputBaseFilename=Aeria-v{#AppVersion}-windows-x64-setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
-SetupIconFile=..\..\src\app\aeria.ico
+SetupIconFile=..\..\assets\aeria.ico
 UninstallDisplayName={#AppName}
 UninstallDisplayIcon={app}\{#AppExe}
 ; Le dock tourne en arrière-plan : on l'arrête nous-mêmes (voir StopInstalledDock), et seulement la copie
@@ -53,22 +54,28 @@ Name: "desktopicon"; Description: "Créer un raccourci sur le Bureau"; Flags: un
 
 [Files]
 Source: "{#StageDir}\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#StageDir}\WebView2Loader.dll"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#StageDir}\libwinpthread-1.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
-Source: "{#StageDir}\ui\*"; DestDir: "{app}\ui"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[InstallDelete]
+; Fichiers de la version C++ (WebView2), inutiles à la version native.
+Type: filesandordirs; Name: "{app}\ui"
+Type: files; Name: "{app}\WebView2Loader.dll"
+Type: files; Name: "{app}\libwinpthread-1.dll"
+; Cache du navigateur WebView2 de la version C++ (plus de 100 Mo) : la version native n'en a pas l'usage.
+; Seulement ce sous-dossier : %LOCALAPPDATA%\Aeria garde cache\ et claude-chat\, utilisés par la version native.
+Type: filesandordirs; Name: "{localappdata}\Aeria\WebView2"
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
 
 [Registry]
-; Même valeur que le réglage « Lancer au démarrage » de l'application (src/app/autostart.cpp) :
+; Même valeur que le réglage « Lancer au démarrage » de l'application (src/platform.rs) :
 ; elle reste cochée/décochée dans les Réglages, et disparaît à la désinstallation.
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Aeria"; ValueData: """{app}\{#AppExe}"""; Flags: uninsdeletevalue; Tasks: autostart
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "Lancer {#AppName}"; Flags: nowait postinstall skipifsilent
-; Mise à jour automatique (features/updater.cpp) : l'application lance ce Setup avec /VERYSILENT /RELAUNCH=1,
+; Mise à jour automatique (src/updater.rs) : l'application lance ce Setup avec /VERYSILENT /RELAUNCH=1,
 ; et c'est lui qui la redémarre une fois les fichiers remplacés.
 Filename: "{app}\{#AppExe}"; Flags: nowait runasoriginaluser; Check: RelaunchRequested
 
@@ -122,5 +129,5 @@ begin
   end;
 end;
 
-// Les données de l'utilisateur (rappels, notes, clés API) sont conservées à la désinstallation :
-//   %APPDATA%\Aeria et %LOCALAPPDATA%\Aeria
+// Les données de l'utilisateur (rappels, notes, clés API, modèle vocal) sont conservées à la désinstallation :
+//   %APPDATA%\Aeria et %LOCALAPPDATA%\Aeria (le cache WebView2 de la version C++ est effacé à l'installation)

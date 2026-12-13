@@ -1,0 +1,320 @@
+[
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\cc.exe -DGGML_SCHED_MAX_COPIES=4 -D_CRT_SECURE_NO_WARNINGS -D_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR -D_XOPEN_SOURCE=600 -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/. -IC:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/ggml/src -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/../include -O3 -DNDEBUG -std=gnu11 -Wshadow -Wstrict-prototypes -Wpointer-arith -Wmissing-prototypes -Werror=implicit-int -Werror=implicit-function-declaration -Wall -Wextra -Wpedantic -Wcast-qual -Wno-unused-function -Wdouble-promotion -o ggml\\src\\CMakeFiles\\ggml-base.dir\\ggml.c.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\ggml\\src\\ggml.c",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/ggml.c",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/ggml/src/CMakeFiles/ggml-base.dir/ggml.c.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\c++.exe -DGGML_SCHED_MAX_COPIES=4 -D_CRT_SECURE_NO_WARNINGS -D_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR -D_XOPEN_SOURCE=600 -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/. -IC:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/ggml/src -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/../include -O3 -DNDEBUG -std=gnu++17 -Wmissing-declarations -Wmissing-noreturn -Wall -Wextra -Wpedantic -Wcast-qual -Wno-unused-function -Wno-array-bounds -Wextra-semi -o ggml\\src\\CMakeFiles\\ggml-base.dir\\ggml.cpp.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\ggml\\src\\ggml.cpp",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/ggml.cpp",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/ggml/src/CMakeFiles/ggml-base.dir/ggml.cpp.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\cc.exe -DGGML_SCHED_MAX_COPIES=4 -D_CRT_SECURE_NO_WARNINGS -D_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR -D_XOPEN_SOURCE=600 -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/. -IC:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/ggml/src -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/../include -O3 -DNDEBUG -std=gnu11 -Wshadow -Wstrict-prototypes -Wpointer-arith -Wmissing-prototypes -Werror=implicit-int -Werror=implicit-function-declaration -Wall -Wextra -Wpedantic -Wcast-qual -Wno-unused-function -Wdouble-promotion -o ggml\\src\\CMakeFiles\\ggml-base.dir\\ggml-alloc.c.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\ggml\\src\\ggml-alloc.c",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/ggml-alloc.c",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/ggml/src/CMakeFiles/ggml-base.dir/ggml-alloc.c.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\c++.exe -DGGML_SCHED_MAX_COPIES=4 -D_CRT_SECURE_NO_WARNINGS -D_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR -D_XOPEN_SOURCE=600 -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/. -IC:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/ggml/src -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/../include -O3 -DNDEBUG -std=gnu++17 -Wmissing-declarations -Wmissing-noreturn -Wall -Wextra -Wpedantic -Wcast-qual -Wno-unused-function -Wno-array-bounds -Wextra-semi -o ggml\\src\\CMakeFiles\\ggml-base.dir\\ggml-backend.cpp.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\ggml\\src\\ggml-backend.cpp",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/ggml-backend.cpp",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/ggml/src/CMakeFiles/ggml-base.dir/ggml-backend.cpp.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\c++.exe -DGGML_SCHED_MAX_COPIES=4 -D_CRT_SECURE_NO_WARNINGS -D_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR -D_XOPEN_SOURCE=600 -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/. -IC:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/ggml/src -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/../include -O3 -DNDEBUG -std=gnu++17 -Wmissing-declarations -Wmissing-noreturn -Wall -Wextra -Wpedantic -Wcast-qual -Wno-unused-function -Wno-array-bounds -Wextra-semi -o ggml\\src\\CMakeFiles\\ggml-base.dir\\ggml-backend-meta.cpp.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\ggml\\src\\ggml-backend-meta.cpp",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/ggml-backend-meta.cpp",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/ggml/src/CMakeFiles/ggml-base.dir/ggml-backend-meta.cpp.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\c++.exe -DGGML_SCHED_MAX_COPIES=4 -D_CRT_SECURE_NO_WARNINGS -D_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR -D_XOPEN_SOURCE=600 -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/. -IC:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/ggml/src -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/../include -O3 -DNDEBUG -std=gnu++17 -Wmissing-declarations -Wmissing-noreturn -Wall -Wextra -Wpedantic -Wcast-qual -Wno-unused-function -Wno-array-bounds -Wextra-semi -o ggml\\src\\CMakeFiles\\ggml-base.dir\\ggml-opt.cpp.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\ggml\\src\\ggml-opt.cpp",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/ggml-opt.cpp",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/ggml/src/CMakeFiles/ggml-base.dir/ggml-opt.cpp.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\c++.exe -DGGML_SCHED_MAX_COPIES=4 -D_CRT_SECURE_NO_WARNINGS -D_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR -D_XOPEN_SOURCE=600 -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/. -IC:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/ggml/src -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/../include -O3 -DNDEBUG -std=gnu++17 -Wmissing-declarations -Wmissing-noreturn -Wall -Wextra -Wpedantic -Wcast-qual -Wno-unused-function -Wno-array-bounds -Wextra-semi -o ggml\\src\\CMakeFiles\\ggml-base.dir\\ggml-threading.cpp.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\ggml\\src\\ggml-threading.cpp",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/ggml-threading.cpp",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/ggml/src/CMakeFiles/ggml-base.dir/ggml-threading.cpp.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\cc.exe -DGGML_SCHED_MAX_COPIES=4 -D_CRT_SECURE_NO_WARNINGS -D_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR -D_XOPEN_SOURCE=600 -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/. -IC:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/ggml/src -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/../include -O3 -DNDEBUG -std=gnu11 -Wshadow -Wstrict-prototypes -Wpointer-arith -Wmissing-prototypes -Werror=implicit-int -Werror=implicit-function-declaration -Wall -Wextra -Wpedantic -Wcast-qual -Wno-unused-function -Wdouble-promotion -o ggml\\src\\CMakeFiles\\ggml-base.dir\\ggml-quants.c.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\ggml\\src\\ggml-quants.c",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/ggml-quants.c",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/ggml/src/CMakeFiles/ggml-base.dir/ggml-quants.c.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\c++.exe -DGGML_SCHED_MAX_COPIES=4 -D_CRT_SECURE_NO_WARNINGS -D_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR -D_XOPEN_SOURCE=600 -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/. -IC:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/ggml/src -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/../include -O3 -DNDEBUG -std=gnu++17 -Wmissing-declarations -Wmissing-noreturn -Wall -Wextra -Wpedantic -Wcast-qual -Wno-unused-function -Wno-array-bounds -Wextra-semi -o ggml\\src\\CMakeFiles\\ggml-base.dir\\gguf.cpp.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\ggml\\src\\gguf.cpp",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/gguf.cpp",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/ggml/src/CMakeFiles/ggml-base.dir/gguf.cpp.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\c++.exe -DGGML_SCHED_MAX_COPIES=4 -DGGML_USE_CPU -D_CRT_SECURE_NO_WARNINGS -D_XOPEN_SOURCE=600 -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/../include -O3 -DNDEBUG -std=gnu++17 -Wmissing-declarations -Wmissing-noreturn -Wall -Wextra -Wpedantic -Wcast-qual -Wno-unused-function -Wno-array-bounds -Wextra-semi -o ggml\\src\\CMakeFiles\\ggml.dir\\ggml-backend-dl.cpp.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\ggml\\src\\ggml-backend-dl.cpp",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/ggml-backend-dl.cpp",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/ggml/src/CMakeFiles/ggml.dir/ggml-backend-dl.cpp.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\c++.exe -DGGML_SCHED_MAX_COPIES=4 -DGGML_USE_CPU -D_CRT_SECURE_NO_WARNINGS -D_XOPEN_SOURCE=600 -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/../include -O3 -DNDEBUG -std=gnu++17 -Wmissing-declarations -Wmissing-noreturn -Wall -Wextra -Wpedantic -Wcast-qual -Wno-unused-function -Wno-array-bounds -Wextra-semi -o ggml\\src\\CMakeFiles\\ggml.dir\\ggml-backend-reg.cpp.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\ggml\\src\\ggml-backend-reg.cpp",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/ggml-backend-reg.cpp",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/ggml/src/CMakeFiles/ggml.dir/ggml-backend-reg.cpp.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\cc.exe -DGGML_SCHED_MAX_COPIES=4 -DGGML_USE_CPU_REPACK -D_CRT_SECURE_NO_WARNINGS -D_XOPEN_SOURCE=600 -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/.. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/ggml-cpu -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/../include -O3 -DNDEBUG -std=gnu11 -Wshadow -Wstrict-prototypes -Wpointer-arith -Wmissing-prototypes -Werror=implicit-int -Werror=implicit-function-declaration -Wall -Wextra -Wpedantic -Wcast-qual -Wno-unused-function -Wdouble-promotion -march=native -o ggml\\src\\CMakeFiles\\ggml-cpu.dir\\ggml-cpu\\ggml-cpu.c.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\ggml\\src\\ggml-cpu\\ggml-cpu.c",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/ggml-cpu/ggml-cpu.c",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/ggml-cpu.c.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\c++.exe -DGGML_SCHED_MAX_COPIES=4 -DGGML_USE_CPU_REPACK -D_CRT_SECURE_NO_WARNINGS -D_XOPEN_SOURCE=600 -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/.. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/ggml-cpu -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/../include -O3 -DNDEBUG -std=gnu++17 -Wmissing-declarations -Wmissing-noreturn -Wall -Wextra -Wpedantic -Wcast-qual -Wno-unused-function -Wno-array-bounds -Wextra-semi -march=native -o ggml\\src\\CMakeFiles\\ggml-cpu.dir\\ggml-cpu\\ggml-cpu.cpp.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\ggml\\src\\ggml-cpu\\ggml-cpu.cpp",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/ggml-cpu/ggml-cpu.cpp",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/ggml-cpu.cpp.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\c++.exe -DGGML_SCHED_MAX_COPIES=4 -DGGML_USE_CPU_REPACK -D_CRT_SECURE_NO_WARNINGS -D_XOPEN_SOURCE=600 -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/.. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/ggml-cpu -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/../include -O3 -DNDEBUG -std=gnu++17 -Wmissing-declarations -Wmissing-noreturn -Wall -Wextra -Wpedantic -Wcast-qual -Wno-unused-function -Wno-array-bounds -Wextra-semi -march=native -o ggml\\src\\CMakeFiles\\ggml-cpu.dir\\ggml-cpu\\repack.cpp.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\ggml\\src\\ggml-cpu\\repack.cpp",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/ggml-cpu/repack.cpp",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/repack.cpp.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\c++.exe -DGGML_SCHED_MAX_COPIES=4 -DGGML_USE_CPU_REPACK -D_CRT_SECURE_NO_WARNINGS -D_XOPEN_SOURCE=600 -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/.. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/ggml-cpu -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/../include -O3 -DNDEBUG -std=gnu++17 -Wmissing-declarations -Wmissing-noreturn -Wall -Wextra -Wpedantic -Wcast-qual -Wno-unused-function -Wno-array-bounds -Wextra-semi -march=native -o ggml\\src\\CMakeFiles\\ggml-cpu.dir\\ggml-cpu\\hbm.cpp.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\ggml\\src\\ggml-cpu\\hbm.cpp",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/ggml-cpu/hbm.cpp",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/hbm.cpp.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\cc.exe -DGGML_SCHED_MAX_COPIES=4 -DGGML_USE_CPU_REPACK -D_CRT_SECURE_NO_WARNINGS -D_XOPEN_SOURCE=600 -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/.. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/ggml-cpu -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/../include -O3 -DNDEBUG -std=gnu11 -Wshadow -Wstrict-prototypes -Wpointer-arith -Wmissing-prototypes -Werror=implicit-int -Werror=implicit-function-declaration -Wall -Wextra -Wpedantic -Wcast-qual -Wno-unused-function -Wdouble-promotion -march=native -o ggml\\src\\CMakeFiles\\ggml-cpu.dir\\ggml-cpu\\quants.c.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\ggml\\src\\ggml-cpu\\quants.c",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/ggml-cpu/quants.c",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/quants.c.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\c++.exe -DGGML_SCHED_MAX_COPIES=4 -DGGML_USE_CPU_REPACK -D_CRT_SECURE_NO_WARNINGS -D_XOPEN_SOURCE=600 -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/.. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/ggml-cpu -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/../include -O3 -DNDEBUG -std=gnu++17 -Wmissing-declarations -Wmissing-noreturn -Wall -Wextra -Wpedantic -Wcast-qual -Wno-unused-function -Wno-array-bounds -Wextra-semi -march=native -o ggml\\src\\CMakeFiles\\ggml-cpu.dir\\ggml-cpu\\traits.cpp.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\ggml\\src\\ggml-cpu\\traits.cpp",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/ggml-cpu/traits.cpp",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/traits.cpp.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\c++.exe -DGGML_SCHED_MAX_COPIES=4 -DGGML_USE_CPU_REPACK -D_CRT_SECURE_NO_WARNINGS -D_XOPEN_SOURCE=600 -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/.. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/ggml-cpu -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/../include -O3 -DNDEBUG -std=gnu++17 -Wmissing-declarations -Wmissing-noreturn -Wall -Wextra -Wpedantic -Wcast-qual -Wno-unused-function -Wno-array-bounds -Wextra-semi -march=native -o ggml\\src\\CMakeFiles\\ggml-cpu.dir\\ggml-cpu\\amx\\amx.cpp.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\ggml\\src\\ggml-cpu\\amx\\amx.cpp",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/ggml-cpu/amx/amx.cpp",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/amx/amx.cpp.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\c++.exe -DGGML_SCHED_MAX_COPIES=4 -DGGML_USE_CPU_REPACK -D_CRT_SECURE_NO_WARNINGS -D_XOPEN_SOURCE=600 -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/.. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/ggml-cpu -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/../include -O3 -DNDEBUG -std=gnu++17 -Wmissing-declarations -Wmissing-noreturn -Wall -Wextra -Wpedantic -Wcast-qual -Wno-unused-function -Wno-array-bounds -Wextra-semi -march=native -o ggml\\src\\CMakeFiles\\ggml-cpu.dir\\ggml-cpu\\amx\\mmq.cpp.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\ggml\\src\\ggml-cpu\\amx\\mmq.cpp",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/ggml-cpu/amx/mmq.cpp",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/amx/mmq.cpp.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\c++.exe -DGGML_SCHED_MAX_COPIES=4 -DGGML_USE_CPU_REPACK -D_CRT_SECURE_NO_WARNINGS -D_XOPEN_SOURCE=600 -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/.. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/ggml-cpu -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/../include -O3 -DNDEBUG -std=gnu++17 -Wmissing-declarations -Wmissing-noreturn -Wall -Wextra -Wpedantic -Wcast-qual -Wno-unused-function -Wno-array-bounds -Wextra-semi -march=native -o ggml\\src\\CMakeFiles\\ggml-cpu.dir\\ggml-cpu\\tiled\\tiled.cpp.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\ggml\\src\\ggml-cpu\\tiled\\tiled.cpp",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/ggml-cpu/tiled/tiled.cpp",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/tiled/tiled.cpp.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\c++.exe -DGGML_SCHED_MAX_COPIES=4 -DGGML_USE_CPU_REPACK -D_CRT_SECURE_NO_WARNINGS -D_XOPEN_SOURCE=600 -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/.. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/ggml-cpu -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/../include -O3 -DNDEBUG -std=gnu++17 -Wmissing-declarations -Wmissing-noreturn -Wall -Wextra -Wpedantic -Wcast-qual -Wno-unused-function -Wno-array-bounds -Wextra-semi -march=native -o ggml\\src\\CMakeFiles\\ggml-cpu.dir\\ggml-cpu\\tiled\\tiled-kernel.cpp.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\ggml\\src\\ggml-cpu\\tiled\\tiled-kernel.cpp",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/ggml-cpu/tiled/tiled-kernel.cpp",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/tiled/tiled-kernel.cpp.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\c++.exe -DGGML_SCHED_MAX_COPIES=4 -DGGML_USE_CPU_REPACK -D_CRT_SECURE_NO_WARNINGS -D_XOPEN_SOURCE=600 -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/.. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/ggml-cpu -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/../include -O3 -DNDEBUG -std=gnu++17 -Wmissing-declarations -Wmissing-noreturn -Wall -Wextra -Wpedantic -Wcast-qual -Wno-unused-function -Wno-array-bounds -Wextra-semi -march=native -o ggml\\src\\CMakeFiles\\ggml-cpu.dir\\ggml-cpu\\binary-ops.cpp.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\ggml\\src\\ggml-cpu\\binary-ops.cpp",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/ggml-cpu/binary-ops.cpp",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/binary-ops.cpp.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\c++.exe -DGGML_SCHED_MAX_COPIES=4 -DGGML_USE_CPU_REPACK -D_CRT_SECURE_NO_WARNINGS -D_XOPEN_SOURCE=600 -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/.. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/ggml-cpu -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/../include -O3 -DNDEBUG -std=gnu++17 -Wmissing-declarations -Wmissing-noreturn -Wall -Wextra -Wpedantic -Wcast-qual -Wno-unused-function -Wno-array-bounds -Wextra-semi -march=native -o ggml\\src\\CMakeFiles\\ggml-cpu.dir\\ggml-cpu\\unary-ops.cpp.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\ggml\\src\\ggml-cpu\\unary-ops.cpp",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/ggml-cpu/unary-ops.cpp",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/unary-ops.cpp.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\c++.exe -DGGML_SCHED_MAX_COPIES=4 -DGGML_USE_CPU_REPACK -D_CRT_SECURE_NO_WARNINGS -D_XOPEN_SOURCE=600 -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/.. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/ggml-cpu -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/../include -O3 -DNDEBUG -std=gnu++17 -Wmissing-declarations -Wmissing-noreturn -Wall -Wextra -Wpedantic -Wcast-qual -Wno-unused-function -Wno-array-bounds -Wextra-semi -march=native -o ggml\\src\\CMakeFiles\\ggml-cpu.dir\\ggml-cpu\\vec.cpp.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\ggml\\src\\ggml-cpu\\vec.cpp",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/ggml-cpu/vec.cpp",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/vec.cpp.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\c++.exe -DGGML_SCHED_MAX_COPIES=4 -DGGML_USE_CPU_REPACK -D_CRT_SECURE_NO_WARNINGS -D_XOPEN_SOURCE=600 -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/.. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/ggml-cpu -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/../include -O3 -DNDEBUG -std=gnu++17 -Wmissing-declarations -Wmissing-noreturn -Wall -Wextra -Wpedantic -Wcast-qual -Wno-unused-function -Wno-array-bounds -Wextra-semi -march=native -o ggml\\src\\CMakeFiles\\ggml-cpu.dir\\ggml-cpu\\ops.cpp.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\ggml\\src\\ggml-cpu\\ops.cpp",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/ggml-cpu/ops.cpp",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/ops.cpp.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\cc.exe -DGGML_SCHED_MAX_COPIES=4 -DGGML_USE_CPU_REPACK -D_CRT_SECURE_NO_WARNINGS -D_XOPEN_SOURCE=600 -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/.. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/ggml-cpu -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/../include -O3 -DNDEBUG -std=gnu11 -Wshadow -Wstrict-prototypes -Wpointer-arith -Wmissing-prototypes -Werror=implicit-int -Werror=implicit-function-declaration -Wall -Wextra -Wpedantic -Wcast-qual -Wno-unused-function -Wdouble-promotion -march=native -o ggml\\src\\CMakeFiles\\ggml-cpu.dir\\ggml-cpu\\arch\\x86\\quants.c.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\ggml\\src\\ggml-cpu\\arch\\x86\\quants.c",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/ggml-cpu/arch/x86/quants.c",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/arch/x86/quants.c.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\c++.exe -DGGML_SCHED_MAX_COPIES=4 -DGGML_USE_CPU_REPACK -D_CRT_SECURE_NO_WARNINGS -D_XOPEN_SOURCE=600 -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/.. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/ggml-cpu -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/../include -O3 -DNDEBUG -std=gnu++17 -Wmissing-declarations -Wmissing-noreturn -Wall -Wextra -Wpedantic -Wcast-qual -Wno-unused-function -Wno-array-bounds -Wextra-semi -march=native -o ggml\\src\\CMakeFiles\\ggml-cpu.dir\\ggml-cpu\\arch\\x86\\repack.cpp.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\ggml\\src\\ggml-cpu\\arch\\x86\\repack.cpp",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/ggml-cpu/arch/x86/repack.cpp",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/arch/x86/repack.cpp.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\c++.exe -DGGML_USE_CPU -DWHISPER_VERSION=\\\"1.9.5-dev\\\" -D_CRT_SECURE_NO_WARNINGS -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/src/. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/src/../include -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/../include -O3 -DNDEBUG -Wmissing-declarations -Wmissing-noreturn -Wall -Wextra -Wpedantic -Wcast-qual -Wno-unused-function -o src\\CMakeFiles\\whisper.dir\\whisper.cpp.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\src\\whisper.cpp",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/src/whisper.cpp",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/src/CMakeFiles/whisper.dir/whisper.cpp.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\c++.exe -DGGML_USE_CPU -DWHISPER_VERSION=\\\"1.9.5-dev\\\" -D_CRT_SECURE_NO_WARNINGS -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/src/. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/src/../include -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/../include -O3 -DNDEBUG -Wmissing-declarations -Wmissing-noreturn -Wall -Wextra -Wpedantic -Wcast-qual -Wno-unused-function -o src\\CMakeFiles\\whisper.dir\\aneforge\\whisper-aneforge.cpp.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\src\\aneforge\\whisper-aneforge.cpp",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/src/aneforge/whisper-aneforge.cpp",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/src/CMakeFiles/whisper.dir/aneforge/whisper-aneforge.cpp.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\c++.exe -DGGML_USE_CPU -DPARAKEET_VERSION=\\\"1.9.5-dev\\\" -D_CRT_SECURE_NO_WARNINGS -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/src/. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/src/../include -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/../include -O3 -DNDEBUG -Wmissing-declarations -Wmissing-noreturn -Wall -Wextra -Wpedantic -Wcast-qual -Wno-unused-function -o src\\CMakeFiles\\parakeet.dir\\parakeet.cpp.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\src\\parakeet.cpp",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/src/parakeet.cpp",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/src/CMakeFiles/parakeet.dir/parakeet.cpp.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\c++.exe -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/tests/../examples -O3 -DNDEBUG -std=gnu++17 -o tests\\CMakeFiles\\test-common-utf8.dir\\test-common-utf8.cpp.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\tests\\test-common-utf8.cpp",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/tests/test-common-utf8.cpp",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/tests/CMakeFiles/test-common-utf8.dir/test-common-utf8.cpp.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\c++.exe -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/tests/../include -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/tests/../ggml/include -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/tests/../examples -O3 -DNDEBUG -std=gnu++17 -o tests\\CMakeFiles\\test-whisper-buffer-loader.dir\\test-whisper-buffer-loader.cpp.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\tests\\test-whisper-buffer-loader.cpp",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/tests/test-whisper-buffer-loader.cpp",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/tests/CMakeFiles/test-whisper-buffer-loader.dir/test-whisper-buffer-loader.cpp.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\c++.exe -DWHISPER_MODEL_PATH=\\\"C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/models/for-tests-ggml-tiny.bin\\\" -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/tests/../include -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/tests/../ggml/include -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/tests/../examples -O3 -DNDEBUG -std=gnu++17 -o tests\\CMakeFiles\\test-whisper-zero-samples.dir\\test-whisper-zero-samples.cpp.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\tests\\test-whisper-zero-samples.cpp",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/tests/test-whisper-zero-samples.cpp",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/tests/CMakeFiles/test-whisper-zero-samples.dir/test-whisper-zero-samples.cpp.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\c++.exe -DWHISPER_MODEL_PATH=\\\"C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/models/for-tests-ggml-tiny.bin\\\" -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/tests/../include -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/tests/../ggml/include -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/tests/../examples -O3 -DNDEBUG -std=gnu++17 -o tests\\CMakeFiles\\test-whisper-lang-detect-abort.dir\\test-whisper-lang-detect-abort.cpp.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\tests\\test-whisper-lang-detect-abort.cpp",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/tests/test-whisper-lang-detect-abort.cpp",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/tests/CMakeFiles/test-whisper-lang-detect-abort.dir/test-whisper-lang-detect-abort.cpp.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\c++.exe -DSAMPLE_PATH=\\\"C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/samples/jfk.wav\\\" -DVAD_MODEL_PATH=\\\"C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/models/for-tests-silero-v6.2.0-ggml.bin\\\" -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/tests/../include -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/tests/../ggml/include -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/tests/../examples -O3 -DNDEBUG -std=gnu++17 -o tests\\CMakeFiles\\test-vad.dir\\test-vad.cpp.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\tests\\test-vad.cpp",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/tests/test-vad.cpp",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/tests/CMakeFiles/test-vad.dir/test-vad.cpp.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\c++.exe -DSAMPLE_PATH=\\\"C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/samples/jfk.wav\\\" -DVAD_MODEL_PATH=\\\"C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/models/for-tests-silero-v6.2.0-ggml.bin\\\" -DWHISPER_MODEL_PATH=\\\"C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/models/ggml-base.en.bin\\\" -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/tests/../include -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/tests/../ggml/include -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/tests/../examples -O3 -DNDEBUG -std=gnu++17 -o tests\\CMakeFiles\\test-vad-full.dir\\test-vad-full.cpp.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\tests\\test-vad-full.cpp",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/tests/test-vad-full.cpp",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/tests/CMakeFiles/test-vad-full.dir/test-vad-full.cpp.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\c++.exe -DGGML_USE_CPU -DPARAKEET_BAD_MODEL_PATH=\\\"C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/models/for-tests-ggml-parakeet-tdt-bad-nfft0.bin\\\" -DPARAKEET_MODEL_PATH=\\\"C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/models/for-tests-ggml-parakeet-tdt.bin\\\" -DSAMPLE_PATH=\\\"C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/samples/jfk.wav\\\" -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/tests/../include -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/tests/../ggml/include -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/tests/../examples -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/src/. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/src/../include -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/../include -O3 -DNDEBUG -std=gnu++17 -o tests\\CMakeFiles\\test-parakeet.dir\\test-parakeet.cpp.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\tests\\test-parakeet.cpp",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/tests/test-parakeet.cpp",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/tests/CMakeFiles/test-parakeet.dir/test-parakeet.cpp.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\c++.exe -DEXPECTED_TRANSCRIPTION_PATH=\\\"C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/tests/parakeet-expected-jfk-output.txt\\\" -DGGML_USE_CPU -DPARAKEET_MODEL_PATH=\\\"C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/models/ggml-parakeet-tdt-0.6b-v3-f32.bin\\\" -DSAMPLE_PATH=\\\"C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/samples/jfk.wav\\\" -DTRANSCRIPTION_SIMILARITY_THRESHOLD=1.0 -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/tests/../include -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/tests/../ggml/include -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/tests/../examples -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/src/. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/src/../include -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/../include -O3 -DNDEBUG -std=gnu++17 -o tests\\CMakeFiles\\test-parakeet-full-jfk.dir\\test-parakeet-full.cpp.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\tests\\test-parakeet-full.cpp",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/tests/test-parakeet-full.cpp",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/tests/CMakeFiles/test-parakeet-full-jfk.dir/test-parakeet-full.cpp.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\c++.exe -DEXPECTED_TRANSCRIPTION_PATH=\\\"C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/tests/parakeet-expected-gb1-output.txt\\\" -DGGML_USE_CPU -DPARAKEET_MODEL_PATH=\\\"C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/models/ggml-parakeet-tdt-0.6b-v3-f32.bin\\\" -DSAMPLE_PATH=\\\"C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/samples/gb1.wav\\\" -DTRANSCRIPTION_SIMILARITY_THRESHOLD=1.0 -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/tests/../include -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/tests/../ggml/include -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/tests/../examples -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/src/. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/src/../include -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/../include -O3 -DNDEBUG -std=gnu++17 -o tests\\CMakeFiles\\test-parakeet-full-gb1.dir\\test-parakeet-full.cpp.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\tests\\test-parakeet-full.cpp",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/tests/test-parakeet-full.cpp",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/tests/CMakeFiles/test-parakeet-full-gb1.dir/test-parakeet-full.cpp.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\c++.exe -DEXPECTED_TRANSCRIPTION_PATH=\\\"C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/tests/parakeet-expected-diffusion-output.txt\\\" -DGGML_USE_CPU -DPARAKEET_MODEL_PATH=\\\"C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/models/ggml-parakeet-tdt-0.6b-v3-f32.bin\\\" -DSAMPLE_PATH=\\\"C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/samples/diffusion2023-07-03.flac\\\" -DTRANSCRIPTION_SIMILARITY_THRESHOLD=0.95 -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/tests/../include -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/tests/../ggml/include -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/tests/../examples -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/src/. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/src/../include -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/../include -O3 -DNDEBUG -std=gnu++17 -o tests\\CMakeFiles\\test-parakeet-full-diffusion.dir\\test-parakeet-full.cpp.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\tests\\test-parakeet-full.cpp",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/tests/test-parakeet-full.cpp",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/tests/CMakeFiles/test-parakeet-full-diffusion.dir/test-parakeet-full.cpp.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\c++.exe -DGGML_USE_CPU -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/examples -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/src/. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/src/../include -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/../include -O3 -DNDEBUG -o examples\\CMakeFiles\\common.dir\\common.cpp.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\examples\\common.cpp",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/examples/common.cpp",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/examples/CMakeFiles/common.dir/common.cpp.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\c++.exe -DGGML_USE_CPU -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/examples -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/src/. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/src/../include -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/../include -O3 -DNDEBUG -o examples\\CMakeFiles\\common.dir\\common-ggml.cpp.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\examples\\common-ggml.cpp",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/examples/common-ggml.cpp",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/examples/CMakeFiles/common.dir/common-ggml.cpp.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\c++.exe -DGGML_USE_CPU -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/examples -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/src/. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/src/../include -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/../include -O3 -DNDEBUG -o examples\\CMakeFiles\\common.dir\\common-whisper.cpp.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\examples\\common-whisper.cpp",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/examples/common-whisper.cpp",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/examples/CMakeFiles/common.dir/common-whisper.cpp.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\c++.exe -DGGML_USE_CPU -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/examples -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/src/. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/src/../include -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/../include -O3 -DNDEBUG -o examples\\CMakeFiles\\common.dir\\grammar-parser.cpp.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\examples\\grammar-parser.cpp",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/examples/grammar-parser.cpp",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/examples/CMakeFiles/common.dir/grammar-parser.cpp.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\c++.exe -DGGML_USE_CPU -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/examples -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/src/. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/src/../include -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/../include -O3 -DNDEBUG -o examples\\cli\\CMakeFiles\\whisper-cli.dir\\cli.cpp.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\examples\\cli\\cli.cpp",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/examples/cli/cli.cpp",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/examples/cli/CMakeFiles/whisper-cli.dir/cli.cpp.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\c++.exe -DGGML_USE_CPU -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/examples -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/src/. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/src/../include -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/../include -O3 -DNDEBUG -o examples\\bench\\CMakeFiles\\whisper-bench.dir\\bench.cpp.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\examples\\bench\\bench.cpp",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/examples/bench/bench.cpp",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/examples/bench/CMakeFiles/whisper-bench.dir/bench.cpp.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\c++.exe -DGGML_USE_CPU -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/examples -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/src/. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/src/../include -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/../include -O3 -DNDEBUG -std=gnu++17 -o examples\\server\\CMakeFiles\\whisper-server.dir\\server.cpp.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\examples\\server\\server.cpp",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/examples/server/server.cpp",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/examples/server/CMakeFiles/whisper-server.dir/server.cpp.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\c++.exe -DGGML_USE_CPU -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/examples -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/src/. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/src/../include -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/../include -O3 -DNDEBUG -o examples\\quantize\\CMakeFiles\\whisper-quantize.dir\\quantize.cpp.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\examples\\quantize\\quantize.cpp",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/examples/quantize/quantize.cpp",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/examples/quantize/CMakeFiles/whisper-quantize.dir/quantize.cpp.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\c++.exe -DGGML_USE_CPU -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/examples -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/src/. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/src/../include -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/../include -O3 -DNDEBUG -o examples\\vad-speech-segments\\CMakeFiles\\whisper-vad-speech-segments.dir\\speech.cpp.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\examples\\vad-speech-segments\\speech.cpp",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/examples/vad-speech-segments/speech.cpp",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/examples/vad-speech-segments/CMakeFiles/whisper-vad-speech-segments.dir/speech.cpp.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\c++.exe -DGGML_USE_CPU -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/examples -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/src/. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/src/../include -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/../include -O3 -DNDEBUG -o examples\\parakeet-cli\\CMakeFiles\\parakeet-cli.dir\\parakeet-cli.cpp.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\examples\\parakeet-cli\\parakeet-cli.cpp",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/examples/parakeet-cli/parakeet-cli.cpp",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/examples/parakeet-cli/CMakeFiles/parakeet-cli.dir/parakeet-cli.cpp.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\c++.exe -DGGML_USE_CPU -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/examples -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/src/. -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/src/../include -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/ggml/src/../include -O3 -DNDEBUG -o examples\\parakeet-quantize\\CMakeFiles\\parakeet-quantize.dir\\parakeet-quantize.cpp.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\examples\\parakeet-quantize\\parakeet-quantize.cpp",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/examples/parakeet-quantize/parakeet-quantize.cpp",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/examples/parakeet-quantize/CMakeFiles/parakeet-quantize.dir/parakeet-quantize.cpp.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\c++.exe -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/examples -O3 -DNDEBUG -o examples\\deprecation-warning\\CMakeFiles\\main.dir\\deprecation-warning.cpp.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\examples\\deprecation-warning\\deprecation-warning.cpp",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/examples/deprecation-warning/deprecation-warning.cpp",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/examples/deprecation-warning/CMakeFiles/main.dir/deprecation-warning.cpp.obj"
+},
+{
+  "directory": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper",
+  "command": "C:\\msys64\\mingw64\\bin\\c++.exe -IC:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/examples -O3 -DNDEBUG -o examples\\deprecation-warning\\CMakeFiles\\bench.dir\\deprecation-warning.cpp.obj -c C:\\Users\\cotta\\Documents\\Projets\\Aeria\\third_party\\whisper.cpp\\examples\\deprecation-warning\\deprecation-warning.cpp",
+  "file": "C:/Users/cotta/Documents/Projets/Aeria/third_party/whisper.cpp/examples/deprecation-warning/deprecation-warning.cpp",
+  "output": "C:/Users/cotta/Documents/Projets/Aeria/rust/target/essais/release/build/aeria/49cac58b96703c7f/out/whisper/examples/deprecation-warning/CMakeFiles/bench.dir/deprecation-warning.cpp.obj"
+}
+]

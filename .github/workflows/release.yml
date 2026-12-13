@@ -7,15 +7,15 @@ on:
     tags: ['v*']
 
 jobs:
+  # Windows. Mêmes noms de fichiers et même AppId que l'ancienne version C++/WebView2 (jusqu'à la v1.4.0) :
+  # son updater trouve « Aeria-vX.Y.Z-windows-x64-setup.exe » dans SHA256SUMS et le lance avec
+  # /VERYSILENT /RELAUNCH=1 ; ce Setup remplace alors l'installation (installer/windows/aeria.iss).
   windows:
     runs-on: windows-latest
-    defaults:
-      run:
-        shell: msys2 {0}
     steps:
       - uses: actions/checkout@v4
         with:
-          submodules: true
+          submodules: true # third_party/whisper.cpp (voix)
       - uses: msys2/setup-msys2@v2
         with:
           msystem: MINGW64
@@ -24,28 +24,24 @@ jobs:
             mingw-w64-x86_64-gcc
             mingw-w64-x86_64-cmake
             mingw-w64-x86_64-ninja
-      - name: Compiler et empaqueter (ZIP portable)
-        run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DAERIA_VERSION=${{ github.ref_name }}
-          cmake --build build
-          cd build && cpack -G ZIP
-      - name: Préparer les fichiers de l'installateur
-        run: cmake --install build --prefix "$PWD/stage"
-      - name: Installateur (Inno Setup)
+            mingw-w64-x86_64-binutils
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
+      - name: Installateur, ZIP portable
         shell: pwsh
         run: |
           choco install innosetup -y --no-progress
           $version = "${{ github.ref_name }}".TrimStart('v')
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$version" "/DStageDir=$PWD\stage" "/DOutDir=$PWD\dist" installer\windows\aeria.iss
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Rassembler les fichiers à publier
-        run: |
-          mkdir -p out
-          cp build/Aeria-*-windows-x64.zip dist/Aeria-*-setup.exe out/
+          tools\package.ps1 -Version $version -Msys "${{ runner.temp }}\msys64\mingw64\bin"
+          # Sans Setup, l'updater des versions installées ne trouverait rien : la release échoue plutôt.
+          if (-not (Test-Path "dist\Aeria-v$version-windows-x64-setup.exe")) { throw "Setup absent" }
       - uses: actions/upload-artifact@v4
         with:
           name: windows
-          path: out/*
+          path: |
+            dist/Aeria-*-setup.exe
+            dist/Aeria-*-windows-x64.zip
 
   linux:
     runs-on: ubuntu-24.04
@@ -54,25 +50,18 @@ jobs:
         with:
           submodules: true
       - name: Dépendances
-        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev libcurl4-openssl-dev libx11-dev
-      - name: Compiler et empaqueter (archive portable)
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build pkg-config libgtk-3-dev libcurl4-openssl-dev libx11-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Archive et paquet .deb
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DAERIA_VERSION=${{ github.ref_name }}
-          cmake --build build
-          cd build && cpack -G TGZ
-      - name: Paquet .deb
-        run: |
-          cmake -S . -B build-deb -G Ninja -DCMAKE_BUILD_TYPE=Release -DAERIA_DEB_LAYOUT=ON -DAERIA_VERSION=${{ github.ref_name }}
-          cmake --build build-deb
-          cd build-deb && cpack -G DEB
-      - name: Rassembler les fichiers à publier
-        run: |
-          mkdir -p out
-          cp build/Aeria-*-linux-*.tar.gz build-deb/aeria_*.deb out/
+          tools/package-linux.sh "${GITHUB_REF_NAME#v}"
+          ls dist/aeria_*.deb dist/Aeria-*-linux-*.tar.gz
       - uses: actions/upload-artifact@v4
         with:
           name: linux
-          path: out/*
+          path: |
+            dist/Aeria-*-linux-*.tar.gz
+            dist/aeria_*.deb
 
   release:
     needs: [windows, linux]
@@ -84,7 +73,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Notes de release (commits depuis le tag précédent)
+      - name: Notes de release (section de la version dans CHANGELOG.md)
         run: bash tools/release-notes.sh "${{ github.ref_name }}" release-notes.md && cat release-notes.md
         env:
           GITHUB_REPOSITORY: ${{ github.repository }}
@@ -92,7 +81,7 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      # L'updater de l'application (src/features/updater.cpp) vérifie l'installateur d'après ce fichier.
+      # L'updater de l'application (src/updater.rs) vérifie l'installateur d'après ce fichier.
       - name: Empreintes SHA-256
         working-directory: dist
         run: |
@@ -102,7 +91,7 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*
-          # Texte produit par tools/release-notes.sh : lignes « - … » lues par l'écran « Nouveautés » de l'app.
+          # Section de CHANGELOG.md (tools/release-notes.sh) : lignes « - … » lues par l'écran « Nouveautés » de l'app.
           body_path: release-notes.md
-          # v0.3.1-dev… : version de test, jamais « dernière release » (l'updater ne retient que vX.Y.Z).
+          # v1.5.0-dev1… : préversion, jamais « dernière release » ; seuls ceux qui cochent « Accepter les versions de développement » la reçoivent.
           prerelease: ${{ contains(github.ref_name, '-') }}
