@@ -7,6 +7,7 @@ use crate::note::{self, Block, Doc, Kind, Pos, MARK};
 
 const RED: Color = Color::hex(0xff7b8a);
 const CARD_H: f32 = 148.0;
+const FOLDER_H: f32 = 58.0;
 /// Enregistrement après la dernière frappe (ms).
 const SAVE: f64 = 400.0;
 
@@ -53,6 +54,17 @@ pub(super) struct Card {
     updated: i64,
 }
 
+/// Carte de note tenue à la souris, en attendant d'être déposée sur un dossier.
+pub(super) struct Grab {
+    id: String,
+    /// point d'appui (vue), et sa place dans la carte
+    from: (f32, f32),
+    at: (f32, f32),
+    w: f32,
+    /// la souris a assez bougé : c'est un glisser, pas un clic
+    active: bool,
+}
+
 /// Note ouverte.
 pub(super) struct Open {
     id: String,
@@ -70,6 +82,8 @@ pub(super) struct Open {
     /// fin du délai pour confirmer la suppression
     armed: f64,
     themes: bool,
+    /// choix du dossier déplié
+    folders: bool,
     closing: bool,
     blink: f64,
     /// origine du texte dans la fenêtre, et place de chaque paragraphe par rapport à elle
@@ -239,57 +253,193 @@ impl Ui {
             }
             Card { id: n.s("id").into(), title, text, theme: theme(n.s("theme")), updated: n.i("updated") }
         };
-        let cards = Rc::new(self.m.notes_by_recent().into_iter().map(card).collect::<Vec<_>>());
+        let cards = Rc::new(self.m.notes_in(self.folder.as_deref()).into_iter().map(card).collect::<Vec<_>>());
         self.cards = Some((self.m.notes_rev, cards.clone()));
         cards
     }
 
     fn grid(&mut self, cv: &mut Canvas, a: &Rect) {
+        // Dossier supprimé ailleurs (par sa carte, pendant qu'il était ouvert) : retour au carnet.
+        if self.folder.as_deref().is_some_and(|f| self.m.folder(f).is_none()) {
+            self.folder = None;
+            self.cards = None;
+        }
         let cards = self.cards();
-        let sub = match cards.len() {
-            0 => "Ton carnet rapide".to_string(),
-            n => format!("{n} note{}", if n > 1 { "s" } else { "" }),
-        };
-        let y = self.view_head(cv, a, "Notes", &sub, false);
+        let plural = |n: usize, one: &str| format!("{n} {one}{}", if n > 1 { "s" } else { "" });
         let st = text(12.5, 600);
         let w = 46.0 + cv.width("Nouvelle note", &st);
-        self.primary(cv, Act::NoteNew, "plus", "Nouvelle note", &Rect::new(a.right() - w, a.y + 10.2, w, 32.0), &st);
+        let new = Rect::new(a.right() - w, a.y + 10.2, w, 32.0);
+        let folders: Vec<(String, String, usize)> = if self.folder.is_some() {
+            Vec::new()
+        } else {
+            let m = &self.m;
+            m.folders_sorted()
+                .into_iter()
+                .map(|i| {
+                    let id = m.folders[i].s("id");
+                    (id.to_string(), m.folders[i].s("name").to_string(), m.notes_in(Some(id)).len())
+                })
+                .collect()
+        };
+        let y = if self.folder.is_some() {
+            let sub = if cards.is_empty() { "Aucune note".to_string() } else { plural(cards.len(), "note") };
+            self.folder_head(cv, a, new.x - 16.0, &sub)
+        } else {
+            let sub = match (cards.len(), folders.len()) {
+                (0, 0) => "Ton carnet rapide".to_string(),
+                (n, 0) => plural(n, "note"),
+                (0, f) => plural(f, "dossier"),
+                (n, f) => format!("{} · {}", plural(n, "note"), plural(f, "dossier")),
+            };
+            let y = self.view_head(cv, a, "Notes", &sub, false);
+            let fw = 45.0 + cv.width("Dossier", &text(13.0, 400));
+            self.ghost_icon(cv, Act::FolderNew, "folderPlus", "Dossier", &Rect::new(new.x - 8.0 - fw, new.y, fw, 32.0));
+            y
+        };
+        self.primary(cv, Act::NoteNew, "plus", "Nouvelle note", &new, &st);
+        let inside = self.folder.is_some();
         self.scroller(cv, a, y, |ui, cv, r| {
-            if cards.is_empty() {
-                let body = "Garde ici tes idées, listes et bouts de texte à portée de souris.";
-                ui.empty(cv, r, r.y - 6.0, "note", "Aucune note", body);
+            if cards.is_empty() && folders.is_empty() {
+                if inside {
+                    let body = "Crée une note ici, ou range une note existante avec son bouton dossier.";
+                    ui.empty(cv, r, r.y - 6.0, "folder", "Dossier vide", body);
+                } else {
+                    let body = "Garde ici tes idées, listes et bouts de texte à portée de souris.";
+                    ui.empty(cv, r, r.y - 6.0, "note", "Aucune note", body);
+                }
                 return 180.0;
             }
             let cols = ((r.w + 10.0) / 206.0).floor().max(1.0);
             let w = (r.w + 10.0) / cols - 10.0;
-            for (i, c) in cards.iter().enumerate() {
+            let visible = |ui: &Ui, cv: &Canvas, b: &Rect| {
+                let v = cv.to_view(b);
+                ui.hit_clip.is_none_or(|clip| v.bottom() > clip.y - 40.0 && v.y < clip.bottom() + 40.0)
+            };
+            for (i, f) in folders.iter().enumerate() {
                 let (col, row) = ((i as f32) % cols, (i as f32 / cols).floor());
-                let b = Rect::new(r.x + col * (w + 10.0), r.y + row * (CARD_H + 10.0), w, CARD_H);
-                let v = cv.to_view(&b);
-                if ui.hit_clip.is_none_or(|clip| v.bottom() > clip.y - 40.0 && v.y < clip.bottom() + 40.0) {
-                    ui.card_note(cv, c, &b);
+                let b = Rect::new(r.x + col * (w + 10.0), r.y + row * (FOLDER_H + 10.0), w, FOLDER_H);
+                if visible(ui, cv, &b) {
+                    ui.card_folder(cv, f, &b);
                 }
             }
-            (cards.len() as f32 / cols).ceil() * (CARD_H + 10.0) - 10.0
+            let top = if folders.is_empty() { 0.0 } else { (folders.len() as f32 / cols).ceil() * (FOLDER_H + 10.0) + 6.0 };
+            for (i, c) in cards.iter().enumerate() {
+                let (col, row) = ((i as f32) % cols, (i as f32 / cols).floor());
+                let b = Rect::new(r.x + col * (w + 10.0), r.y + top + row * (CARD_H + 10.0), w, CARD_H);
+                if visible(ui, cv, &b) {
+                    ui.card_note(cv, c, &b, false);
+                }
+            }
+            top + (cards.len() as f32 / cols).ceil() * (CARD_H + 10.0) - 10.0
         });
+        self.grab_ghost(cv, a, &cards);
     }
 
-    fn card_note(&mut self, cv: &mut Canvas, c: &Card, r: &Rect) {
-        let left = self.leaving.iter().find(|l| l.0 == c.id).map(|l| l.1);
-        let out = left.map_or(0.0, |s| Ease::Smooth.at(self.anim(s, 0.0, 300.0)));
-        let pop = self.anim(self.mark(key("pop", &c.id)), 0.0, 500.0);
-        let enter = Ease::Smooth.at(pop);
-        let act = Act::NoteOpen(c.id.clone());
-        let del = Act::NoteDel(c.id.clone());
-        let over = self.is_hover(&act);
-        let lift = self.tr(key("lift", &c.id), if over { -2.0 } else { 0.0 }, 400.0, Ease::Spring);
-        let held = self.pressed.as_ref() == Some(&act) && over;
-        let down = self.tr(key("card-down", &c.id), if held { 0.97 } else { 1.0 }, 400.0, Ease::Spring);
-        let edge = self.on(key("card-edge", &c.id), over, 200.0, Ease::Css);
+    /// En-tête d'un dossier ouvert : retour, nom modifiable sur place, nombre de notes. Renvoie l'ordonnée du contenu.
+    fn folder_head(&mut self, cv: &mut Canvas, a: &Rect, right: f32, sub: &str) -> f32 {
+        let back = Rect::new(a.x, a.y + 6.1, 30.0, 30.0);
+        let dragging = self.grab.as_ref().is_some_and(|g| g.active);
+        let aim = self.on(key("drop-back", 0), self.drop_target() == Some(""), 200.0, Ease::Css);
+        let hint = self.on(key("drop-hint", 0), dragging, 200.0, Ease::Css);
+        if hint > 0.003 {
+            cv.fill(&back.inset(-3.0), 12.0, self.t.accent.fade(0.14 * hint + 0.3 * aim));
+            cv.border(&back.inset(-3.0), 12.0, 1.5, self.t.accent.fade(0.5 * hint + 0.5 * aim));
+        }
+        self.icon_button(cv, Act::FolderBack, &back, "chevron", 90.0);
+        let sub = if dragging { "Dépose la note sur la flèche pour la remettre dans le carnet" } else { sub };
+        let x = a.x + 42.0;
+        let r = Rect::new(x, a.y - 4.0, (right - x).max(60.0), 30.8);
+        let focused = self.focus == Some(FOLDER);
+        let h = self.hover(&Act::Focus(FOLDER));
+        // Le nom se modifie sur place : un fond léger le montre au survol.
+        let lit = self.on(key("folder-name", 0), focused, 200.0, Ease::Css).max(h);
+        if lit > 0.003 {
+            cv.fill(&Rect::new(r.x - 8.0, r.y, r.w + 8.0, r.h), 9.0, self.t.field.fade(lit));
+        }
+        self.input(cv, FOLDER, &r, &display(19.0, 650, 22.8).spaced(-0.3));
+        cv.text(sub, &text(12.0, 400), x, a.y + 24.8, 420.0, self.t.fg2);
+        a.y + 42.2 + 12.0
+    }
 
-        let scale = down * lerp(1.0, 0.88, out) * lerp(0.9, 1.0, enter);
+    /// Carte d'un dossier : id, nom, nombre de notes.
+    fn card_folder(&mut self, cv: &mut Canvas, f: &(String, String, usize), r: &Rect) {
+        let (id, name, count) = f;
+        let left = self.leaving.iter().find(|l| &l.0 == id).map(|l| l.1);
+        let out = left.map_or(0.0, |s| Ease::Smooth.at(self.anim(s, 0.0, 300.0)));
+        let enter = Ease::Smooth.at(self.anim(self.mark(key("pop", id)), 0.0, 500.0));
+        let act = Act::FolderOpen(id.clone());
+        let del = Act::FolderDel(id.clone());
+        let over = self.is_hover(&act);
+        let lift = self.tr(key("lift", id), if over { -2.0 } else { 0.0 }, 400.0, Ease::Spring);
+        let held = self.pressed.as_ref() == Some(&act) && over;
+        let down = self.tr(key("card-down", id), if held { 0.97 } else { 1.0 }, 400.0, Ease::Spring);
+        let edge = self.on(key("card-edge", id), over, 200.0, Ease::Css);
+
+        // Pendant un glisser, chaque dossier est une cible ; celle sous la souris s'allume.
+        let hint = self.on(key("drop-hint", id), self.grab.as_ref().is_some_and(|g| g.active), 200.0, Ease::Css);
+        let aim = self.on(key("drop-aim", id), self.drop_target() == Some(id.as_str()), 200.0, Ease::Css);
+        let bump = self.anim(self.mark(key("drop", id)), 0.0, 450.0);
+        let bump = if bump < 1.0 { 1.0 + 0.05 * (bump * std::f32::consts::PI).sin() } else { 1.0 };
+        let scale = down * lerp(1.0, 0.88, out) * lerp(0.9, 1.0, enter) * lerp(1.0, 1.04, aim) * bump;
         let g = self.fx(cv, r, (1.0 - out) * enter, scale, 0.0, lift);
         self.button(cv, act, r);
+        let border = self.t.stroke_hi.mix(edge, self.t.stroke).mix(hint * 0.5 + aim * 0.5, self.t.accent);
+        self.glass(cv, r, 14.0, key("folder", id), None, Some(border));
+        if aim > 0.003 {
+            cv.fill(r, 14.0, self.t.accent.fade(0.16 * aim));
+        }
+        let t = &self.t;
+        let tile = Rect::new(r.x + 12.0, r.cy() - 16.0, 32.0, 32.0);
+        cv.fill(&tile, 10.0, t.accent.fade(0.16 + 0.08 * edge.max(aim)));
+        cv.icon("folder", &Rect::centered(tile.cx(), tile.cy(), 17.0, 17.0), t.accent, 2.0, false);
+        let (x, w) = (tile.right() + 11.0, r.right() - tile.right() - 11.0 - 40.0);
+        let title = display(13.5, 650, 17.6).spaced(-0.1);
+        let shown = if name.is_empty() { ("Sans nom", t.fg3) } else { (name.as_str(), t.fg) };
+        cv.text(shown.0, &title, x, r.y + 11.2, w, shown.1);
+        let sub = match count {
+            0 => "Vide".to_string(),
+            n => format!("{n} note{}", if *n > 1 { "s" } else { "" }),
+        };
+        cv.text(&sub, &text(11.5, 400), x, r.y + 30.6, w, t.fg3);
+        let b = Rect::new(r.right() - 36.0, r.cy() - 13.0, 26.0, 26.0);
+        self.button(cv, del.clone(), &b);
+        if edge > 0.003 {
+            let h = self.hover(&del);
+            self.icon_button_in(cv, del, &b, "trash", 0.0, RED.mix(h, self.t.fg2).fade(edge), h * edge);
+        }
+        self.fx_end(cv, g);
+    }
+
+    /// Carte d'une note ; `ghost` : la copie qui suit la souris pendant un glisser (sans clics ni animations).
+    fn card_note(&mut self, cv: &mut Canvas, c: &Card, r: &Rect, ghost: bool) {
+        let keep = self.hits.len();
+        let act = Act::NoteOpen(c.id.clone());
+        let del = Act::NoteDel(c.id.clone());
+        let (op, scale, lift, edge) = if ghost {
+            (0.96, 1.03, 0.0, 1.0)
+        } else {
+            let left = self.leaving.iter().find(|l| l.0 == c.id).map(|l| l.1);
+            let out = left.map_or(0.0, |s| Ease::Smooth.at(self.anim(s, 0.0, 300.0)));
+            let pop = self.anim(self.mark(key("pop", &c.id)), 0.0, 500.0);
+            let enter = Ease::Smooth.at(pop);
+            let dragged = self.grab.as_ref().is_some_and(|g| g.active && g.id == c.id);
+            let over = self.is_hover(&act) && !dragged;
+            let lift = self.tr(key("lift", &c.id), if over { -2.0 } else { 0.0 }, 400.0, Ease::Spring);
+            let held = self.pressed.as_ref() == Some(&act) && over;
+            let down = self.tr(key("card-down", &c.id), if held { 0.97 } else { 1.0 }, 400.0, Ease::Spring);
+            let edge = self.on(key("card-edge", &c.id), over, 200.0, Ease::Css);
+            let fade = self.tr(key("card-dragged", &c.id), if dragged { 0.35 } else { 1.0 }, 200.0, Ease::Css);
+            let scale = down * lerp(1.0, 0.88, out) * lerp(0.9, 1.0, enter);
+            ((1.0 - out) * enter * fade, scale, lift, edge)
+        };
+        if ghost {
+            cv.shadow(r, 15.0, &[shadow(18.0, 40.0, -14.0, self.t.shadow)]);
+        }
+        let g = self.fx(cv, r, op, scale, 0.0, lift);
+        self.button(cv, act, r);
+        if ghost {
+            cv.fill(r, 15.0, self.t.fill); // le verre seul laisserait voir les cartes dessous
+        }
         let border = self.t.stroke_hi.mix(edge, self.t.stroke);
         self.glass(cv, r, 15.0, key("note", &c.id), None, Some(border));
         if c.theme > 0 {
@@ -318,12 +468,83 @@ impl Ui {
         let when = fmt_rel(c.updated, self.wall);
         cv.text(&when, &text(11.0, 400), x, r.y + 118.2, w - 32.0, self.t.fg3);
         let b = Rect::new(r.right() - 38.8, r.y + 113.2, 26.0, 26.0);
-        self.button(cv, del.clone(), &b);
-        if edge > 0.003 {
-            let h = self.hover(&del);
-            self.icon_button_in(cv, del, &b, "trash", 0.0, RED.mix(h, self.t.fg2).fade(edge), h * edge);
+        if !ghost {
+            self.button(cv, del.clone(), &b);
+            if edge > 0.003 {
+                let h = self.hover(&del);
+                self.icon_button_in(cv, del, &b, "trash", 0.0, RED.mix(h, self.t.fg2).fade(edge), h * edge);
+            }
         }
         self.fx_end(cv, g);
+        if ghost {
+            self.hits.truncate(keep);
+        }
+    }
+
+    // -------------------------------------------------------------- glisser une note sur un dossier
+
+    /// Appui sur une carte de note : peut-être le début d'un glisser.
+    pub(super) fn note_grab(&mut self, id: String, card: Rect) {
+        let (x, y) = self.mouse;
+        let at = (x - card.x, (y - card.y).clamp(0.0, CARD_H));
+        self.grab = Some(Grab { id, from: (x, y), at, w: card.w, active: false });
+    }
+    /// La souris bouge, bouton enfoncé : au-delà de quelques pixels, la carte suit la souris.
+    pub(super) fn note_grab_move(&mut self) {
+        let (x, y) = self.mouse;
+        if let Some(g) = self.grab.as_mut().filter(|g| !g.active) {
+            if (x - g.from.0).hypot(y - g.from.1) > 6.0 {
+                g.active = true;
+                self.selecting = true;
+            }
+        }
+    }
+    /// Bouton relâché. Vrai si c'était un glisser : la note va dans le dossier visé (ou au carnet, sur la flèche).
+    pub(super) fn note_drop(&mut self) -> bool {
+        let Some(g) = self.grab.take().filter(|g| g.active) else { return false };
+        let (x, y) = self.mouse;
+        let target = self.hits.iter().rev().filter(|h| h.rect.contains(x, y)).find_map(|h| match &h.act {
+            Act::FolderOpen(f) => Some(f.clone()),
+            Act::FolderBack => Some(String::new()),
+            _ => None,
+        });
+        if let Some(f) = target {
+            if self.m.note(&g.id).and_then(|n| self.m.note_folder(n)).unwrap_or("") != f {
+                self.m.move_note(&g.id, &f);
+                self.marks.insert(key("drop", &f), self.now);
+            }
+        }
+        true
+    }
+    /// Dossier (ou flèche de retour, `""`) sous la carte tenue.
+    fn drop_target(&self) -> Option<&str> {
+        self.grab.as_ref().filter(|g| g.active)?;
+        self.hovered.iter().find_map(|a| match a {
+            Act::FolderOpen(f) => Some(f.as_str()),
+            Act::FolderBack => Some(""),
+            _ => None,
+        })
+    }
+    /// Copie de la carte tenue, sous la souris, par-dessus tout l'écran.
+    /// Au-dessus d'une cible, elle rapetisse et passe en bas à droite du curseur pour laisser voir le dossier.
+    fn grab_ghost(&mut self, cv: &mut Canvas, a: &Rect, cards: &[Card]) {
+        let Some((id, at, w)) = self.grab.as_ref().filter(|g| g.active).map(|g| (g.id.clone(), g.at, g.w)) else { return };
+        let Some(c) = cards.iter().find(|c| c.id == id) else { return };
+        let t = self.tr(key("ghost-aim", 0), if self.drop_target().is_some() { 1.0 } else { 0.0 }, 300.0, Ease::Spring);
+        let k = lerp(1.0, 0.42, t);
+        // Position de la vue → repère du canevas.
+        let o = cv.to_view(&Rect::new(0.0, 0.0, 1.0, 1.0));
+        let (mx, my) = ((self.mouse.0 - o.x) / o.w, (self.mouse.1 - o.y) / o.h);
+        let (x, y) = (mx - at.0 / o.w * (1.0 - t) + 14.0 * t, my - at.1 / o.h * (1.0 - t) + 12.0 * t);
+        let r = Rect::new(x, y, w / o.w, CARD_H);
+        cv.clip(&Rect::new(a.x - 16.0, a.y - 14.0, a.w + 32.0, a.h + 28.0));
+        cv.save();
+        cv.scale_at(k, k, x, y);
+        cv.rotate_at(-1.5, r.cx(), r.cy());
+        self.card_note(cv, c, &r, true);
+        cv.restore();
+        cv.pop();
+        self.soon(16.0);
     }
 
     // -------------------------------------------------------------- note ouverte
@@ -374,7 +595,8 @@ impl Ui {
         }
         right = del.x - 4.0;
         self.icon_button(cv, Act::NoteThemes, &Rect::new(right - 32.0, top, 32.0, 32.0), "palette", 0.0);
-        right -= 42.0;
+        right -= 36.0;
+        right = self.folder_button(cv, &n.id, right, top) - 10.0;
         let (when, st) = (format!("Modifiée {}", fmt_rel(n.updated, self.wall)), text(11.5, 400));
         let w = cv.width(&when, &st);
         cv.text(&when, &st, right - w, r.y + 29.1 - st.line / 2.0, w + 2.0, self.t.fg3);
@@ -399,6 +621,7 @@ impl Ui {
             cv.pop();
         }
         let y = y + 40.0 * unfold;
+        let y = self.folder_choice(cv, r, y, n);
 
         // Mise en forme.
         let bar = Rect::new(r.x + 22.0, y, 416.6, 35.6);
@@ -432,6 +655,79 @@ impl Ui {
 
         let y = y + 43.6;
         self.page_text(cv, &Rect::new(r.x + 22.0, y, r.w - 44.0, r.bottom() - 16.0 - y), n);
+    }
+
+    /// Bouton du dossier de la note ouverte, qui finit à `right` : l'icône seule, ou l'icône et le nom du dossier.
+    /// Renvoie son bord gauche.
+    fn folder_button(&mut self, cv: &mut Canvas, id: &str, right: f32, top: f32) -> f32 {
+        let name = self.m.note(id).and_then(|n| self.m.note_folder(n)).and_then(|f| self.m.folder(f)).map(|f| {
+            let n = f.s("name");
+            if n.is_empty() { "Sans nom".to_string() } else { n.to_string() }
+        });
+        let Some(name) = name else {
+            self.icon_button(cv, Act::NoteFolders, &Rect::new(right - 32.0, top, 32.0, 32.0), "folder", 0.0);
+            return right - 32.0;
+        };
+        let st = text(12.0, 600);
+        let tw = cv.width(&name, &st).min(130.0);
+        let b = Rect::new(right - tw - 40.0, top, tw + 40.0, 32.0);
+        let act = Act::NoteFolders;
+        let (h, p) = (self.hover(&act), self.press(&act));
+        self.button(cv, act, &b);
+        cv.save();
+        cv.scale_at(p, p, b.cx(), b.cy());
+        let t = &self.t;
+        cv.fill(&b, 10.0, t.accent.fade(0.14).mix(h, t.hover));
+        let c = t.fg.mix(h, t.fg2);
+        cv.icon("folder", &Rect::new(b.x + 11.0, b.cy() - 7.5, 15.0, 15.0), c, 2.0, false);
+        cv.text(&name, &st, b.x + 31.0, b.cy() - st.line / 2.0, tw + 1.0, c);
+        cv.restore();
+        b.x
+    }
+
+    /// Choix du dossier, qui se déplie sous le titre. Renvoie l'ordonnée de la suite.
+    fn folder_choice(&mut self, cv: &mut Canvas, r: &Rect, y: f32, n: &Open) -> f32 {
+        let unfold = self.on(key("note-folders", 0), n.folders, 350.0, Ease::Smooth);
+        let seen = self.on(key("note-folders-op", 0), n.folders, 250.0, Ease::Css);
+        if unfold <= 0.003 {
+            return y;
+        }
+        let current = self.m.note(&n.id).and_then(|m| self.m.note_folder(m)).unwrap_or("").to_string();
+        let mut items = vec![(String::new(), "Aucun dossier".to_string())];
+        for i in self.m.folders_sorted() {
+            let f = &self.m.folders[i];
+            let name = if f.s("name").is_empty() { "Sans nom" } else { f.s("name") };
+            items.push((f.s("id").to_string(), name.to_string()));
+        }
+        // Pastilles à la suite, sur autant de lignes qu'il faut.
+        let st = text(12.0, 400);
+        let (x0, w) = (r.x + 28.0, r.w - 56.0);
+        let (mut x, mut row, mut spots) = (x0, 0.0f32, Vec::new());
+        for (_, label) in &items {
+            let cw = cv.width(label, &st) + 21.6;
+            if x > x0 && x + cw > x0 + w {
+                (x, row) = (x0, row + 1.0);
+            }
+            spots.push((x, row));
+            x += cw + 6.0;
+        }
+        let alone = items.len() == 1;
+        let full = (row + 1.0) * 32.0 + 4.0 + if alone { 22.0 } else { 0.0 };
+        let b = Rect::new(r.x + 22.0, y, r.w - 44.0, full * unfold.min(1.0));
+        cv.clip(&b);
+        let g = self.fx(cv, &b, seen, 1.0, 0.0, 0.0);
+        let dy = y + 4.0 * unfold;
+        for ((id, label), (x, row)) in items.into_iter().zip(spots) {
+            let on = id == current;
+            self.chip(cv, Act::NoteFolder(id), &label, x, dy + row * 32.0, on);
+        }
+        if alone {
+            let hint = "Pour ranger tes notes, crée un dossier depuis la liste des notes.";
+            cv.text(hint, &text(11.5, 400), x0 + 2.0, dy + 32.0, w, self.t.fg3);
+        }
+        self.fx_end(cv, g);
+        cv.pop();
+        y + (full + 4.0) * unfold
     }
 
     /// Pastille d'un thème de fond.
@@ -617,6 +913,7 @@ impl Ui {
             goal: None,
             armed: 0.0,
             themes: false,
+            folders: false,
             closing: false,
             blink: self.now,
             origin: (0.0, 0.0),
@@ -627,7 +924,8 @@ impl Ui {
     }
 
     pub(super) fn new_note(&mut self) {
-        let id = self.m.add_note();
+        let folder = self.folder.clone();
+        let id = self.m.add_note(folder.as_deref());
         self.marks.insert(key("pop", &id), self.now);
         self.open_note(&id);
         self.set_focus(Some(TITLE));
@@ -651,11 +949,18 @@ impl Ui {
         }
     }
 
-    /// Échap dans une note ouverte : replie les thèmes, puis ferme la note.
+    /// Échap dans une note ouverte : replie les thèmes ou les dossiers, puis ferme la note ; sinon ferme le dossier.
     pub(super) fn note_escape(&mut self) -> bool {
+        if self.tab != Tab::Notes {
+            return false;
+        }
         match &mut self.note {
-            Some(n) if self.tab == Tab::Notes && !n.closing => {
-                if n.themes { n.themes = false } else { self.close_note() }
+            Some(n) if !n.closing => {
+                if n.themes || n.folders { (n.themes, n.folders) = (false, false) } else { self.close_note() }
+                true
+            }
+            _ if self.folder.is_some() => {
+                self.close_folder();
                 true
             }
             _ => false,
@@ -675,7 +980,56 @@ impl Ui {
 
     pub(super) fn note_themes(&mut self) {
         if let Some(n) = &mut self.note {
-            n.themes = !n.themes;
+            (n.themes, n.folders) = (!n.themes, false);
+        }
+    }
+    pub(super) fn note_folders(&mut self) {
+        if let Some(n) = &mut self.note {
+            (n.folders, n.themes) = (!n.folders, false);
+        }
+    }
+    pub(super) fn note_folder(&mut self, folder: &str) {
+        if let Some(n) = &self.note {
+            self.m.move_note(&n.id, folder);
+        }
+    }
+
+    // -------------------------------------------------------------- dossiers
+
+    pub(super) fn new_folder(&mut self) {
+        let id = self.m.add_folder("");
+        self.marks.insert(key("pop", &id), self.now);
+        self.open_folder(&id);
+        self.set_focus(Some(FOLDER));
+    }
+    pub(super) fn open_folder(&mut self, id: &str) {
+        if self.folder.as_deref().is_some_and(|f| f != id) {
+            self.close_folder();
+        }
+        let Some(f) = self.m.folder(id) else { return };
+        let name = f.s("name").to_string();
+        self.set_focus(None);
+        self.fields[FOLDER].set_text(&name);
+        self.folder = Some(id.into());
+        self.cards = None;
+        self.scroll = 0.0;
+    }
+    pub(super) fn close_folder(&mut self) {
+        self.set_focus(None);
+        let Some(id) = self.folder.take() else { return };
+        self.cards = None;
+        self.scroll = 0.0;
+        // Dossier créé puis laissé sans nom ni note : il ne reste pas.
+        if self.m.folder(&id).is_some_and(|f| f.s("name").is_empty()) && self.m.notes_in(Some(&id)).is_empty() {
+            self.m.delete_folder(&id);
+        }
+    }
+    /// Nom du dossier ouvert, enregistré à chaque frappe.
+    pub(super) fn folder_typed(&mut self) {
+        self.fields[FOLDER].limit(60);
+        if let Some(id) = self.folder.clone() {
+            let name = self.fields[FOLDER].text();
+            self.m.rename_folder(&id, &name);
         }
     }
     pub(super) fn note_theme(&mut self, i: usize) {

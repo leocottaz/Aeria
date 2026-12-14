@@ -4,7 +4,7 @@ use super::*;
 use crate::clock::{fmt_date, fmt_time, DAY_MS};
 
 const RED: Color = Color::hex(0xff5a6e);
-const PINK: Color = Color::hex(0xff7ad9);
+use super::tokens::{HALO_PINK as PINK, ORB_IDLE, ORB_MORPH as K, SHELL_RADIUS};
 const CLOCK: Style = display(17.0, 600, 19.55).spaced(-0.2).tabular();
 const SUB: Style = text(11.5, 400);
 
@@ -63,7 +63,7 @@ impl Ui {
             return;
         }
         let x = (self.full_w() - w) / 2.0;
-        let r = if slim { 4.0f32 } else { 18.0 };
+        let r = if slim { 4.0f32 } else { SHELL_RADIUS };
         let r = r.min((w - 2.0 * fl) / 2.0).min(h - INSET).max(0.0);
         let fv = fl.min((h - INSET - r).max(0.0)); // évasement réduit tant que le verre est trop bas
         let (a, b) = (x + fl, x + w - fl);
@@ -280,7 +280,7 @@ impl Ui {
             // Au repos, l'orbe tourne en 7 s : à 20 images par seconde, elle avance de moins d'un pixel par image.
             self.orb_next = self.now + if fast { 33.0 } else { 50.0 };
         }
-        self.orb_body(cv, r, (6.0, 18.0, -3.0), if fast { (2200.0, 1400.0) } else { (9000.0, 7000.0) });
+        self.orb_body(cv, r, (6.0, 18.0, -3.0), if fast { (2200.0, 1400.0) } else { ORB_IDLE });
         let n = self.m.pending().len();
         if n > 0 {
             let (t, st) = (n.to_string(), text(9.5, 700).line(15.0));
@@ -296,12 +296,6 @@ impl Ui {
     /// `periods` = durées de l'ondulation et du tour (ms), zéro = immobile.
     pub(super) fn orb_body(&mut self, cv: &mut Canvas, r: &Rect, halo: (f32, f32, f32), periods: (f64, f64)) {
         let alive = periods.0 > 0.0;
-        // @keyframes morph
-        const K: [[f32; 8]; 3] = [
-            [42., 58., 55., 45., 48., 42., 58., 52.],
-            [58., 42., 46., 54., 55., 58., 42., 45.],
-            [48., 52., 60., 40., 42., 50., 50., 58.],
-        ];
         let p = if alive { self.phase(periods.0) } else { 0.0 };
         let (i, q) = if p < 0.33 { (0, p / 0.33) } else if p < 0.66 { (1, (p - 0.33) / 0.33) } else { (2, (p - 0.66) / 0.34) };
         let q = Ease::InOut.at(q);

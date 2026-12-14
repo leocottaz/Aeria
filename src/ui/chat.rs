@@ -12,7 +12,7 @@ const GREEN: Color = Color::hex(0x3ddc84);
 const BAD: Color = Color::hex(0xff7b8a);
 const ORANGE: Color = Color::hex(0xffb547);
 /// texte des bulles et des cartes
-const BODY: Style = text(13.0, 400);
+use super::tokens::{BODY_STYLE as BODY, BUBBLE_RADIUS, BUBBLE_TAIL};
 const SMALL: Style = text(12.0, 400);
 /// saisie : 13,5 px, interligne 1,45
 const INPUT: Style = text(13.5, 400);
@@ -606,7 +606,7 @@ impl Ui {
         let b = Rect::new(r.right() - cw - 26.0, y, cw + 26.0, th + chips_h + 16.0);
         let a = self.t.accent;
         cv.shadow(&b, 13.0, &[shadow(10.0, 22.0, -12.0, a)]);
-        let path = corners(&b, [17.0, 17.0, 5.0, 17.0]);
+        let path = corners(&b, [BUBBLE_RADIUS, BUBBLE_RADIUS, BUBBLE_TAIL, BUBBLE_RADIUS]);
         cv.fill_path(&path, linear(b, 180.0, a.mix(0.88, Color::WHITE), a.mix(0.88, Color::rgba(0, 0, 0, 1.0))));
         cv.clip_path(&b, &path);
         cv.shadow(&b, 13.0, &[inset(1.0, 0.0, Color::WHITE.fade(0.3))]);

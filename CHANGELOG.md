@@ -8,6 +8,11 @@ existe, sinon celle de `## X.Y.Z`.
 Les versions 1.4.0 et précédentes (version C++) : voir les
 [releases GitHub](https://github.com/leocottaz/Aeria/releases).
 
+## 2.0.1
+
+- Aeria prend maintenant en charge Spotify en source de musique.
+- Les notes peuvent maintenant être rangées dans des dossiers : bouton « Dossier » dans Notes, puis le bouton dossier d'une note pour la ranger.
+
 ## 2.0.0
 
 - Aeria a été entièrement réécrite en Rust : elle n'utilise plus WebView2 et consomme beaucoup moins de mémoire :

@@ -342,7 +342,9 @@ pub struct Model {
     pub timer: Timer,
     pub alerts: Vec<Alert>,
     pub notes: Vec<Map<String, Value>>,
-    /// change à chaque modification des notes
+    /// dossiers de notes (un seul niveau) : id, nom, date de création
+    pub folders: Vec<Map<String, Value>>,
+    /// change à chaque modification des notes ou des dossiers
     pub notes_rev: u64,
 }
 
@@ -368,6 +370,7 @@ impl Model {
             timer: Timer::read(store.load("timer")),
             alerts: Vec::new(),
             notes,
+            folders: list(store.load("noteFolders")),
             notes_rev: 0,
             store,
         };
@@ -398,6 +401,7 @@ impl Model {
             "todos" => objects(&self.todos),
             "reminders" => objects(&self.reminders),
             "notes" => objects(&self.notes),
+            "noteFolders" => objects(&self.folders),
             "timer" => self.timer.json(),
             "modes" => objects(&self.modes),
             "activeMode" => self.active.as_ref().map_or(Value::Null, |(id, t)| json!({"id": id, "since": t})),
@@ -439,9 +443,20 @@ impl Model {
     pub fn note(&self, id: &str) -> Option<&Map<String, Value>> {
         self.notes.iter().find(|n| n.s("id") == id)
     }
-    pub fn add_note(&mut self) -> String {
+    /// Dossier d'une note, s'il existe encore ; `None` = à la racine du carnet.
+    pub fn note_folder<'a>(&self, n: &'a Map<String, Value>) -> Option<&'a str> {
+        Some(n.s("folder")).filter(|f| !f.is_empty() && self.folder(f).is_some())
+    }
+    /// Notes d'un dossier (`None` = racine), la plus récente d'abord.
+    pub fn notes_in(&self, folder: Option<&str>) -> Vec<usize> {
+        let mut v = self.notes_by_recent();
+        v.retain(|&i| self.note_folder(&self.notes[i]) == folder);
+        v
+    }
+    pub fn add_note(&mut self, folder: Option<&str>) -> String {
         let id = uid();
-        let n = json!({"id": id, "title": "", "html": "", "theme": "verre", "updated": now_ms()});
+        let folder = folder.filter(|f| self.folder(f).is_some()).unwrap_or("");
+        let n = json!({"id": id, "title": "", "html": "", "theme": "verre", "folder": folder, "updated": now_ms()});
         self.notes.splice(0..0, list(Some(json!([n]))));
         self.notes_changed();
         id
@@ -470,6 +485,60 @@ impl Model {
     pub fn delete_note(&mut self, id: &str) {
         self.notes.retain(|n| n.s("id") != id);
         self.notes_changed();
+    }
+    /// Range une note dans un dossier (`""` = racine). Sa date de modification ne change pas.
+    pub fn move_note(&mut self, id: &str, folder: &str) {
+        let folder = if self.folder(folder).is_some() { folder } else { "" };
+        let Some(n) = self.notes.iter_mut().find(|n| n.s("id") == id) else { return };
+        n.insert("folder".into(), json!(folder));
+        self.notes_changed();
+    }
+
+    // ---------------------------------------------------------- dossiers de notes
+
+    fn folders_changed(&mut self) {
+        self.notes_rev += 1;
+        self.save("noteFolders");
+    }
+    /// Dossiers dans l'ordre alphabétique (sans tenir compte de la casse), les sans-nom à la fin.
+    pub fn folders_sorted(&self) -> Vec<usize> {
+        let mut v: Vec<usize> = (0..self.folders.len()).collect();
+        v.sort_by_cached_key(|&i| {
+            let name = self.folders[i].s("name").to_lowercase();
+            (name.is_empty(), name, self.folders[i].i("created"))
+        });
+        v
+    }
+    pub fn folder(&self, id: &str) -> Option<&Map<String, Value>> {
+        self.folders.iter().find(|f| f.s("id") == id)
+    }
+    pub fn add_folder(&mut self, name: &str) -> String {
+        let id = uid();
+        let f = json!({"id": id, "name": name.trim(), "created": now_ms()});
+        self.folders.extend(list(Some(json!([f]))));
+        self.folders_changed();
+        id
+    }
+    pub fn rename_folder(&mut self, id: &str, name: &str) {
+        let Some(f) = self.folders.iter_mut().find(|f| f.s("id") == id) else { return };
+        if f.s("name") == name.trim() {
+            return;
+        }
+        f.insert("name".into(), json!(name.trim()));
+        self.folders_changed();
+    }
+    /// Supprime un dossier : ses notes reviennent à la racine, aucune n'est effacée.
+    pub fn delete_folder(&mut self, id: &str) {
+        self.folders.retain(|f| f.s("id") != id);
+        let mut moved = false;
+        for n in self.notes.iter_mut().filter(|n| n.s("folder") == id) {
+            n.insert("folder".into(), json!(""));
+            moved = true;
+        }
+        if moved {
+            self.notes_changed();
+        }
+        self.folders_changed();
     }
 
     // ---------------------------------------------------------- tâches
@@ -742,6 +811,32 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("aeria-model-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         Model::load(Store::at(dir))
+    }
+
+    #[test]
+    fn dossiers_de_notes() {
+        let mut m = model("folders");
+        let cours = m.add_folder("  Cours ");
+        let a = m.add_note(Some(&cours));
+        let b = m.add_note(None);
+        let c = m.add_note(Some("inconnu")); // dossier absent : la note va à la racine
+        let id = |m: &Model, v: Vec<usize>| v.into_iter().map(|i| m.notes[i].s("id").to_string()).collect::<Vec<_>>();
+        assert_eq!(m.folder(&cours).unwrap().s("name"), "Cours");
+        assert_eq!(id(&m, m.notes_in(Some(&cours))), vec![a.clone()]);
+        assert_eq!(id(&m, m.notes_in(None)).len(), 2);
+        m.move_note(&b, &cours);
+        m.move_note(&c, "nulle-part");
+        assert_eq!(m.notes_in(Some(&cours)).len(), 2);
+        assert_eq!(m.note(&c).unwrap().s("folder"), "");
+        let z = m.add_folder("");
+        m.add_folder("archives");
+        assert_eq!(m.folders[m.folders_sorted()[0]].s("name"), "archives");
+        assert_eq!(m.folders[*m.folders_sorted().last().unwrap()].s("id"), z, "sans nom à la fin");
+        m.rename_folder(&cours, "Fac");
+        assert_eq!(list(m.store.load("noteFolders")).iter().find(|f| f.s("id") == cours).unwrap().s("name"), "Fac");
+        m.delete_folder(&cours);
+        assert_eq!((m.notes.len(), m.notes_in(None).len(), m.folders.len()), (3, 3, 2), "aucune note perdue");
+        assert!(list(m.store.load("notes")).iter().all(|n| n.s("folder").is_empty()));
     }
 
     #[test]

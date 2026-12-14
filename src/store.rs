@@ -9,9 +9,10 @@ use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Clés reprises de la version C++ (seulement ce que cette version sait utiliser).
-const KEYS: [&str; 11] = [
+/// Clés reprises de la version C++ ou d'un build de développement (seulement ce que cette version sait utiliser).
+const KEYS: [&str; 12] = [
     "settings", "reminders", "todos", "timer", "notes", "convo", "found", "noteprops", "freeModels", "modes", "activeMode",
+    "noteFolders",
 ];
 const KEEP_DAYS: usize = 7;
 

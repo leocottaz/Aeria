@@ -18,6 +18,8 @@ mod settings;
 mod tasks;
 mod timer;
 mod today;
+mod tokens;
+use tokens::{FIELD_RADIUS, SUBTITLE_STYLE, TITLE_STYLE};
 
 use crate::appnotifs::Status;
 use crate::chat::{Chat, World};
@@ -135,6 +137,13 @@ pub enum Act {
     NoteTrash,
     NoteThemes,
     NoteTheme(usize),
+    /// choix du dossier de la note ouverte, qui se déplie ; un dossier (`""` = aucun)
+    NoteFolders,
+    NoteFolder(String),
+    FolderNew,
+    FolderOpen(String),
+    FolderDel(String),
+    FolderBack,
     Tool(Tool),
     /// texte de la note ouverte
     Body,
@@ -345,7 +354,7 @@ pub struct Theme {
 }
 
 impl Theme {
-    fn new(s: &crate::model::Settings) -> Theme {
+    pub(crate) fn new(s: &crate::model::Settings) -> Theme {
         let c = Color::rgba;
         let w = |a| c(255, 255, 255, a);
         let k = |a| c(16, 16, 28, a);
@@ -411,6 +420,8 @@ pub(super) const FREE: usize = 9;
 pub(super) const INSTR: usize = 10;
 /// champ partagé des modes (nom, appli, valeur d'une étape)
 pub(super) const MODE: usize = 11;
+/// nom du dossier de notes ouvert
+const FOLDER: usize = 12;
 const WHEN: usize = 100;
 const NOTE: usize = 101;
 
@@ -435,6 +446,7 @@ enum Out {
     RemSnooze,
     RemClear,
     Note,
+    Folder,
 }
 
 /// Saisie d'un rappel.
@@ -478,7 +490,7 @@ pub struct Ui {
     hovered: Vec<Act>,
     pressed: Option<Act>,
     mouse: (f32, f32),
-    fields: [Field; 12],
+    fields: [Field; 13],
     draft: Draft,
     popup: Option<Popup>,
     /// champ sous lequel le menu s'ouvre
@@ -495,6 +507,10 @@ pub struct Ui {
     /// tâche modifiée sur place
     editing: Option<String>,
     note: Option<notes::Open>,
+    /// dossier de notes ouvert
+    folder: Option<String>,
+    /// carte de note tenue à la souris
+    grab: Option<notes::Grab>,
     /// cartes de la grille des notes, avec la révision dont elles viennent
     cards: Option<(u64, Rc<Vec<notes::Card>>)>,
     /// page des réglages
@@ -588,6 +604,7 @@ impl Ui {
                 Field::secret("Colle ta clé gratuite…"),
                 Field::area("Ex. : tutoie-moi, je suis développeur, réponds très brièvement…"),
                 Field::new(""),
+                Field::new("Nom du dossier"),
             ],
             md_cache: HashMap::new(),
             thoughts: std::collections::HashSet::new(),
@@ -621,6 +638,8 @@ impl Ui {
             leaving: Vec::new(),
             editing: None,
             note: None,
+            folder: None,
+            grab: None,
             cards: None,
             slide: None,
             autostart: crate::platform::autostart(),
@@ -765,6 +784,9 @@ impl Ui {
     pub fn mouse_move(&mut self, x: f32, y: f32) {
         self.mouse = (x, y);
         self.update_hover();
+        if self.grab.is_some() {
+            self.note_grab_move();
+        }
         if self.selecting {
             match self.focus {
                 _ if self.slide.is_some() => self.slide_to(x),
@@ -807,14 +829,23 @@ impl Ui {
                 self.slide_to(self.mouse.0);
             }
             Some((Act::TodoText(id), _)) if double => self.edit_todo(id),
+            Some((Act::NoteOpen(id), card)) if !double && self.note.is_none() => {
+                self.set_focus(None);
+                self.note_grab(id, card);
+            }
             // Les outils agissent sur la sélection : ils ne la font pas perdre.
-            Some((Act::Tool(_) | Act::NoteThemes | Act::NoteTheme(_), _)) => {}
+            Some((Act::Tool(_) | Act::NoteThemes | Act::NoteTheme(_) | Act::NoteFolders | Act::NoteFolder(_), _)) => {}
             _ => self.set_focus(None),
         }
     }
     pub fn mouse_up(&mut self) {
         self.selecting = false;
         self.slide_end();
+        if self.note_drop() {
+            self.pressed = None;
+            self.next = self.now;
+            return;
+        }
         let (down, up) = (self.pressed.take(), self.top_hit().map(|h| h.act.clone()));
         if let (Some(a), true) = (down.clone(), down == up) {
             self.click(a);
@@ -858,6 +889,7 @@ impl Ui {
             match old {
                 EDIT => self.end_edit(true),
                 TITLE | NOTE => self.save_note(),
+                FOLDER => self.folder_typed(),
                 INSTR => self.save_instructions(),
                 MODE => {
                     self.commit_mode_field();
@@ -890,6 +922,7 @@ impl Ui {
         match f {
             REM => self.reminder_typed(),
             TITLE => self.title_typed(),
+            FOLDER => self.folder_typed(),
             _ => {}
         }
     }
@@ -909,7 +942,7 @@ impl Ui {
             (Key::Digit(n), _) if (1..=7).contains(&n) => self.open_tab(TABS[n - 1]),
             (k, Some(NOTE)) => self.note_key(k, shift),
             (Key::Enter | Key::Tab, Some(TITLE)) => self.set_focus(Some(NOTE)),
-            (Key::Enter, Some(EDIT)) => self.set_focus(None),
+            (Key::Enter, Some(EDIT | FOLDER)) => self.set_focus(None),
             (Key::Enter, Some(MSG)) if !shift => self.send_message(),
             (Key::Enter, Some(f)) if f != MSG && f != INSTR => self.submit(f),
             (Key::Tab, Some(REM)) => {
@@ -918,11 +951,15 @@ impl Ui {
             }
             (k, Some(WHEN)) => self.when_key(k, shift),
             (k, Some(f)) => {
-                let before = (f == REM || f == TITLE).then(|| self.fields[f].text());
+                let before = matches!(f, REM | TITLE | FOLDER).then(|| self.fields[f].text());
                 self.fields[f].key(k, shift);
                 self.fields[f].blink = self.now;
                 if before.is_some_and(|t| t != self.fields[f].text()) {
-                    if f == REM { self.reminder_typed() } else { self.title_typed() }
+                    match f {
+                        REM => self.reminder_typed(),
+                        TITLE => self.title_typed(),
+                        _ => self.folder_typed(),
+                    }
                 }
             }
             _ => {}
@@ -1061,6 +1098,12 @@ impl Ui {
             Act::NoteTrash => self.trash_note(),
             Act::NoteThemes => self.note_themes(),
             Act::NoteTheme(i) => self.note_theme(i),
+            Act::NoteFolders => self.note_folders(),
+            Act::NoteFolder(f) => self.note_folder(&f),
+            Act::FolderNew => self.new_folder(),
+            Act::FolderOpen(id) => self.open_folder(&id),
+            Act::FolderDel(id) => self.leave(id, Out::Folder),
+            Act::FolderBack => self.close_folder(),
             Act::Tool(t) => self.note_tool(t),
             Act::MusicToggle => self.music_do(Do::Toggle),
             Act::MusicNext => self.music_do(Do::Next),
@@ -1115,6 +1158,12 @@ impl Ui {
                 Out::RemDelete => self.m.delete_reminder(id),
                 Out::RemSnooze => self.m.snooze(id, 10),
                 Out::Note => self.m.delete_note(id),
+                Out::Folder => {
+                    self.m.delete_folder(id);
+                    if self.folder.as_ref() == Some(id) {
+                        self.folder = None;
+                    }
+                }
                 Out::RemClear => {}
             }
             if matches!(out, Out::Check | Out::RemDone | Out::RemSnooze) {
@@ -1173,6 +1222,7 @@ impl Ui {
 
     /// Le dock est caché : plus rien n'a besoin de ses animations passées.
     pub fn rest(&mut self) {
+        self.grab = None;
         self.trs = HashMap::new();
         self.marks = HashMap::new();
         self.hits = Vec::new();
@@ -1316,8 +1366,8 @@ impl Ui {
             x += 42.0;
         }
         let (fg, fg2) = (self.t.fg, self.t.fg2);
-        cv.text(title, &display(19.0, 650, 22.8).spaced(-0.3), x, a.y, 400.0, fg);
-        cv.text(sub, &text(12.0, 400), x, a.y + 24.8, 420.0, fg2);
+        cv.text(title, &TITLE_STYLE, x, a.y, 400.0, fg);
+        cv.text(sub, &SUBTITLE_STYLE, x, a.y + 24.8, 420.0, fg2);
         a.y + 42.2 + 12.0
     }
 
@@ -1415,8 +1465,8 @@ impl Ui {
         if on > 0.003 {
             cv.border(&r.inset(-3.0), 13.0, 3.2, a.fade(0.2 * on));
         }
-        cv.fill(r, 10.0, self.t.field);
-        cv.border(r, 10.0, 1.0, a.fade(0.65).mix(on, self.t.stroke));
+        cv.fill(r, FIELD_RADIUS, self.t.field);
+        cv.border(r, FIELD_RADIUS, 1.0, a.fade(0.65).mix(on, self.t.stroke));
     }
 
     /// `.chips button` : pastille de texte. Renvoie sa largeur.

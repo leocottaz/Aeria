@@ -17,6 +17,8 @@ pub fn run(dir: &str) {
     ui.measure_mini(&mut cv);
     let first = ui.m.notes_by_recent().first().map(|&i| ui.m.notes[i]["id"].as_str().unwrap_or("").to_string());
     let note = |a: Act| if first.is_some() { vec![a] } else { vec![] };
+    let folder: Vec<Act> = ui.m.folders_sorted().first().map(|&i| ui.m.folders[i]["id"].as_str().unwrap_or("").to_string())
+        .map(|f| vec![Act::NoteBack, Act::FolderOpen(f)]).unwrap_or_default();
     let shots = [
         ("bar", State::Bar, Tab::Today, vec![]),
         ("today", State::Panel, Tab::Today, vec![]),
@@ -29,6 +31,9 @@ pub fn run(dir: &str) {
         ("notes", State::Panel, Tab::Notes, vec![]),
         ("note", State::Panel, Tab::Notes, note(Act::NoteOpen(first.clone().unwrap_or_default()))),
         ("note-themes", State::Panel, Tab::Notes, note(Act::NoteThemes)),
+        ("note-folders", State::Panel, Tab::Notes, note(Act::NoteFolders)),
+        ("notes-folder", State::Panel, Tab::Notes, folder),
+        ("folder-new", State::Panel, Tab::Notes, vec![Act::FolderBack, Act::FolderNew]),
         ("set-music", State::Panel, Tab::Settings, vec![Act::Page(3)]),
         ("chat", State::Panel, Tab::Chat, vec![]),
         ("set-aeria", State::Panel, Tab::Settings, vec![Act::Page(0)]),

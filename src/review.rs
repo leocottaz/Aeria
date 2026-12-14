@@ -269,7 +269,12 @@ impl Review {
                 t => format!("« {t} »"),
             };
             let text = if text.is_empty() { "(vide)" } else { &text };
-            parts.push(format!("### Note {} — {title} — modifiée {}\n{text}", i + 1, fmt_rel(n.i("updated"), now)));
+            let folder = match m.note_folder(n).and_then(|f| m.folder(f)).map(|f| f.s("name")) {
+                Some("") => " — dans un dossier sans nom".to_string(),
+                Some(name) => format!(" — dossier « {name} »"),
+                None => String::new(),
+            };
+            parts.push(format!("### Note {} — {title}{folder} — modifiée {}\n{text}", i + 1, fmt_rel(n.i("updated"), now)));
         }
         let s = if list.len() > 1 { "s" } else { "" };
         format!(
@@ -479,7 +484,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("aeria-revue-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut m = Model::load(Store::at(dir.clone()));
-        let id = m.add_note();
+        let id = m.add_note(None);
         m.edit_note(&id, "Courses", "<p>pin</p><p>lait</p><p>oeufs</p><p>sel</p>");
         let mut r = Review::load(&m);
         assert!(r.propose(&m, &Map::new(), "k").is_err(), "pas encore lue");
