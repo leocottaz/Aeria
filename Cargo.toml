@@ -8,6 +8,10 @@ publish = false
 
 [dependencies]
 serde_json = { version = "1", features = ["preserve_order"] }
+# Synchro : chiffrement de bout en bout (pur Rust) et QR code de jumelage
+chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
+getrandom = "0.2"
+qrcodegen = "1.8"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.101", features = [

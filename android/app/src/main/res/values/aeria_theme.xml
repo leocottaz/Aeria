@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Produit par src/ui/tokens.rs : ne pas modifier à la main.
+     AERIA_WRITE_ANDROID=1 cargo test ressources_android -->
+<resources>
+    <color name="aeria_fill">#FFF6F7FC</color>
+    <color name="aeria_fg">#EB10101C</color>
+    <color name="aeria_fg2">#9910101C</color>
+    <color name="aeria_fg3">#6610101C</color>
+    <color name="aeria_glass_a">#9EFFFFFF</color>
+    <color name="aeria_glass_b">#4DFFFFFF</color>
+    <color name="aeria_stroke">#BFFFFFFF</color>
+    <color name="aeria_stroke_hi">#FAFFFFFF</color>
+    <color name="aeria_hover">#0D000000</color>
+    <color name="aeria_press">#17000000</color>
+    <color name="aeria_field">#8CFFFFFF</color>
+    <color name="aeria_shadow">#3832325A</color>
+    <item name="aeria_blob" format="float" type="dimen">0.22</item>
+</resources>

@@ -114,6 +114,16 @@ pub fn asset_name(tag: &str) -> String {
     format!("Aeria-{tag}-windows-x64-setup.exe")
 }
 
+/// Lien de téléchargement de l'appli Android pour le QR code de l'annonce : l'APK de la même release que ce dock
+/// (`release.yml`), ou la page des releases pour une version de développement.
+pub fn android_apk_url() -> String {
+    if is_dev() {
+        return format!("{RELEASES}/latest");
+    }
+    let tag = format!("v{}", version());
+    format!("https://{HOST}{DOWNLOAD}{tag}/Aeria-{tag}-android.apk")
+}
+
 /// Contenu d'un SHA256SUMS (« <sha256>  <nom> » par ligne) → empreinte du fichier en minuscules.
 pub fn expected_hash(sums: &str, file: &str) -> Option<String> {
     sums.lines().find_map(|line| {

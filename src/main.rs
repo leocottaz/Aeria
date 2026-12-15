@@ -34,7 +34,10 @@ mod screen;
 #[cfg(feature = "shot")]
 mod shot;
 mod stop;
+mod relay;
+mod remote;
 mod store;
+mod sync;
 mod ui;
 mod when;
 #[cfg_attr(not(windows), path = "linux/window.rs")]

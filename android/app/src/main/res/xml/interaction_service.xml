@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:sessionService="fr.aeria.assistant.AeriaSessionService"
+    android:recognitionService="fr.aeria.assistant.AeriaRecognitionService"
+    android:settingsActivity="fr.aeria.assistant.MainActivity"
+    android:supportsAssist="true" />

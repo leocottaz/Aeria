@@ -1,0 +1,87 @@
+# Relais de synchro d'Aeria
+
+Petit serveur qui fait passer les changements entre les docks PC et l'appli Android. Chacun crée son compte
+(e-mail + mot de passe) depuis Aeria ; un compte = un espace, qui garde un journal de blocs **chiffrés de bout
+en bout** : le serveur n'a pas la clé et ne peut pas les lire.
+
+- Code : `src/main.rs` (Rust, sans dépendance hors `serde_json`). Tests : `cargo test` (Linux).
+- Déploiement : `deploy/` (service systemd, bloc Caddy, `deploy.sh` pour une mise à jour).
+- Sur le VPS : binaire `/opt/aeria-relay/aeria-relay`, utilisateur `aeria`, données `/home/aeria/sync/data`,
+  réglages `/etc/aeria-relay.env` (lisible par root seul), écoute sur `127.0.0.1:8480`, servi par Caddy sur
+  `https://aeria.leocottaz.fr/v1/…`.
+
+## Réglages (variables d'environnement)
+
+| Variable | Rôle | Défaut |
+|---|---|---|
+| `AERIA_RELAY_ADDR` | adresse d'écoute | `127.0.0.1:8480` |
+| `AERIA_RELAY_DATA` | dossier des données | `data` |
+| `AERIA_RELAY_MAX_ACCOUNTS` | nombre de comptes au plus | `500` |
+
+## Administration (sur le VPS)
+
+```sh
+sudo aeria-relay admin list                  # comptes : appareils, taille, création, dernière activité
+sudo aeria-relay admin revoke ami@exemple.fr  # coupe l'accès : appareils déconnectés, connexion et recréation refusées
+sudo aeria-relay admin allow ami@exemple.fr   # rend l'accès (il faut se reconnecter)
+sudo aeria-relay admin delete ami@exemple.fr --oui   # efface le compte et ses données
+```
+
+La commande parle au relais en marche (il garde l'état en mémoire). Elle s'authentifie avec la clé
+`<données>/admin.key`, créée au premier lancement ; les routes `/v1/admin/…` ne répondent qu'aux connexions
+locales qui ne passent pas par Caddy (pas d'en-tête `X-Forwarded-For`).
+
+## Protocole
+
+Les requêtes d'un appareil portent `Authorization: Bearer <jeton>` ; corps et réponses en JSON.
+
+| Requête | Jeton | Réponse |
+|---|---|---|
+| `POST /v1/accounts` `{"email","auth","name"}` | aucun | `{"space", "token"}` : nouveau compte et jeton du premier appareil |
+| `POST /v1/login` `{"email","auth","name"}` | aucun | `{"space", "token"}` : jeton d'un nouvel appareil du compte |
+| `POST /v1/devices` `{"name"}` | appareil | `{"token"}` : jeton d'un nouvel appareil du même espace |
+| `GET /v1/devices` | appareil | `{"devices": [{"id","name","created","self"}]}` |
+| `DELETE /v1/devices/<id>` | appareil | retire un appareil (téléphone perdu) |
+| `POST /v1/changes` `{"blob"}` | appareil | `{"seq"}` : bloc ajouté au journal |
+| `GET /v1/changes?since=N&wait=S` | appareil | `{"items": [{"seq","dev","blob"}], "last"}` ; attend jusqu'à `S` s (30 au plus) s'il n'y a rien après `N` |
+| `GET /v1/health` | aucun | `{"ok": true}` |
+
+Le serveur ne garde que l'empreinte SHA-256 des jetons. Limites : 8 Mio par requête, 4 Mio par réponse
+(la suite vient à la requête suivante), 256 Mio par espace, 16 appareils par espace, 3 comptes créés par heure
+et par adresse IP, 10 connexions ratées par quart d'heure et par compte.
+
+### Mot de passe
+
+Il ne quitte jamais l'appareil, qui en tire deux valeurs par PBKDF2-HMAC-SHA256 (200 000 tours, 32 octets ;
+e-mail en minuscules, sans espaces autour) :
+
+- `auth` = hex(PBKDF2(mot de passe, `"aeria-sync-auth:" + e-mail`)) : preuve de connexion, envoyée. Le serveur
+  garde un sel aléatoire et SHA-256(sel + auth).
+- clé de l'espace = PBKDF2(mot de passe, `"aeria-sync-key:" + e-mail`) : gardée sur l'appareil.
+
+Le serveur ne peut donc pas tirer la clé de ce qu'il reçoit. Revers : un mot de passe oublié ne se réinitialise
+pas (les données restent sur les appareils, mais celles du serveur ne sont plus lisibles).
+
+## Contenu d'un bloc (côté appareils)
+
+`blob` = base64( nonce (12 octets) ‖ ChaCha20-Poly1305(clé de l'espace, nonce, texte, donnée associée = id de l'espace) ).
+
+Texte clair : `{"dev": "pc", "changes": [{"k": "todos", "id": "…", "t": 1734…, "d": {…} | null}]}`
+
+- `k` : `todos`, `reminders`, `notes`, `noteFolders`, `modes`, `phoneChat` (questions du téléphone et réponses du PC), ou `settings` (alors `id` = nom du réglage et
+  `d` = `{"v": valeur}` ; seuls `theme`, `accent` et `customInstr` passent).
+- `t` : heure de la modification (ms). Le plus récent l'emporte, élément par élément ; à égalité, la plus grande
+  empreinte. `d: null` = supprimé (pierre tombale, gardée pour qu'un appareil en retard ne fasse pas revenir
+  l'élément).
+
+La clé de l'espace (32 octets) ne passe jamais par le serveur : chaque PC la recalcule du mot de passe, et elle
+va au téléphone dans le QR code de jumelage (`aeria://pair#<base64url de {"h","s","t","k"}>`).
+
+Code des appareils : `src/sync.rs` (règles, chiffrement), `src/relay.rs` (réseau), `android/…/AeriaSync.kt`.
+
+## À faire
+
+- Compacter le journal : il grossit à chaque modification (une note modifiée = la note entière renvoyée).
+- Page « Appareils » : lister et retirer les appareils (`GET`/`DELETE /v1/devices`).
+- Connexion par e-mail sur Android (aujourd'hui : jumelage par QR code depuis un PC).
+- Changer de mot de passe (il faut rechiffrer le journal avec la nouvelle clé).

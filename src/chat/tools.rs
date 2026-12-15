@@ -101,36 +101,42 @@ impl Chat {
             "start_mode" | "run_routine" => start_mode(w, i.s("name")),
             "stop_mode" => w.m.stop_mode().map(|n| format!("Mode « {n} » arrêté.")).ok_or("Aucun mode n'est en cours.".into()),
             "timer" => timer(w.m, i),
-            "create_reminder" => create_reminder(w.m, i),
             "list_reminders" => Ok(list_reminders(w.m)),
-            "create_note" => {
-                let text = i.s("text").trim();
-                if text.is_empty() {
-                    return Err("La note est vide.".into());
-                }
-                w.m.add_note_text(text);
-                Ok("Note ajoutée au carnet.".into())
-            }
             "read_notes" => Ok(self.review.read_notes(w.m, now_ms())),
             "propose_note_edit" => self.review.propose(w.m, i, &c.id),
-            "create_todo" => {
-                let id = w.m.add_todo(i.s("text")).ok_or("La tâche est vide.")?;
-                let star = i.b("important");
-                if star {
-                    w.m.toggle_star(&id);
-                }
-                let text = w.m.todos.iter().find(|t| t.s("id") == id).map_or("", |t| t.s("text"));
-                Ok(format!("Tâche ajoutée : « {text} »{}.", if star { " (importante)" } else { "" }))
-            }
             "list_todos" => Ok(list_todos(w.m)),
-            "complete_todo" => w
-                .m
-                .complete_todo_text(i.s("text"))
-                .map(|t| format!("Tâche cochée : « {t} »."))
-                .ok_or("Aucune tâche à faire ne correspond (ou plusieurs) : vérifie avec list_todos.".into()),
-            n => Err(format!("Outil inconnu : {n}")),
+            n => on_lists(w.m, n, i).unwrap_or_else(|| Err(format!("Outil inconnu : {n}"))),
         }
     }
+}
+
+/// Outils qui ne touchent qu'aux listes (rappels, tâches, notes) : aussi pour les questions du téléphone.
+pub fn on_lists(m: &mut Model, name: &str, i: &Map<String, Value>) -> Option<Result<String, String>> {
+    Some(match name {
+        "create_reminder" => create_reminder(m, i),
+        "create_note" => {
+            let text = i.s("text").trim();
+            if text.is_empty() {
+                return Some(Err("La note est vide.".into()));
+            }
+            m.add_note_text(text);
+            Ok("Note ajoutée au carnet.".into())
+        }
+        "create_todo" => {
+            let Some(id) = m.add_todo(i.s("text")) else { return Some(Err("La tâche est vide.".into())) };
+            let star = i.b("important");
+            if star {
+                m.toggle_star(&id);
+            }
+            let text = m.todos.iter().find(|t| t.s("id") == id).map_or("", |t| t.s("text"));
+            Ok(format!("Tâche ajoutée : « {text} »{}.", if star { " (importante)" } else { "" }))
+        }
+        "complete_todo" => m
+            .complete_todo_text(i.s("text"))
+            .map(|t| format!("Tâche cochée : « {t} »."))
+            .ok_or("Aucune tâche à faire ne correspond (ou plusieurs) : vérifie avec list_todos.".into()),
+        _ => return None,
+    })
 }
 
 fn start_mode(w: &mut World, name: &str) -> Result<String, String> {

@@ -34,6 +34,9 @@ impl UpdateView {
     pub fn wants_notes(&self) -> bool {
         self.notes_since.is_some()
     }
+    pub(super) fn whats_new_empty(&self) -> bool {
+        self.whats_new.is_empty()
+    }
 }
 
 /// Clés du stockage partagées avec la version C++ (`store.set` de la page).
@@ -52,6 +55,7 @@ impl Ui {
 
     /// Au démarrage : faut-il demander la liste des releases (vérification due, ou nouveautés à montrer) ?
     pub fn update_start(&mut self) -> bool {
+        self.phone_start();
         if updater::is_dev() {
             return false;
         }
@@ -82,6 +86,9 @@ impl Ui {
         self.next = now;
         let manual = std::mem::take(&mut self.update.manual);
         let Some(list) = list else {
+            // Nouveautés introuvables : on réessaiera au prochain lancement (`lastSeenVersion` inchangé), sans
+            // bloquer l'annonce du téléphone qui attend après elles.
+            self.update.notes_since = None;
             if manual {
                 self.update.status = "Impossible de joindre GitHub. Vérifie ta connexion.".into();
             }
@@ -247,7 +254,7 @@ impl Ui {
     }
 
     /// `.ghost` à libellé seul ; `light` : sur la bannière (blanc translucide).
-    fn ghost_text(&mut self, cv: &mut Canvas, act: Act, label: &str, r: &Rect, light: bool) {
+    pub(super) fn ghost_text(&mut self, cv: &mut Canvas, act: Act, label: &str, r: &Rect, light: bool) {
         let (h, p) = (self.hover(&act), self.press(&act));
         self.button(cv, act, r);
         cv.save();
@@ -266,7 +273,7 @@ impl Ui {
     }
 
     /// `.primary` blanc de la bannière et de la carte des nouveautés.
-    fn white_button(&mut self, cv: &mut Canvas, act: Act, label: &str, r: &Rect, enabled: bool) {
+    pub(super) fn white_button(&mut self, cv: &mut Canvas, act: Act, label: &str, r: &Rect, enabled: bool) {
         let (h, p) = (self.hover(&act), self.press(&act));
         if enabled {
             self.button(cv, act, r);
@@ -282,7 +289,7 @@ impl Ui {
     // -------------------------------------------------------------- bannière et nouveautés
 
     /// Fond commun : dégradé d'accent sur le sombre (`.update-banner`, `.whatsnew`).
-    fn accent_card(&mut self, cv: &mut Canvas, r: &Rect, error: bool) {
+    pub(super) fn accent_card(&mut self, cv: &mut Canvas, r: &Rect, error: bool) {
         let (a, base) = (self.t.accent, Color::hex(0x1a1a24));
         cv.shadow(r, 20.0, &[shadow(14.0, 34.0, -10.0, self.t.shadow), shadow(0.0, 26.0, -8.0, a)]);
         let fill = if error { linear(*r, 180.0, Color::hex(0x6b2a35), Color::hex(0x4d1f28)) } else { linear(*r, 180.0, a.mix(0.55, base), a.mix(0.40, base)) };

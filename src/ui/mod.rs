@@ -4,9 +4,11 @@
 
 mod aeria;
 mod bar;
+mod devices;
 mod modes_page;
 mod listen;
 mod update;
+mod phone;
 mod chat;
 mod field;
 mod mini;
@@ -89,6 +91,11 @@ pub enum Act {
     UpdLater,
     UpdSkip,
     WhatsNewClose,
+    /// annonce de l'appli Android : l'ouvrir, aller à une étape, fermer, aller au jumelage
+    PhoneOpen,
+    PhoneStep(usize),
+    PhoneClose,
+    PhonePair,
     VoiceDownload,
     VoiceDelete,
     PillClose,
@@ -170,6 +177,8 @@ pub enum Act {
     Line(usize),
     /// page web
     Link(&'static str),
+    /// bouton de la page Appareils
+    Sync(devices::SyncDo),
     Quit,
     /// tout ce qui est derrière un menu ouvert : un clic le ferme
     Shield,
@@ -278,6 +287,11 @@ pub enum Cmd {
     Pick,
     /// choisir des fichiers à joindre
     Attach,
+    /// créer un compte de synchro (`new`) ou s'y connecter
+    SyncJoin { email: String, password: String, new: bool },
+    /// lien de jumelage d'un nouvel appareil
+    SyncPair,
+    SyncStop,
     Quit,
 }
 
@@ -422,6 +436,9 @@ pub(super) const INSTR: usize = 10;
 pub(super) const MODE: usize = 11;
 /// nom du dossier de notes ouvert
 const FOLDER: usize = 12;
+/// adresse e-mail et mot de passe du compte de synchro
+const SYNC: usize = 13;
+const SYNC_PW: usize = 14;
 const WHEN: usize = 100;
 const NOTE: usize = 101;
 
@@ -469,6 +486,8 @@ pub struct Ui {
     pub tab: Tab,
     pub cmds: Vec<Cmd>,
     pub chat: Chat,
+    /// état de la synchro (page Appareils)
+    pub sync: devices::SyncView,
     /// prochaine image voulue (ms, même horloge que `now`), infini = rien ne bouge
     pub next: f64,
     /// prochaine image de l'orbe seul, qui tourne sans cesse : inutile de tout redessiner pour lui
@@ -490,7 +509,7 @@ pub struct Ui {
     hovered: Vec<Act>,
     pressed: Option<Act>,
     mouse: (f32, f32),
-    fields: [Field; 13],
+    fields: [Field; 15],
     draft: Draft,
     popup: Option<Popup>,
     /// champ sous lequel le menu s'ouvre
@@ -533,6 +552,7 @@ pub struct Ui {
     pub voice: listen::VoiceView,
     pub vpill: listen::Pill,
     pub update: update::UpdateView,
+    pub phone: phone::PhoneIntro,
     /// page Modes : hauteur de la carte, de chaque bloc, largeur intérieure d'un bloc
     modes_h: f32,
     block_h: HashMap<String, f32>,
@@ -575,6 +595,7 @@ impl Ui {
             pinned: false,
             tab: Tab::Today,
             cmds: Vec::new(),
+            sync: devices::SyncView::default(),
             next: f64::INFINITY,
             orb_next: f64::INFINITY,
             mini_w: 0.0,
@@ -605,6 +626,8 @@ impl Ui {
                 Field::area("Ex. : tutoie-moi, je suis développeur, réponds très brièvement…"),
                 Field::new(""),
                 Field::new("Nom du dossier"),
+                Field::new("Adresse e-mail"),
+                Field::secret("Mot de passe"),
             ],
             md_cache: HashMap::new(),
             thoughts: std::collections::HashSet::new(),
@@ -615,6 +638,7 @@ impl Ui {
             voice: listen::VoiceView::default(),
             vpill: listen::Pill::default(),
             update: update::UpdateView::default(),
+            phone: phone::PhoneIntro::default(),
             modes_h: 200.0,
             block_h: HashMap::new(),
             modes_w: 0.0,
@@ -942,6 +966,7 @@ impl Ui {
             (Key::Digit(n), _) if (1..=7).contains(&n) => self.open_tab(TABS[n - 1]),
             (k, Some(NOTE)) => self.note_key(k, shift),
             (Key::Enter | Key::Tab, Some(TITLE)) => self.set_focus(Some(NOTE)),
+            (Key::Enter | Key::Tab, Some(SYNC)) => self.set_focus(Some(SYNC_PW)),
             (Key::Enter, Some(EDIT | FOLDER)) => self.set_focus(None),
             (Key::Enter, Some(MSG)) if !shift => self.send_message(),
             (Key::Enter, Some(f)) if f != MSG && f != INSTR => self.submit(f),
@@ -1004,6 +1029,8 @@ impl Ui {
             self.submit_mode_field();
         } else if f == KEY || f == FREE {
             self.save_key(f);
+        } else if f == SYNC_PW {
+            self.sync_do(devices::SyncDo::Login);
         } else if f == REM || f == WHEN {
             self.submit_reminder();
         } else if f == DUR {
@@ -1036,6 +1063,7 @@ impl Ui {
             Act::Pill => self.pill_click(),
             Act::Mic(f) => self.mic(f),
             Act::UpdCheck | Act::UpdReleases | Act::UpdInstall | Act::UpdLater | Act::UpdSkip | Act::WhatsNewClose => self.update_click(a),
+            Act::PhoneOpen | Act::PhoneStep(_) | Act::PhoneClose | Act::PhonePair => self.phone_click(a),
             Act::VoiceDownload | Act::VoiceDelete | Act::PillClose => self.voice_click(a),
             Act::AlertDone | Act::AlertSnooze => {
                 let Some(id) = self.m.alerts.last().map(|a| a.id.clone()) else { return };
@@ -1116,6 +1144,7 @@ impl Ui {
             Act::Page(_) | Act::Dark(_) | Act::Accent(_) | Act::Mode(_) | Act::Switch(_) | Act::Source(_) => {
                 self.change_setting(a)
             }
+            Act::Sync(d) => self.sync_do(d),
             Act::Quit => self.cmds.push(Cmd::Quit),
             Act::Focus(_) | Act::Row(_) | Act::When(_) | Act::TodoText(_) | Act::Body | Act::NoteBg => {}
             Act::Slider(_) | Act::Lyrics => {}
@@ -1254,6 +1283,7 @@ impl Ui {
             self.run_notice();
         }
         self.cmds.push(Cmd::Mini);
+        self.phone_tick(now);
         if self.state != State::Hidden {
             self.next = now;
         }
@@ -1285,6 +1315,7 @@ impl Ui {
         self.panel(cv);
         self.bar(cv);
         self.update_overlays(cv);
+        self.phone_overlay(cv);
         self.draw_popup(cv);
         self.draw_toast(cv);
         self.drop_hint(cv);

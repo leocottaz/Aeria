@@ -1,0 +1,28 @@
+# /etc/systemd/system/aeria-relay.service — relais de synchro d'Aeria (voir server/README.md)
+[Unit]
+Description=Aeria relay (synchro chiffrée)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=aeria
+Group=aeria
+EnvironmentFile=/etc/aeria-relay.env
+ExecStart=/opt/aeria-relay/aeria-relay
+Restart=on-failure
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/aeria/sync/data
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_INET AF_INET6
+LockPersonality=true
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target

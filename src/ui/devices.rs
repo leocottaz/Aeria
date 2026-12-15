@@ -1,0 +1,219 @@
+//! Réglages › Appareils : synchro par le serveur relais (`relay`). Un compte (e-mail + mot de passe) relie
+//! les PC ; un téléphone se jumelle par un QR code qui porte son jeton et la clé de chiffrement.
+
+use super::settings::{FOOT, HINT};
+use super::*;
+
+const BODY: Style = text(12.0, 400);
+/// Côté du QR code, marge blanche comprise.
+const QR: f32 = 196.0;
+
+/// État de la synchro montré par la page.
+#[derive(Default)]
+pub struct SyncView {
+    /// serveur joignable ; `None` tant qu'on n'en sait rien
+    pub online: Option<bool>,
+    /// jeton refusé par le serveur
+    pub refused: bool,
+    /// une demande est en cours
+    pub busy: bool,
+    pub error: Option<String>,
+    /// QR code du lien de jumelage : côté, modules (ligne par ligne)
+    pub qr: Option<(usize, Vec<bool>)>,
+    /// adresse du compte connecté
+    pub email: String,
+}
+
+impl SyncView {
+    /// Lien de jumelage reçu : on en fait le QR code.
+    pub fn show_link(&mut self, link: &str) {
+        self.busy = false;
+        match qr_cells(link) {
+            Some(q) => {
+                self.qr = Some(q);
+                self.error = None;
+            }
+            None => self.error = Some("QR code impossible à créer".into()),
+        }
+    }
+}
+
+/// QR code d'un texte : côté, modules (ligne par ligne).
+pub(super) fn qr_cells(text: &str) -> Option<(usize, Vec<bool>)> {
+    use qrcodegen::{QrCode, QrCodeEcc};
+    let q = QrCode::encode_text(text, QrCodeEcc::Low).ok()?;
+    let n = q.size() as usize;
+    Some((n, (0..n * n).map(|i| q.get_module((i % n) as i32, (i / n) as i32)).collect()))
+}
+
+/// QR code sur fond blanc arrondi, centré dans `q` (carré).
+pub(super) fn draw_qr(cv: &mut Canvas, q: &Rect, n: usize, cells: &[bool]) {
+    cv.fill(q, 12.0, Color::hex(0xffffff));
+    let m = ((q.w - 16.0) / n as f32).floor();
+    let x0 = q.x + (q.w - m * n as f32) / 2.0;
+    let y0 = q.y + (q.h - m * n as f32) / 2.0;
+    for (i, _) in cells.iter().enumerate().filter(|(_, on)| **on) {
+        let cell = Rect::new(x0 + m * (i % n) as f32, y0 + m * (i / n) as f32, m, m);
+        cv.fill(&cell, 0.0, Color::hex(0x101018));
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum SyncDo {
+    Login,
+    Signup,
+    Pair,
+    HideQr,
+    Stop,
+}
+
+impl Ui {
+    /// Des changements sont arrivés d'un autre appareil.
+    pub fn synced(&mut self) {
+        self.reload_note();
+        // Thème ou accent ont pu changer.
+        self.t = Theme::new(&self.m.settings);
+        self.retint(false);
+        self.next = 0.0;
+    }
+
+    pub(super) fn devices_page(&mut self, cv: &mut Canvas, r: &Rect) -> f32 {
+        let on = self.m.sync_on();
+        let s = &self.sync;
+        let pending = self.m.sync_pending();
+        let intro = if !on {
+            "Tes tâches, rappels, notes et modes, ainsi que le thème et l'accent, se retrouvent sur tes autres PC et \
+             ton téléphone. Ils passent chiffrés par le serveur, qui ne peut pas les lire.\n\n\
+             Le mot de passe sert aussi de clé de chiffrement : sans lui, personne (pas même le serveur) ne peut \
+             relire ces données. Il ne peut pas être réinitialisé."
+                .to_string()
+        } else if s.refused {
+            "Ce PC n'a plus accès au compte de synchro. Désactive puis reconnecte-toi.".to_string()
+        } else {
+            let wait = match pending {
+                0 => String::new(),
+                1 => " 1 changement attend d'être envoyé.".into(),
+                n => format!(" {n} changements attendent d'être envoyés."),
+            };
+            let who = if s.email.is_empty() { String::new() } else { format!(" ({})", s.email) };
+            match s.online {
+                Some(true) => format!("Synchronisé avec {}{who}.{wait}", crate::relay::HOST),
+                Some(false) => format!("Serveur injoignable : les changements partiront dès son retour.{wait}"),
+                None => "Connexion au serveur…".into(),
+            }
+        };
+        let w = r.w - 31.6;
+        let l = cv.layout(&intro, &BODY, w, true);
+        let lh = l.as_ref().map_or(0.0, |l| l.h);
+        let err = s.error.clone();
+        let qr = if on { s.qr.clone() } else { None };
+        let form = if on { 34.0 + 12.0 + 40.0 } else { 34.0 * 3.0 + 8.0 + 12.0 };
+        let h = 42.4 + lh + 12.0 + form + if err.is_some() { 22.0 } else { 0.0 } + if qr.is_some() { QR + 14.0 } else { 0.0 };
+        let c = self.section(cv, Rect::new(r.x, r.y, r.w, h + FOOT + 6.0), "Synchro avec le téléphone");
+        let mut y = r.y + 42.4;
+        if let Some(l) = &l {
+            cv.draw(l, c.x, y, self.t.fg2);
+        }
+        y += lh + 12.0;
+        let busy = self.sync.busy;
+        if !on {
+            for (i, f) in [SYNC, SYNC_PW].into_iter().enumerate() {
+                let b = Rect::new(c.x, y + i as f32 * 42.0, c.w.min(360.0), 34.0);
+                self.field_box(cv, &b, f, self.focus == Some(f));
+                self.input(cv, f, &Rect::new(b.x + 11.0, b.y + 8.0, b.w - 22.0, b.h - 16.0), &text(12.5, 400));
+            }
+            y += 34.0 * 2.0 + 8.0 + 12.0;
+            let label = if busy { "Un instant…" } else { "Se connecter" };
+            let pw = cv.width("Se connecter", &text(13.0, 600)) + 32.0;
+            self.primary_text(cv, Act::Sync(SyncDo::Login), label, &Rect::new(c.x, y, pw, 34.0));
+            let gw = cv.width("Créer un compte", &text(13.0, 400)) + 32.0;
+            self.ghost(cv, Act::Sync(SyncDo::Signup), "Créer un compte", &Rect::new(c.x + pw + 8.0, y, gw, 34.0));
+        } else {
+            let label = if busy { "Un instant…" } else { "Jumeler un téléphone" };
+            let pw = cv.width("Jumeler un téléphone", &text(13.0, 600)) + 32.0;
+            self.primary_text(cv, Act::Sync(SyncDo::Pair), label, &Rect::new(c.x, y, pw, 34.0));
+            let gw = cv.width("Désactiver", &text(13.0, 400)) + 32.0;
+            self.ghost(cv, Act::Sync(SyncDo::Stop), "Désactiver", &Rect::new(c.right() - gw, y, gw, 34.0));
+            y += 34.0 + 12.0;
+            let on = self.m.settings.phone_chat;
+            self.switch(cv, "phoneChat", "Répondre au téléphone", "avec Claude Code (onglet Chat de l'appli)", on, &c, y);
+            y += 6.0;
+        }
+        y += 34.0;
+        if let Some(e) = err {
+            cv.text(&e, &HINT, c.x, y + 7.0, c.w, Color::hex(0xff7b8a));
+            y += 22.0;
+        }
+        if let Some((n, cells)) = qr {
+            y += 14.0;
+            let q = Rect::new(c.x, y, QR, QR);
+            draw_qr(cv, &q, n, &cells);
+            let tx = q.right() + 16.0;
+            let tw = c.right() - tx;
+            let say = "Scanne ce code avec l'appareil photo du téléphone, puis ouvre le lien avec Aeria.\n\n\
+                       Il donne accès à tes données : ne le montre à personne. Il ne sert qu'une fois.";
+            if let Some(l) = cv.layout(say, &BODY, tw, true) {
+                cv.draw(&l, tx, y + 4.0, self.t.fg2);
+            }
+            let gw = cv.width("Masquer", &text(13.0, 400)) + 32.0;
+            self.ghost(cv, Act::Sync(SyncDo::HideQr), "Masquer", &Rect::new(tx, q.bottom() - 34.0, gw, 34.0));
+            y += QR;
+        }
+        y += FOOT + 6.0;
+        // Appli Android : rouvre l'annonce (fonctions, QR code de téléchargement).
+        let say = "Tâches, rappels, notes et assistant sur ton téléphone Android, synchronisés avec ce PC.";
+        let l = cv.layout(say, &BODY, r.w - 31.6, true);
+        let lh = l.as_ref().map_or(0.0, |l| l.h);
+        let h = 42.4 + lh + 12.0 + 34.0 + FOOT + 6.0;
+        let c = self.section(cv, Rect::new(r.x, y + 12.0, r.w, h), "Appli Android");
+        let mut ly = y + 12.0 + 42.4;
+        if let Some(l) = &l {
+            cv.draw(l, c.x, ly, self.t.fg2);
+        }
+        ly += lh + 12.0;
+        let gw = cv.width("Découvrir et installer", &text(13.0, 400)) + 32.0;
+        self.ghost(cv, Act::PhoneOpen, "Découvrir et installer", &Rect::new(c.x, ly, gw, 34.0));
+        y + 12.0 + h - r.y
+    }
+
+    pub(super) fn sync_do(&mut self, d: SyncDo) {
+        if self.sync.busy && d != SyncDo::HideQr {
+            return;
+        }
+        match d {
+            SyncDo::Login | SyncDo::Signup => {
+                let new = d == SyncDo::Signup;
+                let email = self.fields[SYNC].text().trim().to_string();
+                let password = self.fields[SYNC_PW].text();
+                let (user, domain) = email.split_once('@').unwrap_or(("", ""));
+                let problem = if user.is_empty() || !domain.contains('.') {
+                    Some(("Indique ton adresse e-mail", SYNC))
+                } else if password.is_empty() {
+                    Some(("Indique ton mot de passe", SYNC_PW))
+                } else if new && password.chars().count() < 8 {
+                    Some(("Choisis un mot de passe d'au moins 8 caractères", SYNC_PW))
+                } else {
+                    None
+                };
+                if let Some((msg, f)) = problem {
+                    self.sync.error = Some(msg.into());
+                    self.set_focus(Some(f));
+                    return;
+                }
+                self.fields[SYNC_PW].clear();
+                self.set_focus(None);
+                (self.sync.busy, self.sync.error) = (true, None);
+                self.cmds.push(Cmd::SyncJoin { email, password, new });
+            }
+            SyncDo::Pair => {
+                (self.sync.busy, self.sync.error, self.sync.qr) = (true, None, None);
+                self.cmds.push(Cmd::SyncPair);
+            }
+            SyncDo::HideQr => self.sync.qr = None,
+            SyncDo::Stop => {
+                self.sync = SyncView::default();
+                self.cmds.push(Cmd::SyncStop);
+            }
+        }
+    }
+}

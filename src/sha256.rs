@@ -1,4 +1,5 @@
-//! SHA-256 (FIPS 180-4), pour vérifier les modèles vocaux téléchargés sans dépendre du système.
+//! SHA-256 (FIPS 180-4), pour vérifier les modèles vocaux téléchargés sans dépendre du système ; HMAC et PBKDF2
+//! pour les comptes de synchro (partagé avec le serveur relais, `server/`).
 
 const K: [u32; 64] = [
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
@@ -9,6 +10,7 @@ const K: [u32; 64] = [
     0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ];
 
+#[derive(Clone)]
 pub struct Sha256 {
     h: [u32; 8],
     buf: [u8; 64],
@@ -68,16 +70,69 @@ impl Sha256 {
         }
     }
 
-    /// Empreinte en hexadécimal minuscule.
-    pub fn hex(mut self) -> String {
+    /// Empreinte.
+    pub fn finish(mut self) -> [u8; 32] {
         let bits = self.len * 8;
         self.update(&[0x80]);
         while self.fill != 56 {
             self.update(&[0]);
         }
         self.update(&bits.to_be_bytes());
-        self.h.iter().map(|v| format!("{v:08x}")).collect()
+        let mut out = [0u8; 32];
+        for (o, v) in out.chunks_mut(4).zip(self.h) {
+            o.copy_from_slice(&v.to_be_bytes());
+        }
+        out
     }
+
+    /// Empreinte en hexadécimal minuscule.
+    pub fn hex(self) -> String {
+        self.finish().iter().map(|v| format!("{v:02x}")).collect()
+    }
+}
+
+/// HMAC-SHA256 prêt à servir : états après les clés intérieure et extérieure.
+#[allow(dead_code)]
+#[derive(Clone)]
+pub struct Hmac(Sha256, Sha256);
+
+#[allow(dead_code)]
+impl Hmac {
+    pub fn new(key: &[u8]) -> Hmac {
+        let mut k = [0u8; 64];
+        if key.len() > 64 {
+            let mut h = Sha256::default();
+            h.update(key);
+            k[..32].copy_from_slice(&h.finish());
+        } else {
+            k[..key.len()].copy_from_slice(key);
+        }
+        let (mut i, mut o) = (Sha256::default(), Sha256::default());
+        i.update(&k.map(|b| b ^ 0x36));
+        o.update(&k.map(|b| b ^ 0x5c));
+        Hmac(i, o)
+    }
+
+    pub fn sign(&self, data: &[u8]) -> [u8; 32] {
+        let mut i = self.0.clone();
+        i.update(data);
+        let mut o = self.1.clone();
+        o.update(&i.finish());
+        o.finish()
+    }
+}
+
+/// PBKDF2-HMAC-SHA256 (RFC 8018), 32 octets.
+#[allow(dead_code)]
+pub fn pbkdf2(pass: &[u8], salt: &[u8], rounds: u32) -> [u8; 32] {
+    let mac = Hmac::new(pass);
+    let mut u = mac.sign(&[salt, &1u32.to_be_bytes()].concat());
+    let mut out = u;
+    for _ in 1..rounds {
+        u = mac.sign(&u);
+        out.iter_mut().zip(u).for_each(|(o, x)| *o ^= x);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -93,5 +148,13 @@ mod tests {
         assert_eq!(h(b""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
         assert_eq!(h(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
         assert_eq!(h(&[b'a'; 1000]), "41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3");
+    }
+
+    #[test]
+    fn pbkdf2_connu() {
+        // RFC 7914, § 11 et vecteurs publiés pour PBKDF2-HMAC-SHA256.
+        let hex = |b: [u8; 32]| b.iter().map(|v| format!("{v:02x}")).collect::<String>();
+        assert_eq!(hex(super::pbkdf2(b"passwd", b"salt", 1)), "55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc");
+        assert_eq!(hex(super::pbkdf2(b"password", b"salt", 4096)), "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a");
     }
 }

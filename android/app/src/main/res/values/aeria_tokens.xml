@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Produit par src/ui/tokens.rs : ne pas modifier à la main.
+     AERIA_WRITE_ANDROID=1 cargo test ressources_android -->
+<resources>
+    <color name="aeria_accent_violet">#FF8B7CFF</color>
+    <color name="aeria_accent2_violet">#FF5AC8FA</color>
+    <color name="aeria_accent_bleu">#FF3D8BFF</color>
+    <color name="aeria_accent2_bleu">#FF46E0D3</color>
+    <color name="aeria_accent_rose">#FFFF5FA8</color>
+    <color name="aeria_accent2_rose">#FFFFA45C</color>
+    <color name="aeria_accent_vert">#FF2FCF8A</color>
+    <color name="aeria_accent2_vert">#FF9BE15D</color>
+    <color name="aeria_accent_orange">#FFFF8A3D</color>
+    <color name="aeria_accent2_orange">#FFFFD166</color>
+    <color name="aeria_accent_graphite">#FF9AA3B5</color>
+    <color name="aeria_accent2_graphite">#FFD6DBE6</color>
+    <color name="aeria_accent">#FF8B7CFF</color>
+    <color name="aeria_accent2">#FF5AC8FA</color>
+    <color name="aeria_halo_pink">#FFFF7AD9</color>
+    <dimen name="aeria_radius_shell">18dp</dimen>
+    <dimen name="aeria_radius_field">10dp</dimen>
+    <dimen name="aeria_radius_bubble">17dp</dimen>
+    <dimen name="aeria_radius_bubble_tail">5dp</dimen>
+    <integer-array name="aeria_orb_morph">
+        <item>42</item>
+        <item>58</item>
+        <item>55</item>
+        <item>45</item>
+        <item>48</item>
+        <item>42</item>
+        <item>58</item>
+        <item>52</item>
+        <item>58</item>
+        <item>42</item>
+        <item>46</item>
+        <item>54</item>
+        <item>55</item>
+        <item>58</item>
+        <item>42</item>
+        <item>45</item>
+        <item>48</item>
+        <item>52</item>
+        <item>60</item>
+        <item>40</item>
+        <item>42</item>
+        <item>50</item>
+        <item>50</item>
+        <item>58</item>
+    </integer-array>
+    <integer name="aeria_orb_morph_ms">9000</integer>
+    <integer name="aeria_orb_spin_ms">7000</integer>
+    <dimen name="aeria_text_title">19sp</dimen>
+    <integer name="aeria_weight_title">650</integer>
+    <dimen name="aeria_text_subtitle">12sp</dimen>
+    <integer name="aeria_weight_subtitle">400</integer>
+    <dimen name="aeria_text_body">13sp</dimen>
+    <integer name="aeria_weight_body">400</integer>
+    <item name="aeria_spacing_title" format="float" type="dimen">-0.016</item>
+</resources>

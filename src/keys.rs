@@ -12,6 +12,8 @@ use windows::{
 
 pub const ANTHROPIC: &str = "anthropic";
 pub const SLOTS: [&str; 4] = [ANTHROPIC, "groq", "gemini", "openai"];
+/// Accès au serveur de synchro (adresse, jeton de l'appareil, clé de chiffrement) : gardé comme une clé API.
+pub const SYNC: &str = "sync";
 
 /// Même nom que la version C++ : `apikey.bin` (Windows) ou `apikey` (Linux, texte brut en 0600).
 fn file(dir: &Path, slot: &str) -> PathBuf {
@@ -87,11 +89,11 @@ pub fn hint(dir: &Path, slot: &str) -> Option<String> {
 }
 
 pub fn save(dir: &Path, slot: &str, key: &str) -> bool {
-    SLOTS.contains(&slot) && dpapi(key.as_bytes(), true).is_some_and(|b| write_private(&file(dir, slot), &b))
+    (SLOTS.contains(&slot) || slot == SYNC) && dpapi(key.as_bytes(), true).is_some_and(|b| write_private(&file(dir, slot), &b))
 }
 
 pub fn remove(dir: &Path, slot: &str) {
-    if SLOTS.contains(&slot) {
+    if SLOTS.contains(&slot) || slot == SYNC {
         let _ = std::fs::remove_file(file(dir, slot));
     }
 }

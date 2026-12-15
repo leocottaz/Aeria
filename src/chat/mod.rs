@@ -6,7 +6,7 @@ pub mod api;
 pub mod attach;
 pub mod free;
 pub mod markdown;
-mod pro;
+pub(crate) mod pro;
 pub mod prompts;
 pub mod tools;
 

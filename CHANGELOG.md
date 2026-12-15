@@ -10,6 +10,7 @@ Les versions 1.4.0 et précédentes (version C++) : voir les
 
 ## 2.0.1
 
+- Aeria possède désormais une version téléphone automatiquement synchronisée avec la version PC.
 - Aeria prend maintenant en charge Spotify en source de musique.
 - Les notes peuvent maintenant être rangées dans des dossiers : bouton « Dossier » dans Notes, puis le bouton dossier d'une note pour la ranger.
 

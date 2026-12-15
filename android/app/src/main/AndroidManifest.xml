@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Dictée dans le panneau d'assistant. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Alarmes et minuteurs demandés au modèle local. -->
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+    <!-- Appels et SMS préparés par le modèle local : retrouver le numéro d'un contact. -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <!-- Synchro de fond : la tâche attend le réseau. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Rappels : notification à l'heure, même téléphone en veille ou redémarré. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Mises à jour : installer l'APK de la release GitHub (Updater.kt). -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <!-- Android 11+ : services et applis visibles. -->
+    <queries>
+        <!-- Reconnaissance vocale (dictée du panneau). -->
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <!-- Nom des applis du lanceur dont l'écran est joint à une question. -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
+    <application
+        android:label="Aeria"
+        android:icon="@drawable/ic_aeria"
+        android:roundIcon="@drawable/ic_aeria"
+        android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+        <!-- Modèle local sur le GPU (LiteRT-LM, OpenCL). -->
+        <uses-native-library android:name="libvndksupport.so" android:required="false" />
+        <uses-native-library android:name="libOpenCL.so" android:required="false" />
+
+
+        <!-- L'appli : tâches, rappels, notes, réglages. -->
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- Jumelage : lien aeria://pair#… du QR code affiché par le dock (Réglages › Appareils). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="aeria" android:host="pair" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".NoteActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- Alarme des rappels, boutons des notifications, redémarrage. -->
+        <receiver
+            android:name=".ReminderReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Réponse de PackageInstaller pendant une mise à jour. -->
+        <receiver
+            android:name=".UpdateReceiver"
+            android:exported="false" />
+
+        <!-- Synchro de fond (toutes les 15 minutes environ). -->
+        <service
+            android:name=".SyncJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <!-- Le service d'assistant : c'est lui qui fait apparaître Aeria
+             dans Paramètres › Applis par défaut › Assistant numérique. -->
+        <service
+            android:name=".AeriaInteractionService"
+            android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <meta-data
+                android:name="android.voice_interaction"
+                android:resource="@xml/interaction_service" />
+            <intent-filter>
+                <action android:name="android.service.voice.VoiceInteractionService" />
+            </intent-filter>
+        </service>
+
+        <!-- Crée le panneau affiché par-dessus l'appli en cours. -->
+        <service
+            android:name=".AeriaSessionService"
+            android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION" />
+
+        <!-- Composant sans rôle : l'activer puis le désactiver relance le service d'assistant (voir AeriaInteractionService.revive). -->
+        <activity-alias
+            android:name=".Revive"
+            android:enabled="false"
+            android:exported="false"
+            android:targetActivity=".MainActivity" />
+
+        <!-- Android exige un service de reconnaissance vocale : ici un bouchon. -->
+        <service
+            android:name=".AeriaRecognitionService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.speech.RecognitionService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.speech"
+                android:resource="@xml/recognition_service" />
+        </service>
+    </application>
+</manifest>

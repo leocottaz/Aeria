@@ -1,0 +1,18 @@
+[package]
+name = "aeria-relay"
+version = "0.1.0"
+edition = "2021"
+description = "Serveur relais de la synchro d'Aeria : garde des blocs chiffrés qu'il ne sait pas lire"
+publish = false
+
+# Paquet à part : n'entre pas dans la compilation du dock.
+[workspace]
+
+[dependencies]
+serde_json = "1"
+
+[profile.release]
+opt-level = 2
+lto = true
+codegen-units = 1
+strip = true

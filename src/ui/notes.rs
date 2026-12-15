@@ -939,6 +939,25 @@ impl Ui {
         n.updated = self.m.note(&n.id).map_or(n.updated, |m| m.i("updated"));
     }
 
+    /// La note ouverte a changé sur un autre appareil : sans modification en cours ici, on montre la nouvelle
+    /// version ; supprimée là-bas, elle se ferme.
+    pub(super) fn reload_note(&mut self) {
+        let Some(n) = self.note.as_mut().filter(|n| !n.closing && !n.dirty) else { return };
+        let Some(m) = self.m.note(&n.id) else {
+            n.closing = true;
+            self.set_focus(None);
+            return;
+        };
+        if m.i("updated") == n.updated {
+            return;
+        }
+        let title = m.s("title").to_string();
+        (n.doc, n.theme, n.updated) = (Doc::new(m.s("html")), theme(m.s("theme")), m.i("updated"));
+        if self.focus != Some(TITLE) {
+            self.fields[TITLE].set_text(&title);
+        }
+    }
+
     pub(super) fn close_note(&mut self) {
         self.set_focus(None);
         self.save_note();

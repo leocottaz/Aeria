@@ -6,6 +6,8 @@ use crate::gfx::Color;
 use crate::media::Source;
 use crate::note;
 use crate::store::Store;
+use crate::sync::{self, Change, Ledger};
+use std::cell::RefCell;
 use serde_json::{json, Map, Value};
 
 pub fn uid() -> String {
@@ -124,6 +126,8 @@ pub struct Settings {
     /// proposer aussi les préversions (`vX.Y.Z-dev1`)
     pub update_dev: bool,
     pub update_skipped: String,
+    /// répondre par Claude Code aux questions posées sur le téléphone
+    pub phone_chat: bool,
 }
 
 /// La valeur enregistrée si elle est connue, sinon la première.
@@ -188,6 +192,7 @@ impl Settings {
             update_check: on("updateCheck", true),
             update_dev: on("updateDev", false),
             update_skipped: v.s("updateSkipped").into(),
+            phone_chat: on("phoneChat", true),
         }
     }
 }
@@ -344,8 +349,14 @@ pub struct Model {
     pub notes: Vec<Map<String, Value>>,
     /// dossiers de notes (un seul niveau) : id, nom, date de création
     pub folders: Vec<Map<String, Value>>,
+    /// conversation du téléphone : questions et réponses (synchronisée)
+    pub phone_chat: Vec<Map<String, Value>>,
     /// change à chaque modification des notes ou des dossiers
     pub notes_rev: u64,
+    /// registre de la synchro avec les autres appareils ; `None` tant qu'elle n'est pas activée
+    ledger: RefCell<Option<Ledger>>,
+    /// changements trouvés depuis le dernier passage du dock, à transmettre au fil d'envoi
+    fresh: RefCell<Vec<Change>>,
 }
 
 impl Model {
@@ -371,13 +382,21 @@ impl Model {
             alerts: Vec::new(),
             notes,
             folders: list(store.load("noteFolders")),
+            phone_chat: list(store.load("phoneChat")),
             notes_rev: 0,
+            ledger: RefCell::new(match store.load("sync") {
+                v @ Some(Value::Object(_)) => Some(Ledger::read(v)),
+                _ => None,
+            }),
+            fresh: RefCell::default(),
             store,
         };
         if old {
             m.save("notes");
         }
         m.apply_mode();
+        // Ce qui a changé pendant que le dock était fermé (ou par une autre version) part aussi.
+        m.track_all();
         m
     }
 
@@ -395,20 +414,140 @@ impl Model {
         self.store.keys_dir()
     }
 
-    fn save(&self, key: &str) {
+    /// Contenu enregistré d'une clé du modèle.
+    fn value(&self, key: &str) -> Value {
         let objects = |l: &[Map<String, Value>]| Value::Array(l.iter().cloned().map(Value::Object).collect());
-        let v = match key {
+        match key {
             "todos" => objects(&self.todos),
             "reminders" => objects(&self.reminders),
             "notes" => objects(&self.notes),
             "noteFolders" => objects(&self.folders),
             "timer" => self.timer.json(),
             "modes" => objects(&self.modes),
+            "phoneChat" => objects(&self.phone_chat),
             "activeMode" => self.active.as_ref().map_or(Value::Null, |(id, t)| json!({"id": id, "since": t})),
             _ => Value::Object(self.raw_settings.clone()),
-        };
-        self.save_key(key, &v);
+        }
     }
+    fn save(&self, key: &str) {
+        let v = self.value(key);
+        self.save_key(key, &v);
+        self.track(key, &v);
+    }
+
+    // ---------------------------------------------------------- synchro
+
+    /// Relève les changements d'une clé pour la synchro.
+    fn track(&self, key: &str, v: &Value) {
+        self.track_at(key, v, now_ms());
+    }
+    fn track_at(&self, key: &str, v: &Value, now: i64) {
+        let mut l = self.ledger.borrow_mut();
+        let Some(l) = l.as_mut() else { return };
+        let new = l.diff(key, v, now);
+        if !new.is_empty() {
+            self.fresh.borrow_mut().extend(new);
+            self.save_key("sync", &l.json());
+        }
+    }
+    fn track_all(&self) {
+        self.track_all_at(now_ms());
+    }
+    fn track_all_at(&self, now: i64) {
+        for k in sync::LISTS.into_iter().chain(["settings"]) {
+            self.track_at(k, &self.value(k), now);
+        }
+    }
+    pub fn sync_on(&self) -> bool {
+        self.ledger.borrow().is_some()
+    }
+    /// Active la synchro : tout ce qui est ici partira au premier envoi. En rejoignant un compte qui a déjà des
+    /// données (`join`), ce qui est ici est daté du tout début : la version du compte l'emporte (thème, accent…),
+    /// et seuls les éléments qu'il n'a pas s'y ajoutent.
+    pub fn sync_start(&mut self, join: bool) {
+        *self.ledger.borrow_mut() = Some(Ledger::default());
+        self.fresh.borrow_mut().clear();
+        self.track_all_at(if join { 1 } else { now_ms() });
+    }
+    pub fn sync_stop(&mut self) {
+        *self.ledger.borrow_mut() = None;
+        self.fresh.borrow_mut().clear();
+        self.save_key("sync", &Value::Null);
+    }
+    /// Changements en attente d'envoi (au démarrage du fil d'envoi).
+    pub fn sync_outbox(&self) -> Vec<Change> {
+        self.fresh.borrow_mut().clear();
+        self.ledger.borrow().as_ref().map_or(Vec::new(), |l| l.outbox.clone())
+    }
+    /// Changements trouvés depuis le dernier appel.
+    pub fn sync_fresh(&self) -> Vec<Change> {
+        std::mem::take(&mut *self.fresh.borrow_mut())
+    }
+    /// Nombre de changements pas encore reçus par le serveur.
+    pub fn sync_pending(&self) -> usize {
+        self.ledger.borrow().as_ref().map_or(0, |l| l.outbox.len())
+    }
+    pub fn sync_seen(&self) -> u64 {
+        self.ledger.borrow().as_ref().map_or(0, |l| l.seen)
+    }
+    /// Le serveur a reçu ces changements.
+    pub fn sync_sent(&mut self, done: &[Change]) {
+        let mut l = self.ledger.borrow_mut();
+        let Some(l) = l.as_mut() else { return };
+        l.sent(done);
+        self.save_key("sync", &l.json());
+    }
+    /// Applique les changements des autres appareils ; vrai si quelque chose a changé ici.
+    pub fn absorb(&mut self, changes: &[Change], seen: u64) -> bool {
+        let mut touched: Vec<&str> = Vec::new();
+        {
+            let mut l = self.ledger.borrow_mut();
+            let Some(l) = l.as_mut() else { return false };
+            l.seen = seen;
+            for c in changes {
+                if !l.accept(c) {
+                    continue;
+                }
+                match c.kind.as_str() {
+                    "todos" => sync::apply_list(&mut self.todos, c),
+                    "reminders" => sync::apply_list(&mut self.reminders, c),
+                    "notes" => sync::apply_list(&mut self.notes, c),
+                    "noteFolders" => sync::apply_list(&mut self.folders, c),
+                    "modes" => sync::apply_list(&mut self.modes, c),
+                    "phoneChat" => sync::apply_list(&mut self.phone_chat, c),
+                    "settings" => sync::apply_setting(&mut self.raw_settings, c),
+                    _ => continue,
+                }
+                let k = sync::LISTS.into_iter().chain(["settings"]).find(|k| *k == c.kind).unwrap_or("settings");
+                if !touched.contains(&k) {
+                    touched.push(k);
+                }
+            }
+            self.save_key("sync", &l.json());
+        }
+        if touched.contains(&"settings") {
+            self.own = Settings::read(&self.raw_settings);
+            self.apply_mode();
+        }
+        if touched.iter().any(|k| *k == "notes" || *k == "noteFolders") {
+            self.notes_rev += 1;
+        }
+        if touched.contains(&"reminders") {
+            // Un rappel arrêté ou supprimé ailleurs ne sonne plus ici.
+            let (r, gone) = (&self.reminders, |id: &str| changes.iter().any(|c| c.kind == "reminders" && c.id == id));
+            self.alerts.retain(|a| !gone(&a.id) || r.iter().any(|x| x.s("id") == a.id && !x.b("done")));
+        }
+        for k in &touched {
+            // Le registre connaît déjà ces versions : rien ne repart.
+            self.save(k);
+        }
+        !touched.is_empty()
+    }
+
+    pub fn save_phone_chat(&self) {
+        self.save("phoneChat");
+    }
+
     pub fn save_modes(&self) {
         self.save("modes");
         self.save("activeMode");

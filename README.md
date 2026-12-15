@@ -1,15 +1,16 @@
 # Aeria
 
 Dock en verre qui descend du haut de l'écran : rappels, to-do, minuteur, notes, musique en cours avec paroles,
-commande vocale et chat avec Claude.
+commande vocale et chat avec Claude. Une **appli Android** reprend tâches, rappels et notes, synchronisés et
+chiffrés de bout en bout avec le PC.
 
 Application native en **Rust**, sans navigateur embarqué :
 
 - **Windows** : Win32, dessin Direct2D et DirectWrite, fond acrylique.
 - **Linux** (X11, ou XWayland sous Wayland) : GTK 3, dessin Cairo et Pango.
 
-La version 1.4.0 et les précédentes étaient écrites en C++ avec une interface WebView2. Leur code est sur la branche
-`cpp`, et une copie installée se met à jour vers cette version (voir « Publier une version »).
+La version 1.4.0 et les précédentes étaient écrites en C++ avec une interface WebView2. Leur code reste dans l'historique
+Git (tag `v1.4.0`), et une copie installée se met à jour vers cette version (voir « Publier une version »).
 
 ## Télécharger
 
@@ -21,6 +22,7 @@ Chaque version est publiée dans les **Releases** GitHub :
 | Windows (portable) | `Aeria-vX.Y.Z-windows-x64.zip` | Décompresse et lance `Aeria.exe`. |
 | Debian, Ubuntu (recommandé) | `aeria_X.Y.Z_amd64.deb` | `sudo apt install ./aeria_X.Y.Z_amd64.deb` ; la commande `aeria` et l'entrée de menu apparaissent. |
 | Autres distributions | `Aeria-vX.Y.Z-linux-x86_64.tar.gz` | Décompresse et lance `aeria`. Paquets requis : GTK 3, libcurl, libX11. |
+| Android 11 ou plus | `Aeria-vX.Y.Z-android.apk` | Ouvre le fichier sur le téléphone et autorise l'installation depuis le navigateur. Le plus simple : scanne le QR code de Réglages › Appareils › « Appli Android » sur le PC. Mises à jour automatiques depuis l'appli. Pas de version iPhone. |
 
 Tes rappels, notes et clés sont conservés quand tu désinstalles ou mets à jour (`%APPDATA%\Aeria` et
 `%LOCALAPPDATA%\Aeria` sous Windows, `~/.local/share/Aeria` et `~/.config/Aeria` sous Linux).
@@ -42,8 +44,19 @@ Tes rappels, notes et clés sont conservés quand tu désinstalles ou mets à jo
   whisper.cpp (modèle téléchargé à la demande, Réglages → Voix).
 - Claude peut créer des rappels, des notes et des tâches, chercher et ouvrir des fichiers, lancer des modes et
   piloter le minuteur.
+- **Synchro et téléphone** (Réglages › Appareils) : crée un compte (e-mail et mot de passe) pour relier tes PC,
+  puis scanne le QR code avec l'appli Android. Tâches, rappels, notes, dossiers, modes et thème passent d'un appareil
+  à l'autre. Sur le téléphone, Aeria s'ouvre par-dessus n'importe quelle appli avec le raccourci d'assistant, une fois
+  choisie comme assistant par défaut ; les questions y sont répondues par Claude Code sur ton PC allumé, ou par un
+  modèle installé sur le téléphone, hors ligne.
 - Linux : pas de notifications des autres applis (aucun bureau ne permet de les relire), pas de mise à jour
   automatique (installe le nouveau paquet), capture d'écran impossible sous Wayland.
+
+## Confidentialité
+
+Pas de publicité, pas de statistiques d'usage. Sans compte, tout reste sur l'appareil. Avec la synchro, le serveur
+ne voit que des données chiffrées qu'il ne peut pas lire. Détails, services tiers et autorisations du téléphone :
+[PRIVACY.md](PRIVACY.md).
 
 ## Compiler
 
@@ -75,6 +88,24 @@ cargo build --release                 # target/release/aeria
 Programmes appelés s'ils sont là : `xdg-open`, `wpctl` ou `pactl` (volume), `loginctl` (verrouillage), `parec` ou
 `arecord` (micro), `canberra-gtk-play` ou `paplay` (son), `gtk-launch`.
 
+### Android
+
+JDK 17 et le SDK Android (`local.properties` : `sdk.dir=…`). Dans `android/` :
+
+```bash
+./gradlew testDebugUnitTest assembleDebug                     # app/build/outputs/apk/debug/
+./gradlew assembleRelease -PaeriaVersion=2.0.1                # version et versionCode tirés du numéro
+```
+
+Une version signée avec une autre clé que celle des releases ne peut pas remplacer l'appli installée depuis GitHub
+(il faut d'abord la désinstaller). La clé de signature est lue dans `~/Android/aeria-release.properties` (ou le
+fichier nommé par `AERIA_SIGNING`) ; sans elle, la clé de débogage est utilisée.
+
+### Serveur de synchro
+
+`server/` : le relais (Rust, une seule dépendance), son protocole et son déploiement. Voir
+[server/README.md](server/README.md).
+
 ### Données d'un build de développement
 
 Sans `AERIA_VERSION`, le build garde ses données dans `%APPDATA%\Aeria Native\data` (copiées depuis Aeria la première
@@ -90,8 +121,10 @@ git tag v1.5.0 && git push origin v1.5.0
 
 Avant de taguer, ajouter la section `## X.Y.Z` de [`CHANGELOG.md`](CHANGELOG.md) : elle devient le texte de la release
 et l'écran « Nouveautés » de l'application (le workflow échoue si elle manque). GitHub Actions
-(`.github/workflows/release.yml`) construit l'installateur Windows, le ZIP, le `.deb` et l'archive
-Linux, écrit `SHA256SUMS` et les attache à la Release. Un tag à suffixe (`v1.5.0-dev1`) reste une pre-release, que
+(`.github/workflows/release.yml`) construit l'installateur Windows, le ZIP, le `.deb`, l'archive
+Linux et l'APK Android, écrit `SHA256SUMS` et les attache à la Release. L'APK n'est construit que si les secrets
+`ANDROID_KEYSTORE` (clé en base64) et `ANDROID_KEYSTORE_PASSWORD` existent dans le dépôt
+(`tools\android-secrets.ps1` aide à les poser) ; sinon la release sort sans lui. Un tag à suffixe (`v1.5.0-dev1`) reste une pre-release, que
 l'updater ne propose qu'à ceux qui ont coché « Accepter les versions de développement » (Réglages › Système ; les
 copies C++ 1.4.0 ne la voient jamais). `ci.yml` compile et teste les deux plateformes à chaque push.
 
@@ -104,6 +137,10 @@ télécharge `Aeria-vX.Y.Z-windows-x64-setup.exe`, vérifie son empreinte dans `
 l'`AppId` de `installer/windows/aeria.iss` ne doivent jamais changer : c'est par eux que les copies installées, y
 compris l'ancienne version C++, trouvent la nouvelle. Le Setup retire aussi les fichiers de l'ancienne version
 (`ui\`, DLL et cache de WebView2).
+
+**Mise à jour automatique (Android)** : l'appli regarde les Releases à l'ouverture (toutes les 6 h au plus),
+télécharge `Aeria-vX.Y.Z-android.apk`, vérifie son empreinte dans `SHA256SUMS` et l'installe (Android demande une
+confirmation la première fois). Toutes les APK doivent être signées par la même clé.
 
 ## Organisation
 
@@ -129,10 +166,15 @@ compris l'ancienne version C++, trouvent la nouvelle. Le Setup retire aussi les 
 | `src/modes.rs`, `src/drop.rs` | Modes ; fichiers glissés-déposés |
 | `src/voice.rs`, `src/ui/listen.rs`, `native/whisper_shim.cpp` | micro, mot de réveil, Whisper ; page Voix et pilule |
 | `src/updater.rs`, `src/ui/update.rs` | Releases GitHub, téléchargement vérifié, bannière et nouveautés |
+| `src/sync.rs`, `src/relay.rs` | synchro : règles et chiffrement ; client du serveur relais |
+| `src/remote.rs` | questions posées sur le téléphone, répondues par Claude Code sur le PC |
+| `src/ui/devices.rs`, `src/ui/phone.rs` | Réglages › Appareils (compte, jumelage par QR code) ; annonce de l'appli Android |
 | `src/linux/` | Linux : `ffi.rs` (liaisons C), `window.rs` (hôte GTK), `http.rs` (libcurl), `platform.rs`, `mpris.rs`, `pc.rs`, `appnotifs.rs` |
 | `build.rs`, `native/` | compilation de whisper.cpp et de l'icône Windows |
 | `installer/` | `windows/aeria.iss` (Inno Setup), `linux/` (entrée de menu, icône SVG) |
-| `tools/` | empaquetage, captures (`shot.py`), mesures (`measure.ps1`), notes de release |
+| `android/` | appli Android (Kotlin, sans bibliothèque d'interface) : assistant, synchro, rappels, mises à jour |
+| `server/` | serveur relais de la synchro |
+| `tools/` | empaquetage, captures (`shot.py`), mesures (`measure.ps1`), notes de release, secrets Android |
 
 Un module propre à un système est choisi par `#[cfg_attr(not(windows), path = "linux/….rs")]` ; un fichier mixte
 sépare ses parties par `#[cfg(windows)]`.

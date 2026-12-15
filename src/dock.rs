@@ -106,6 +106,10 @@ pub struct Dock {
     listen_close: f64,
     app_tick: bool,
     engine: Engine,
+    /// fils de la synchro, quand elle est activée
+    relay: Option<crate::relay::Relay>,
+    /// questions du téléphone, répondues par Claude Code
+    remote: crate::remote::Remote,
     monitor: isize,
     screen: Px,
     cursor: Cursor,
@@ -145,6 +149,8 @@ impl Dock {
             listen_close: 0.0,
             app_tick: false,
             engine: Engine::new(feed.clone(), ui.m.keys_dir()),
+            relay: None,
+            remote: Default::default(),
             feed,
             news,
             ui,
@@ -168,6 +174,7 @@ impl Dock {
         d.frame = d.target(State::Hidden);
         // Le mode Pro a besoin de savoir si Claude Code est là (page Aeria, carte « pas de clé »).
         d.engine.check();
+        d.relay_start();
         d.host.accept_drops(&d.feed);
         d.sync_voice();
         d.voice.status();
@@ -359,6 +366,11 @@ impl Dock {
                 News::Lyrics(key, l) => self.ui.got_lyrics(&key, l),
                 News::App(n) => self.ui.got_note(n, now),
                 News::AppStatus(s) => self.ui.got_status(s, now),
+                News::Wire(id, w) if crate::remote::owns(id) => {
+                    if self.remote.wire(&mut self.ui.m, &mut self.ui.cmds, id, w) {
+                        self.ui.synced();
+                    }
+                }
                 News::Wire(id, w) => self.ui.chat_news(now, |c, d| c.wire(d, id, w)),
                 News::Found(id, r) => self.ui.chat_news(now, |c, d| c.on_found(d, id, r)),
                 News::Shot(id, r) => self.ui.chat_news(now, |c, d| c.on_shot(d, id, r)),
@@ -387,6 +399,7 @@ impl Dock {
                 }
                 News::VoiceDownloaded(e) => self.voice.downloaded(e),
                 News::Listening(on) => self.set_listening(on),
+                News::Sync(e) => self.sync_news(e),
             }
         }
     }
@@ -417,6 +430,12 @@ impl Dock {
 
     fn run_commands(&mut self) {
         self.sync_voice();
+        self.remote.poll(&mut self.ui.m, &mut self.ui.cmds);
+        // Changements faits ici depuis le dernier passage : au fil d'envoi.
+        let fresh = self.ui.m.sync_fresh();
+        if let Some(r) = &self.relay {
+            r.send(fresh);
+        }
         for c in std::mem::take(&mut self.ui.cmds) {
             match c {
                 Cmd::UpdateCheck => crate::updater::check(&self.feed, self.ui.m.settings.update_dev),
@@ -461,9 +480,67 @@ impl Dock {
                 }
                 Cmd::Attach => pc::pick_files(&self.feed, self.host.owner()),
                 Cmd::Pick => pc::pick(&self.feed, self.host.owner()),
+                Cmd::SyncJoin { email, password, new } => crate::relay::join(&self.feed, crate::relay::HOST.into(), email, password, new),
+                Cmd::SyncPair => match crate::relay::Account::load(self.ui.m.keys_dir()) {
+                    Some(a) => crate::relay::invite(&self.feed, a, "téléphone"),
+                    None => self.sync_news(crate::relay::Event::Invite(Err("accès à la synchro introuvable".into()))),
+                },
+                Cmd::SyncStop => {
+                    self.relay = None;
+                    crate::relay::Account::forget(self.ui.m.keys_dir());
+                    self.ui.m.sync_stop();
+                }
                 Cmd::Quit => self.quit(),
             }
         }
+    }
+
+    // -------------------------------------------------------------- synchro
+
+    /// Lance les fils de synchro si elle est activée et que l'accès est là.
+    fn relay_start(&mut self) {
+        self.relay = None;
+        if !self.ui.m.sync_on() {
+            return;
+        }
+        let Some(a) = crate::relay::Account::load(self.ui.m.keys_dir()) else { return };
+        self.ui.sync.email = a.email.clone();
+        let r = crate::relay::Relay::start(a, self.ui.m.sync_seen(), self.feed.clone());
+        r.send(self.ui.m.sync_outbox());
+        self.relay = Some(r);
+    }
+
+    fn sync_news(&mut self, e: crate::relay::Event) {
+        use crate::relay::Event;
+        let s = &mut self.ui.sync;
+        match e {
+            Event::Sent(c) => self.ui.m.sync_sent(&c),
+            Event::Got(c, last) => {
+                if self.ui.m.absorb(&c, last) {
+                    self.ui.synced();
+                }
+            }
+            Event::Online(on) => s.online = Some(on),
+            Event::Refused => {
+                s.refused = true;
+                self.relay = None;
+            }
+            Event::Joined(Ok(a), new) => {
+                s.busy = false;
+                if !a.save(self.ui.m.keys_dir()) {
+                    s.error = Some("Impossible d'enregistrer l'accès à la synchro".into());
+                    return;
+                }
+                self.ui.m.sync_start(!new);
+                self.relay_start();
+            }
+            Event::Joined(Err(e), _) | Event::Invite(Err(e)) => {
+                s.busy = false;
+                s.error = Some(e);
+            }
+            Event::Invite(Ok(link)) => s.show_link(&link),
+        }
+        self.ui.next = 0.0;
     }
 
     // -------------------------------------------------------------- souris

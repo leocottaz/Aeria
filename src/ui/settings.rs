@@ -5,13 +5,14 @@ use super::*;
 use crate::model::ACCENTS;
 
 /// Nom dans le fichier de réglages, titre, icône, portée ou non.
-const PAGES: [(&str, &str, &str, bool); 7] = [
+const PAGES: [(&str, &str, &str, bool); 8] = [
     ("aeria", "Aeria", "sparkles", true),
     ("appearance", "Apparence", "palette", true),
     ("behavior", "Comportement", "eye", true),
     ("music", "Musique", "music", true),
     ("voice", "Voix", "mic", true),
     ("modes", "Modes", "routine", true),
+    ("devices", "Appareils", "repeat", true),
     ("system", "Système", "cpu", true),
 ];
 
@@ -86,6 +87,7 @@ impl Ui {
             "appearance" => ui.appearance(cv, r),
             "behavior" => ui.behavior(cv, r),
             "music" => ui.music_page(cv, r),
+            "devices" => ui.devices_page(cv, r),
             _ => ui.system(cv, r),
         });
     }
@@ -404,6 +406,7 @@ impl Ui {
                     "voiceWake" => s.voice_wake,
                     "updateCheck" => s.update_check,
                     "updateDev" => s.update_dev,
+                    "phoneChat" => s.phone_chat,
                     _ => s.sound,
                 };
                 self.m.set(k, !on);

@@ -70,7 +70,7 @@ fn error_text(res: Option<&Value>, (exit, err): (i32, String)) -> String {
 }
 
 /// Une ligne d'action → l'appel d'outil équivalent.
-fn to_tool(kind: &str, body: &str) -> (&'static str, Value) {
+pub(crate) fn to_tool(kind: &str, body: &str) -> (&'static str, Value) {
     let f: Vec<&str> = body.split('|').map(str::trim).collect();
     let at = |i: usize| f.get(i).copied().unwrap_or("");
     let rest = |i: usize| f.get(i..).unwrap_or(&[]).join(" | ");

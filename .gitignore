@@ -1,5 +1,6 @@
 # Builds
 /target/
+/server/target/
 /stage/
 /dist/
 /build/
@@ -10,3 +11,7 @@
 .vscode/
 
 CLAUDE.md
+
+# Clés de signature (ne jamais publier)
+*.jks
+*.keystore

@@ -44,6 +44,11 @@ pub fn run(dir: &str) {
         ("upd-banner", State::Panel, Tab::Settings, vec![Act::Page(6)]),
         ("upd-busy", State::Panel, Tab::Today, vec![]),
         ("upd-notes", State::Panel, Tab::Today, vec![]),
+        ("phone-0", State::Panel, Tab::Today, vec![]),
+        ("phone-1", State::Panel, Tab::Today, vec![]),
+        ("phone-2", State::Panel, Tab::Today, vec![]),
+        ("phone-3", State::Panel, Tab::Today, vec![]),
+        ("set-devices", State::Panel, Tab::Settings, vec![Act::PhoneClose, Act::Page(6)]),
         ("listen", State::Listen, Tab::Today, vec![]),
         ("listen-said", State::Listen, Tab::Today, vec![]),
         ("listen-answer", State::Listen, Tab::Today, vec![]),
@@ -80,6 +85,12 @@ pub fn run(dir: &str) {
             "upd-banner" => ui.update_demo(None, false),
             "upd-busy" => ui.update_demo(Some(crate::updater::Step::Downloading(42)), false),
             "upd-notes" => ui.update_demo(None, true),
+            "phone-0" | "phone-1" | "phone-2" | "phone-3" => {
+                ui.update_demo(None, false);
+                ui.act(Act::WhatsNewClose);
+                ui.act(Act::UpdLater);
+                ui.phone_demo(name.as_bytes()[6] as usize - b'0' as usize);
+            }
             "listen" => {
                 ui.pill_reset();
                 ui.voice_news(now, crate::voice::Msg { state: "awake", ..Default::default() });

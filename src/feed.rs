@@ -52,6 +52,8 @@ pub enum News {
     Releases(Option<Vec<crate::updater::Release>>),
     /// avancement d'une mise à jour
     Update(crate::updater::Step),
+    /// synchro avec les autres appareils
+    Sync(crate::relay::Event),
 }
 
 /// Réveille la boucle du dock depuis n'importe quel fil.

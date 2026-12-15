@@ -1,0 +1,21 @@
+aeria.leocottaz.fr {
+	encode gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		-Server
+	}
+	# Relais de synchro d'Aeria (utilisateur « aeria », port interne 8480). Seule l'API /v1 est exposée.
+	@api path /v1/*
+	handle @api {
+		request_body {
+			max_size 9MB
+		}
+		reverse_proxy 127.0.0.1:8480 {
+			header_down -Server
+		}
+	}
+	handle {
+		respond 404
+	}
+}
