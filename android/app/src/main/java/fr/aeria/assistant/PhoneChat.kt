@@ -68,7 +68,9 @@ object PhoneChat {
         val t = text.trim()
         if (t.isEmpty()) return
         val id = AeriaSync.uid()
-        val now = route(c)
+        // Un lieu proche (« la pharmacie la plus proche ») ou un calcul simple : réponse immédiate sur le téléphone, qui ouvre Maps, quel que soit le mode.
+        val near = screen.isNullOrBlank() && LocalAssistant.Actions.quick(t) != null
+        val now = near || route(c)
         val m = JSONObject().put("id", id).put("role", "user").put("text", t).put("conv", conv(c))
             .put("created", System.currentTimeMillis())
         // Marquée dès l'envoi : le PC ne la prendra pas.

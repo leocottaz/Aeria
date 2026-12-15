@@ -33,6 +33,7 @@ android {
         targetSdk = 35
         versionCode = versionCodeOf(aeriaVersion)
         versionName = aeriaVersion
+        resValue("string", "app_name", "Aeria")
         // Le modèle local (LiteRT-LM) n'existe qu'en 64 bits ARM.
         ndk { abiFilters += "arm64-v8a" }
     }
@@ -51,10 +52,11 @@ android {
             isMinifyEnabled = false
             signingConfig = signingConfigs.findByName("aeria") ?: signingConfigs.getByName("debug")
         }
-        // Debug aussi avec la clé de release quand elle est là : un APK installé par adb peut ensuite
-        // recevoir les mises à jour publiées (même applicationId, même signature).
+        // Debug (installé par câble) = une appli à part, « Aeria dev » (fr.aeria.assistant.dev) : elle cohabite avec
+        // l'appli publiée, a ses propres données et ne se met pas à jour depuis GitHub (voir Updater.disabled).
         debug {
-            signingConfigs.findByName("aeria")?.let { signingConfig = it }
+            applicationIdSuffix = ".dev"
+            resValue("string", "app_name", "Aeria dev")
         }
     }
 

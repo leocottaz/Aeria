@@ -33,9 +33,11 @@ class AeriaSession(context: Context) : VoiceInteractionSession(context) {
     private lateinit var scroll: ScrollView
     private lateinit var input: EditText
     private lateinit var attach: TextView
+    /** Pastille au-dessus du panneau quand une nouvelle version de l'appli attend (voir `Updater`). */
+    private lateinit var updatePill: TextView
     /** Joindre le texte de l'écran à la prochaine question. */
     private var withScreen = false
-    private val refresh: () -> Unit = { fill() }
+    private val refresh: () -> Unit = { fill(); showUpdate() }
     private lateinit var mic: android.widget.ImageView
     private var speech: android.speech.SpeechRecognizer? = null
     private var listening = false
@@ -72,6 +74,17 @@ class AeriaSession(context: Context) : VoiceInteractionSession(context) {
         }
         input.background = AeriaStyle.round(context, context.getColor(R.color.aeria_field), 23f, context.getColor(R.color.aeria_stroke))
         attach = root.findViewById(R.id.attach)
+        updatePill = root.findViewById(R.id.update_pill)
+        updatePill.background = AeriaStyle.round(context, context.getColor(R.color.aeria_fill), 18f, context.getColor(R.color.aeria_stroke))
+        updatePill.setOnClickListener {
+            if (Updater.progress == null && Updater.found(context) != null) {
+                // Sans l'autorisation d'installer, Updater ouvre les réglages : on s'efface pour les laisser voir.
+                val ask = !context.packageManager.canRequestPackageInstalls()
+                Updater.install(context)
+                if (ask) panel.postDelayed({ hide() }, 300)
+            }
+            showUpdate()
+        }
         attach.setOnClickListener { withScreen = !withScreen; showAttach() }
         root.findViewById<android.widget.ImageView>(R.id.send).apply {
             background = AeriaStyle.sendButton(context)
@@ -97,12 +110,18 @@ class AeriaSession(context: Context) : VoiceInteractionSession(context) {
 
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
-        AeriaInteractionService.revive(context)
         Log.i(TAG, "onShow flags=$showFlags")
         // Glisse depuis le bas, comme le dock glisse depuis le haut sur PC.
         panel.translationY = 600f
         panel.alpha = 0f
         panel.animate().translationY(0f).alpha(1f).setDuration(220).start()
+        Updater.check(context) // au plus toutes les 6 h ; la pastille apparaît quand la réponse arrive
+        showUpdate()
+        if (updatePill.visibility == View.VISIBLE) {
+            updatePill.translationY = 600f
+            updatePill.alpha = 0f
+            updatePill.animate().translationY(0f).alpha(1f).setStartDelay(120).setDuration(260).start()
+        }
         input.requestFocus()
         // Chaque appel de l'assistant repart d'une conversation vide (questions et réponses effacées partout).
         if (PhoneChat.available(context) && PhoneChat.ordered(context).isNotEmpty()) PhoneChat.reset(context)
@@ -111,7 +130,9 @@ class AeriaSession(context: Context) : VoiceInteractionSession(context) {
         LocalAssistant.opener = { i -> runCatching { context.startActivity(i) }.isSuccess.also { if (it) panel.postDelayed({ hide() }, 300) } }
         fill()
         // Dès que l'assistant s'ouvre, on écoute.
-        if (PhoneChat.available(context) && micAllowed()) listen()
+        if (AeriaInteractionService.detached(context)) {
+            screenInfo.text = "Android a détaché l'assistant : le micro ne m'arrive plus. Ouvre l'appli Aeria (bulle jaune) pour le réactiver."
+        } else if (PhoneChat.available(context) && micAllowed()) listen()
     }
 
     override fun onHide() {
@@ -175,7 +196,7 @@ class AeriaSession(context: Context) : VoiceInteractionSession(context) {
     private fun submit() {
         val text = input.text.toString().trim()
         if (text.isEmpty()) return
-        if (!PhoneChat.available(context)) {
+        if (!PhoneChat.available(context) && LocalAssistant.Actions.quick(text) == null) {
             screenInfo.text = "Connecte l'appli à ton compte, ou télécharge un modèle (Réglages)."
             return
         }
@@ -265,6 +286,35 @@ class AeriaSession(context: Context) : VoiceInteractionSession(context) {
     }
 
     /** Les derniers échanges de la conversation. */
+    /** Pastille de mise à jour : « Aeria vX est disponible · Mettre à jour », puis la progression du téléchargement. */
+    private fun showUpdate() {
+        val f = Updater.found(context)
+        val p = Updater.progress
+        val err = Updater.error
+        if (f == null && p == null) { updatePill.visibility = View.GONE; return }
+        val accent = AeriaStyle.accent(context)
+        val text = android.text.SpannableStringBuilder()
+        when {
+            p != null && f != null && f.size > 0 -> text.append("↓  Téléchargement de ${f.tag} : ${p * 100 / f.size} %")
+            p != null -> text.append("↓  Téléchargement…")
+            err != null -> {
+                text.append("⚠  $err  ·  ")
+                val at = text.length
+                text.append("Réessayer")
+                text.setSpan(android.text.style.ForegroundColorSpan(accent), at, text.length, 0)
+            }
+            else -> {
+                text.append("✦  Aeria ${f!!.tag} est disponible  ·  ")
+                val at = text.length
+                text.append("Mettre à jour")
+                text.setSpan(android.text.style.ForegroundColorSpan(accent), at, text.length, 0)
+                text.setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), at, text.length, 0)
+            }
+        }
+        updatePill.text = text
+        updatePill.visibility = View.VISIBLE
+    }
+
     private fun fill() {
         messages.removeAllViews()
         val items = PhoneChat.ordered(context).takeLast(6)

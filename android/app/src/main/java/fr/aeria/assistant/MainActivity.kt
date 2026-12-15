@@ -109,11 +109,12 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        AeriaInteractionService.revive(this)
         applyTheme()
         AeriaSync.onChange(refresh)
         show()
         AeriaSync.startLive(this)
+        // Le service d'assistant peut mettre un instant à se relier au démarrage de l'appli.
+        content.postDelayed({ if (!isFinishing) showAlerts() }, 1500)
         Reminders.check(this)
         Updater.check(this)
     }
@@ -506,6 +507,13 @@ class MainActivity : Activity() {
         if (!Reminders.exactAllowed(this)) pill("Rappels à l'heure exacte") {
             startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName")))
         }
+        if (AeriaInteractionService.detached(this)) pill("Réactiver l'assistant") {
+            AlertDialog.Builder(this).setTitle("Réactiver l'assistant")
+                .setMessage("Android a détaché le service d'assistant d'Aeria (souvent après un arrêt forcé ou une autorisation changée) : " +
+                    "le panneau s'ouvre encore, mais n'entend plus rien.\n\nDans « Assistant numérique », choisis « Aucun », puis de nouveau Aeria.")
+                .setPositiveButton("Ouvrir le réglage") { _, _ -> openAssistantSettings() }
+                .setNegativeButton("Plus tard", null).show()
+        }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) pill("Micro pour la dictée") {
             ask(Manifest.permission.RECORD_AUDIO, 2)
         }
@@ -818,6 +826,12 @@ class MainActivity : Activity() {
         val c = Ui.card(this)
         c.addView(Ui.heading(this, "Mises à jour"))
         val v = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (_: Exception) { "" }
+        if (Updater.disabled(this)) {
+            c.addView(Ui.text(this, "Version installée : $v\nAeria dev (installée depuis le PC) : pas de mise à jour automatique. L'appli publiée « Aeria » est une autre appli.", 14f, 1)
+                .apply { layoutParams = Ui.params(this@MainActivity, top = 8f) })
+            add(c)
+            return
+        }
         val f = Updater.found(this)
         val p = Updater.progress
         val line = when {

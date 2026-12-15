@@ -93,3 +93,102 @@ class LocalToolsTest {
         assertEquals(null, T.bestContact("marc", all))
     }
 }
+
+class LocalNearbyTest {
+    private val A = LocalAssistant.Actions
+    private fun n(s: String) = A.nearby(s)?.let { it.kind + ":" + it.args[0] }
+
+    @Test
+    fun lieuxProches() {
+        assertEquals("carte:Intermarché", n("trouve l'Intermarché le plus proche"))
+        assertEquals("carte:Intermarché", n("Trouve-moi l’Intermarché le plus proche ?"))
+        assertEquals("carte:pharmacie", n("une pharmacie près de moi"))
+        assertEquals("carte:boulangerie", n("où est la boulangerie la plus proche"))
+        assertEquals("carte:McDo", n("il y a un McDo dans le coin ?"))
+        assertEquals("carte:station essence", n("cherche une station essence autour de moi"))
+        assertEquals("itineraire:Carrefour", n("emmène-moi au Carrefour le plus proche"))
+        assertEquals("carte:passer le code", n("où est-ce que je peux passer mon code près de chez moi"))
+        assertEquals("carte:passer le code", n("où est-ce que je peux passer mon code proche de chez moi"))
+        assertEquals("carte:boulangerie", n("une boulangerie pas loin de chez moi"))
+        assertEquals("carte:kebab", n("un kebab dans mon quartier"))
+        assertEquals("carte:cinéma", n("un cinéma aux alentours"))
+        assertEquals("carte:acheter du pain", n("Où puis-je acheter du pain autour de moi ?"))
+        assertEquals("carte:manger", n("où est-ce qu'on peut manger dans le coin"))
+        assertEquals("carte:distributeur", n("est-ce qu'il y a un distributeur près d'ici"))
+        assertEquals("carte:garer la voiture", n("où je peux garer ma voiture à proximité"))
+    }
+
+    @Test
+    fun pasUnLieu() {
+        assertEquals(null, n("rappelle-moi d'appeler Paul demain"))
+        assertEquals(null, n("quelle est la planète la plus proche du soleil et pourquoi est-elle si chaude"))
+        assertEquals(null, n("le plus proche"))
+    }
+}
+
+class LocalQuickTest {
+    private val A = LocalAssistant.Actions
+    private fun q(s: String) = A.calcQuestion(s)?.args?.get(0)
+
+    @Test
+    fun descriptionsRecopiees() {
+        val s = "Le calcul donne 1060.\n\n[[rappel|2026-12-16T09:00|none|x]] : créer un rappel pour confirmer ce résultat\n\n[[note|1060]] : noter le résultat du calcul"
+        assertEquals("Le calcul donne 1060.", A.clean(s))
+    }
+
+    @Test
+    fun calculRecopieSansNombre() {
+        val acts = A.parse("[[calcul|(12,5*3)+20 % de 80]]")
+        assertEquals(0, A.keep("où est-ce que je peux passer mon code", acts, emptyList(), emptyList()).size)
+        assertEquals(1, A.keep("combien coûtent 3 pizzas à 12 euros", acts, emptyList(), emptyList()).size)
+        assertEquals(1, A.keep("la moitié de douze", acts, emptyList(), emptyList()).size)
+    }
+
+    @Test
+    fun calculs() {
+        assertEquals("16 x 10 + 30 x 30", q("combien font 16 x 10 + 30 x 30"))
+        assertEquals("12,5*3", q("Combien fait 12,5*3 ?"))
+        assertEquals("20 % de 80", q("20 % de 80"))
+        assertEquals("(4+5)/3", q("calcule (4+5)/3"))
+        assertEquals("1060", LocalTools.show(LocalTools.calc(q("combien font 16 x 10 + 30 x 30")!!)!!).replace("\u202f", "").replace(" ", ""))
+    }
+
+    @Test
+    fun pasUnCalcul() {
+        assertEquals(null, q("rappelle-moi dans 10 min"))
+        assertEquals(null, q("combien de temps pour aller à Lyon"))
+        assertEquals(null, q("2026"))
+        assertEquals(null, q("combien font les impôts en 2026"))
+    }
+}
+
+class LocalMessageTest {
+    private val A = LocalAssistant.Actions
+    private fun m(s: String) = A.message(s)?.let { it.kind + ":" + it.args.joinToString("|") }
+
+    @Test
+    fun sms() {
+        assertEquals("sms:Sandrine|coucou", m("envoie coucou à Sandrine"))
+        assertEquals("sms:Sandrine|coucou", m("Envoie « coucou » à Sandrine stp"))
+        assertEquals("sms:Paul|j'arrive dans 10 minutes", m("dis à Paul que j'arrive dans 10 minutes"))
+        assertEquals("sms:Maman|je rentre tard", m("envoie un message à Maman : je rentre tard"))
+        assertEquals("sms:Léo|on se voit demain", m("écris à Léo pour lui dire qu'on se voit demain"))
+        assertEquals("sms:Paul|", m("envoie un SMS à Paul"))
+    }
+
+    @Test
+    fun appels() {
+        assertEquals("appeler:Paul", m("appelle Paul"))
+        assertEquals("appeler:Jean Dupont", m("Aeria, appelle Jean Dupont s'il te plaît"))
+        assertEquals("appeler:Maman", m("téléphone à Maman"))
+    }
+
+    @Test
+    fun pasUnMessage() {
+        assertEquals(null, m("envoie le fichier à Paul"))
+        assertEquals(null, m("comment envoyer un colis"))
+        assertEquals(null, m("rappelle-moi d'appeler Paul"))
+        assertEquals(null, m("appelle-moi demain si tu peux car je ne serai pas là avant"))
+    }
+}
+

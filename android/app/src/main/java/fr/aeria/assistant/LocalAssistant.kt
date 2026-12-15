@@ -104,6 +104,12 @@ object LocalAssistant {
             arr.put(JSONObject().put("id", rid).put("role", "assistant").put("to", qid).put("conv", q.optString("conv"))
                 .put("text", "").put("state", "writing").put("by", m?.name ?: "téléphone").put("created", System.currentTimeMillis()))
         }
+        // « Trouve l'Intermarché le plus proche », « combien font 16 x 10 » : réponse directe, sans le modèle
+        // (un petit modèle s'y perd ou calcule de tête).
+        if (q.optString("screen").isBlank()) Actions.quick(q.optString("text"))?.let { act ->
+            write(c, rid, Actions.answerQuick(c, act), "done")
+            return
+        }
         if (m == null) {
             write(c, rid, "Aucun modèle n'est téléchargé sur le téléphone (Réglages › Assistant sur le téléphone).", "error")
             return
@@ -134,7 +140,7 @@ object LocalAssistant {
                     val found = look.joinToString("\n\n") { Actions.lookup(c, it) }
                     said = stream(conv, "[Résultats des outils]\n$found\n\nRéponds maintenant à l'utilisateur, avec ces résultats exacts.") { write(c, rid, it, "writing") }
                 }
-                val text = Actions.clean(said).ifBlank { if (results.isEmpty()) "…" else "" }
+                val text = Actions.clean(said).ifBlank { if (results.isEmpty()) "Je n'ai pas compris : peux-tu reformuler ?" else "" }
                 write(c, rid, listOf(text, results.joinToString("\n")).filter { it.isNotBlank() }.joinToString("\n\n"), "done")
             }
         } catch (t: Throwable) {
@@ -188,6 +194,8 @@ object LocalAssistant {
         "[[appeler|Nom du contact ou numéro]] : préparer un appel (l'utilisateur appuie sur Appeler)\n" +
         "[[sms|Nom du contact ou numéro|Texte du message]] : préparer un SMS (l'utilisateur appuie sur Envoyer)\n" +
         "[[itineraire|Destination]] : lancer l'itinéraire dans Maps ; [[carte|Lieu ou recherche]] : chercher un lieu sur la carte\n" +
+        "Tu n'as pas sa position, mais Maps l'a : pour un lieu proche (« l'Intermarché le plus proche », « une pharmacie près de moi »), " +
+        "écris [[carte|Intermarché]] sans lui demander où il est.\n" +
         "[[calcul|expression]] : calcul exact, ex. [[calcul|(12,5*3)+20 % de 80]] ; tu recevras le résultat avant de répondre. Ne calcule jamais de tête.\n" +
         "[[convertir|valeur|unité de départ|unité d'arrivée]] : conversion exacte, ex. [[convertir|5|miles|km]] ; résultat reçu avant de répondre.\n" +
         "[[chercher|mots]] : chercher dans ses notes, tâches et rappels ; tu recevras les résultats avant de répondre.\n" +
@@ -251,6 +259,8 @@ object LocalAssistant {
             "alarme" to Regex("alarme|réveil|reveil|réveille|reveille", RegexOption.IGNORE_CASE),
             "minuteur" to Regex("minuteur|timer|chrono|compte à rebours|minutes?", RegexOption.IGNORE_CASE),
         )
+        private val NUMBER_WORDS = Regex("\\b(?:deux|trois|quatre|cinq|six|sept|huit|neuf|dix|onze|douze|quinze|vingt|trente|quarante|cinquante|soixante|cent|mille|million|moitié|moitie|tiers|quart|double|triple|racine|pourcent)\\b", RegexOption.IGNORE_CASE)
+
         /** Au plus ce nombre d'actions par réponse. */
         private const val MAX = 4
 
@@ -270,6 +280,8 @@ object LocalAssistant {
                 val kind = a.kind.removeSuffix("!")
                 val text = a.args.lastOrNull().orEmpty()
                 val ok = when {
+                // Sans nombre dans la question, un calcul est un exemple des consignes recopié (« 53,5 »).
+                kind == "calcul" || kind == "convertir" -> asked.any { it.isDigit() } || NUMBER_WORDS.containsMatchIn(asked)
                 kind in LOOKUP -> true
                     ASKS[kind]?.containsMatchIn(asked) != true -> false
                     kind == "tache" -> todos.none { same(it, a.args.joinToString(" ")) }
@@ -283,10 +295,13 @@ object LocalAssistant {
 
         /** Le texte à montrer : sans les lignes d'action (ni, en cours d'écriture, l'action entamée). */
         fun clean(s: String, partial: Boolean = false): String {
-            var t = RE.replace(s, "").lines().filterNot { ECHO.containsMatchIn(it) }.joinToString("\n")
+            var t = DESC.replace(s, "").let { RE.replace(it, "") }.lines().filterNot { ECHO.containsMatchIn(it) }.joinToString("\n")
             if (partial) t.lastIndexOf("[[").takeIf { it >= 0 && !t.substring(it).contains("]]") }?.let { t = t.substring(0, it) }
             return t.lines().joinToString("\n").replace(Regex("\n{3,}"), "\n\n").trim()
         }
+
+        /** Action suivie de sa description (« [[rappel|…]] : créer un rappel »), recopiée de la liste des outils. */
+        private val DESC = Regex("\\[\\[[a-zé]+!?\\|[^\\]\\n]*]]\\s*[:：-][^\\n]*")
 
         /** Lignes du contexte qu'un petit modèle recopie parfois. */
         private val ECHO = Regex("^\\s*\\[(Contexte|Rappels|Tâches|Résultats)[^\\]]*]?\\s*$")
@@ -390,6 +405,80 @@ object LocalAssistant {
         } catch (t: Throwable) {
             Log.w(TAG, "action ${a.kind}", t)
             "✗ ${a.kind} : ${t.message ?: "échec"}"
+        }
+
+        private val NEAR = Regex("\\s+(?:(?:le|la|les)\\s+)?(?:plus\\s+(?:proche|pr[eè]s)s?|(?:pr[eè]s|proches?|pas\\s+loin)\\s+(?:de\\s+(?:moi|chez\\s+moi|ici|la\\s+maison)|d'ici)|pas\\s+loin|autour\\s+de\\s+(?:moi|chez\\s+moi|ici)|aux\\s+alentours|dans\\s+les\\s+environs|dans\\s+(?:mon|le)\\s+quartier|[aà]\\s+proximit[eé]|dans\\s+le\\s+coin|du\\s+coin|[aà]\\s+c[oô]t[eé])\\s*[?!.]*\\s*$", RegexOption.IGNORE_CASE)
+        private val GO = Regex("^(?:emm[eè]ne[- ]moi|am[eè]ne[- ]moi|guide[- ]moi|itin[eé]raire|je\\s+veux\\s+aller|aller|va|vas|direction)\\b", RegexOption.IGNORE_CASE)
+        private val ASK = Regex("^(?:aeria[\\s,]+)?(?:o[uù]|est-ce\\s+qu'|est-ce\\s+que|quel(?:le)?s?\\s+(?:est|sont)\\s+(?:le|la|les)\\s+(?:endroits?|lieux?)\\s+o[uù])\\s*(?:est-ce\\s+qu(?:e|')\\s*)?(?:je\\s+peux|j'peux|je\\s+pourrais|puis-je|on\\s+peut|peut-on|il\\s+y\\s+a|y\\s+a-t-il|trouver|aller)\\s+", RegexOption.IGNORE_CASE)
+        private val LEAD = Regex("^(?:(?:aeria|dis|stp|s'il te pla[iî]t|est-ce qu'il y a|est-ce que tu peux|tu peux|peux-tu|je cherche|je veux|j'ai besoin d'|trouve|cherche|montre|donne|indique|o[uù]\\s+(?:est|se\\s+trouve|sont|y a-t-il)|y a-t-il|il y a|c'est o[uù]|emm[eè]ne|am[eè]ne|guide|itin[eé]raire|je\\s+veux\\s+aller|aller|vas?|direction)(?:[- ]moi)?[\\s,]+|(?:vers|jusqu'[aà]|à|a|au|aux)\\s+|(?:les|le|la|une|un|des|du|de\\s+la|de)\\s+|[dl]'\\s*)", RegexOption.IGNORE_CASE)
+
+        private val CALC_LEAD = Regex("^(?:aeria[\\s,]+)?(?:combien\\s+(?:font|fait|ça\\s+fait|ca\\s+fait|égale?|egale?|vaut|donne)|calcule(?:-moi)?|ça\\s+fait\\s+combien|ca\\s+fait\\s+combien|c'est\\s+combien|quel\\s+est\\s+le\\s+résultat\\s+de|résultat\\s+de|resultat\\s+de)?\\s*:?\\s*", RegexOption.IGNORE_CASE)
+        private val CALC_BODY = Regex("^[0-9.,\\s+\\-*/x×÷^²³%()]+$|^[0-9.,\\s]+%\\s*de\\s*[0-9.,\\s]+$|^racine(?:\\s+carr[ée]e)?\\s+de\\s+[0-9.,\\s]+$", RegexOption.IGNORE_CASE)
+
+        /** « combien font 16 x 10 + 30 x 30 » → l'action de calcul exact, sinon null. */
+        fun calcQuestion(asked: String): Act? {
+            var e = asked.trim().replace('’', '\'')
+            e = e.substring(CALC_LEAD.find(e)?.range?.last?.plus(1) ?: 0).trim().trimEnd('?', '=', ' ', '.', '!')
+                .replace(Regex("\\s*=?\\s*combien$", RegexOption.IGNORE_CASE), "").trim()
+            if (!CALC_BODY.matches(e) || !e.any { it.isDigit() }) return null
+            if (!Regex("[+\\-*/x×÷^²³%]|racine|de", RegexOption.IGNORE_CASE).containsMatchIn(e.trimStart('-'))) return null
+            return if (LocalTools.calc(e) != null) Act("calcul", listOf(e)) else null
+        }
+
+        private const val I = "(?i)"
+        private val POLITE = Regex("[\\s,]*(?:stp|svp|s'il\\s+te\\s+pla[iî]t|s'il\\s+vous\\s+pla[iî]t|merci)?[\\s.!?]*$", RegexOption.IGNORE_CASE)
+        private val HEY = Regex("^(?:aeria|hey|ok)[\\s,]+", RegexOption.IGNORE_CASE)
+        /** « dis à Paul que j'arrive », « envoie un message à Paul : j'arrive », « écris à Paul pour lui dire que… » */
+        private val SMS_TO = Regex("$I^(?:envoie|envoyer|[eé]cris|[eé]crire|dis|dire)(?:-lui)?\\s+(?:un\\s+(?:sms|message|texto|mot)\\s+)?(?:[aà]|au)\\s+(.+?)\\s*(?::|,|\\bque\\b|\\bqu'|\\bpour\\s+(?:lui\\s+)?dire(?:\\s+que|\\s+qu')?|\\bde\\s+la\\s+part)\\s*(.+)$")
+        /** « envoie coucou à Sandrine », « envoie un SMS à Sandrine » */
+        private val SMS_WHAT = Regex("$I^(?:envoie|envoyer)\\s+(.+?)\\s+(?:[aà]|au)\\s+(.+?)(?:\\s+par\\s+(?:sms|message|texto))?$")
+        private val CALL = Regex("$I^(?:appelle|appeler|t[eé]l[eé]phone\\s+[aà]|passe\\s+un\\s+(?:coup\\s+de\\s+fil|appel)\\s+[aà]|lance\\s+un\\s+appel\\s+(?:[aà]|vers))\\s+(.+)$")
+        private val NOT_TEXT = Regex("$I^(?:le|la|les|l'|mon|ma|mes|ce|cette|ces|ton|ta|tes|son|sa|ses|du|des)\\b")
+
+        private fun person(s: String): String? = s.trim().trim(',', ':', '.').takeIf { it.isNotEmpty() && it.split(Regex("\\s+")).size <= 4 }
+
+        /** « envoie coucou à Sandrine » → SMS prêt ; « appelle Paul » → appel prêt ; sinon null. */
+        fun message(asked: String): Act? {
+            var t = asked.trim().replace('’', '\'')
+            t = t.replace(HEY, "").replace(POLITE, "")
+            SMS_TO.find(t)?.let { m ->
+                val who = person(m.groupValues[1]) ?: return null
+                return Act("sms", listOf(who, m.groupValues[2].trim()))
+            }
+            SMS_WHAT.find(t)?.let { m ->
+                val what = m.groupValues[1].trim()
+                val who = person(m.groupValues[2]) ?: return null
+                if (Regex("$I^(?:un|le)\\s+(?:sms|message|texto|mot)$").matches(what)) return Act("sms", listOf(who, ""))
+                if (NOT_TEXT.containsMatchIn(what)) return null // « envoie le fichier à Paul » : pas un SMS
+                return Act("sms", listOf(who, what.trim('"', '«', '»', ' ')))
+            }
+            CALL.find(t)?.let { m -> return person(m.groupValues[1])?.let { Act("appeler", listOf(it)) } }
+            return null
+        }
+
+        /** Réponse immédiate, sans le modèle : lieu proche (Maps), calcul simple, SMS ou appel. */
+        fun quick(asked: String): Act? = nearby(asked) ?: calcQuestion(asked) ?: message(asked)
+
+        /** Exécute une action de `quick` et renvoie le texte à afficher. */
+        fun answerQuick(c: Context, a: Act): String =
+            if (a.kind == "calcul") LocalTools.calc(a.args[0])!!.let { "${a.args[0].replace(Regex("(?<=\\d)\\s*[x*]\\s*(?=\\d)"), " × ")} = **${LocalTools.show(it)}**" }
+            else run(c, a)
+
+        /** Une demande de lieu proche (« trouve l'Intermarché le plus proche ») → l'action Maps, sinon null. */
+        fun nearby(asked: String): Act? {
+            val t = asked.trim().replace('’', '\'')
+            val m = NEAR.find(t) ?: return null
+            var what = t.substring(0, m.range.first).trim()
+            val go = GO.containsMatchIn(what)
+            ASK.find(what)?.let { what = what.substring(it.range.last + 1) }
+            while (true) { val x = LEAD.find(what) ?: break; what = what.substring(x.range.last + 1).trimStart() }
+            // « passer mon code » → « passer le code » : Maps cherche mieux sans possessif.
+            what = what.replace(Regex("\\bmon\\b", RegexOption.IGNORE_CASE), "le").replace(Regex("\\bma\\b", RegexOption.IGNORE_CASE), "la")
+                .replace(Regex("\\bmes\\b", RegexOption.IGNORE_CASE), "les")
+            what = what.trim(' ', ',', '?')
+            if (what.lowercase() in setOf("le", "la", "les", "un", "une", "des", "du", "ce", "ça", "qui")) return null
+            if (what.isEmpty() || what.split(Regex("\\s+")).size > 6) return null
+            return Act(if (go) "itineraire" else "carte", listOf(what))
         }
 
         /** Outils dont le résultat revient au modèle avant sa réponse. */

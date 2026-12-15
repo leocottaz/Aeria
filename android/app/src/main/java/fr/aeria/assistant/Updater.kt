@@ -72,7 +72,11 @@ object Updater {
         c.packageManager.getPackageInfo(c.packageName, 0).longVersionCode
     } catch (_: Exception) { 0 }
 
+    /** L'appli « Aeria dev » (build de débogage, autre applicationId) ne se met pas à jour : les APK publiés sont l'autre appli. */
+    fun disabled(c: Context) = c.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
+
     fun found(c: Context): Found? {
+        if (disabled(c)) return null
         val p = prefs(c)
         val tag = p.getString("tag", null) ?: return null
         if ((code(tag) ?: 0) <= installed(c)) return null
@@ -82,6 +86,7 @@ object Updater {
     /** Vérifie au plus toutes les 6 heures (ou tout de suite si `manual`), en fond ; l'écran est prévenu par `AeriaSync.changed()`. */
     fun check(c: Context, manual: Boolean = false) {
         val app = c.applicationContext
+        if (disabled(app)) return
         val p = prefs(app)
         if (checking || progress != null) return
         if (!manual && System.currentTimeMillis() - p.getLong("last", 0) < EVERY) return

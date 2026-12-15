@@ -25,27 +25,14 @@ class AeriaInteractionService : VoiceInteractionService() {
         @Volatile var running: AeriaInteractionService? = null
             private set
 
-        private var revived = 0L
-
         /**
-         * Après une autorisation changée, Android tue l'appli et MIUI ne relie plus le service d'assistant :
-         * le panneau s'ouvre encore, mais le micro lui est refusé. Changer un composant de l'appli
-         * (PACKAGE_CHANGED) pousse le système à relier le service de nouveau.
+         * Aeria est l'assistant, mais Android ne lui a pas relié son service (après un arrêt forcé ou une
+         * autorisation changée, MIUI ne le relance pas). Le panneau s'ouvre encore, mais le micro lui est
+         * coupé en silence. Seul l'utilisateur peut réparer : choisir un autre assistant puis Aeria.
          */
-        fun revive(c: android.content.Context) {
-            if (running != null) return
-            val held = c.getSystemService(android.app.role.RoleManager::class.java)?.isRoleHeld(android.app.role.RoleManager.ROLE_ASSISTANT) == true
-            val now = System.currentTimeMillis()
-            if (!held || now - revived < 30_000) return
-            revived = now
-            Log.w("Aeria", "service d'assistant non relié : on le relance")
-            val pm = c.packageManager
-            val cn = android.content.ComponentName(c, "fr.aeria.assistant.Revive")
-            val kill = android.content.pm.PackageManager.DONT_KILL_APP
-            runCatching {
-                pm.setComponentEnabledSetting(cn, android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED, kill)
-                pm.setComponentEnabledSetting(cn, android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED, kill)
-            }.onFailure { Log.w("Aeria", "relance du service", it) }
+        fun detached(c: android.content.Context): Boolean {
+            if (running != null) return false
+            return c.getSystemService(android.app.role.RoleManager::class.java)?.isRoleHeld(android.app.role.RoleManager.ROLE_ASSISTANT) == true
         }
 
         /** Ouvre le panneau comme le ferait le raccourci assistant. */
