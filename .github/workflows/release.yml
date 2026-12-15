@@ -74,6 +74,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      # Garde les dépendances d'une release à l'autre : Maven Central limite les runners de GitHub (erreur 429).
+      - uses: gradle/actions/setup-gradle@v4
       - name: APK signé
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
@@ -88,8 +90,14 @@ jobs:
             "$RUNNER_TEMP/aeria-release.jks" "$KEYSTORE_PASSWORD" "$KEYSTORE_PASSWORD" > "$RUNNER_TEMP/signing.properties"
           echo "sdk.dir=$ANDROID_HOME" > android/local.properties
           chmod +x android/gradlew
-          AERIA_SIGNING="$RUNNER_TEMP/signing.properties" android/gradlew -p android --no-daemon \
-            -PaeriaVersion="${GITHUB_REF_NAME#v}" testReleaseUnitTest assembleRelease
+          # Jusqu'à 4 essais : un refus passager de Maven Central (429) ne doit pas faire échouer la release.
+          for n in 1 2 3 4; do
+            AERIA_SIGNING="$RUNNER_TEMP/signing.properties" android/gradlew -p android --no-daemon \
+              -PaeriaVersion="${GITHUB_REF_NAME#v}" testReleaseUnitTest assembleRelease && break
+            [ "$n" = 4 ] && { rm -f "$RUNNER_TEMP/aeria-release.jks" "$RUNNER_TEMP/signing.properties"; exit 1; }
+            echo "::warning::Échec de Gradle (essai $n), nouvel essai dans $((n * 60)) s."
+            sleep $((n * 60))
+          done
           mkdir -p dist
           cp android/app/build/outputs/apk/release/app-release.apk "dist/Aeria-${GITHUB_REF_NAME}-android.apk"
           rm -f "$RUNNER_TEMP/aeria-release.jks" "$RUNNER_TEMP/signing.properties"
