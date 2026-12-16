@@ -8,6 +8,15 @@ existe, sinon celle de `## X.Y.Z`.
 Les versions 1.4.0 et précédentes (version C++) : voir les
 [releases GitHub](https://github.com/leocottaz/Aeria/releases).
 
+## 2.0.2
+
+**Nouveautés :**
+- Sur le téléphone, les notes ont la même mise en forme que sur le PC : gras, italique, souligné, barré, surligné, titres, listes, cases à cocher, citation et thème de fond.
+
+**Bugs résolus :**
+- Android désactivait le rôle d'assistant d'Aeria
+- Le modèle local n'arrivait parfois pas à ouvrir une application.
+
 ## 2.0.1
 
 - Aeria possède désormais une version téléphone automatiquement synchronisée avec la version PC.
