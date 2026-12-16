@@ -192,3 +192,15 @@ class LocalMessageTest {
     }
 }
 
+
+class LocalConfirmTest {
+    private val A = LocalAssistant.Actions
+
+    @Test
+    fun confirmationReprendLaProposition() {
+        val before = listOf("user" to "Spotify", "assistant" to "Je peux ouvrir Spotify pour toi.")
+        val asked = A.asked("vas-y", before)
+        assertEquals(1, A.keep(asked, A.parse("[[ouvrir|Spotify]]"), emptyList(), emptyList()).size)
+        assertEquals("quelle heure est-il", A.asked("quelle heure est-il", before))
+    }
+}

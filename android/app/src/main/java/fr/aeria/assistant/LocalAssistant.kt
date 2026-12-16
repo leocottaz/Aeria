@@ -132,16 +132,21 @@ object LocalAssistant {
                 var said = stream(conv, prompt(q)) { write(c, rid, it, "writing") }
                 val results = mutableListOf<String>()
                 // Jusqu'à deux tours d'outils (recherche, calcul) : le modèle relit les résultats avant de répondre.
-                val asked = q.optString("text")
+                // Ce que l'utilisateur demande vraiment : « vas-y » reprend la proposition d'avant, « Spotify » seul veut l'ouvrir.
+                var asked = Actions.asked(q.optString("text"), before.map { it.optString("role") to it.optString("text") })
+                if (asked.trim().split(Regex("\\s+")).size <= 3 && Apps.find(c, asked.trim()) != null) asked += " ouvre"
+                var dropped = 0
                 for (round in 0 until 3) {
-                    val acts = Actions.allowed(c, asked, Actions.parse(said))
+                    val all = Actions.parse(said)
+                    val acts = Actions.allowed(c, asked, all)
+                    dropped += all.size - acts.size
                     val look = acts.filter { it.kind in Actions.LOOKUP }
                     results += acts.filter { it.kind !in Actions.LOOKUP }.map { Actions.run(c, it) }
                     if (look.isEmpty() || round == 2) break
                     val found = look.joinToString("\n\n") { Actions.lookup(c, it) }
                     said = stream(conv, "[Résultats des outils]\n$found\n\nRéponds maintenant à l'utilisateur, avec ces résultats exacts.") { write(c, rid, it, "writing") }
                 }
-                val text = Actions.clean(said).ifBlank { if (results.isEmpty()) "Je n'ai pas compris : peux-tu reformuler ?" else "" }
+                val text = Actions.clean(said).ifBlank { if (results.isNotEmpty()) "" else if (dropped > 0) "Dis-le-moi clairement (« ouvre… », « rappelle-moi… ») et je le fais." else "Je n'ai pas compris : peux-tu reformuler ?" }
                 write(c, rid, listOf(text, results.joinToString("\n")).filter { it.isNotBlank() }.joinToString("\n\n"), "done")
             }
         } catch (t: Throwable) {
@@ -191,7 +196,7 @@ object LocalAssistant {
         "[[note|Contenu]] : ajouter une note\n" +
         "[[alarme|HH:MM|Libellé]] : régler une alarme du téléphone\n" +
         "[[minuteur|Minutes|Libellé]] : lancer un minuteur\n" +
-        "[[ouvrir|Nom de l'appli]] : ouvrir une appli du téléphone (Messages, WhatsApp, Spotify…)\n" +
+        "[[ouvrir|Nom de l'appli]] : ouvrir une appli du téléphone (Messages, WhatsApp, Spotify…) ; si l'utilisateur écrit seulement le nom d'une appli, ouvre-la directement\n" +
         "[[appeler|Nom du contact ou numéro]] : préparer un appel (l'utilisateur appuie sur Appeler)\n" +
         "[[sms|Nom du contact ou numéro|Texte du message]] : préparer un SMS (l'utilisateur appuie sur Envoyer)\n" +
         "[[itineraire|Destination]] : lancer l'itinéraire dans Maps ; [[carte|Lieu ou recherche]] : chercher un lieu sur la carte\n" +
@@ -266,6 +271,17 @@ object LocalAssistant {
         private const val MAX = 4
 
         private fun same(a: String, b: String) = a.lowercase().filter { it.isLetterOrDigit() } == b.lowercase().filter { it.isLetterOrDigit() }
+
+        private val YES = Regex("^(oui|ouais|ok|okay|d'accord|dac|vas[- ]?y|go|fais[- ]?le|fais[- ]?ça|fais[- ]?ca|allez|carrément|carrement|yes|volontiers|s'il te plaît|stp|parfait|super|bien sûr|bien sur)\\b", RegexOption.IGNORE_CASE)
+
+        /** Une confirmation (« vas-y », « oui ») porte sur l'échange précédent : la proposition d'Aeria et la demande d'avant. */
+        fun asked(text: String, before: List<Pair<String, String>>): String {
+            val t = text.trim()
+            if (!YES.containsMatchIn(t) || t.split(Regex("\\s+")).size > 5) return t
+            val bot = before.lastOrNull { it.first == "assistant" }?.second.orEmpty()
+            val user = before.lastOrNull { it.first == "user" }?.second.orEmpty()
+            return "$t\n$user\n$bot"
+        }
 
         /** Garde les actions que la question demande vraiment, sans doublon de ce qui existe déjà. */
         fun allowed(c: Context, asked: String, acts: List<Act>): List<Act> {
