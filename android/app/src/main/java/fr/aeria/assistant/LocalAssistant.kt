@@ -33,7 +33,8 @@ object LocalAssistant {
     /** Écart entre deux mises à jour de la réponse en cours d'écriture. */
     private const val PUSH_MS = 400L
     /** Le modèle est libéré (2 à 4 Go) après ce temps sans question. */
-    private const val IDLE_MS = 5 * 60_000L
+    // Court : 2 à 4 Go gardés en mémoire font tuer toute l'appli (et l'assistant) par le nettoyeur de MIUI.
+    private const val IDLE_MS = 90_000L
 
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())

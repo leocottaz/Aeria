@@ -8,6 +8,8 @@
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
     <!-- Appels et SMS préparés par le modèle local : retrouver le numéro d'un contact. -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <!-- Que la batterie ne tue pas le service d'assistant (sinon le panneau n'entend plus rien). -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- Synchro de fond : la tâche attend le réseau. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Rappels : notification à l'heure, même téléphone en veille ou redémarré. -->

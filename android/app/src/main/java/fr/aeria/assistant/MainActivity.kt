@@ -507,6 +507,15 @@ class MainActivity : Activity() {
         if (!Reminders.exactAllowed(this)) pill("Rappels à l'heure exacte") {
             startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName")))
         }
+        val held = getSystemService(RoleManager::class.java)?.isRoleHeld(RoleManager.ROLE_ASSISTANT) == true
+        if (held && Miui.autostart(this) == false) pill("Démarrage automatique") {
+            AlertDialog.Builder(this).setTitle("Démarrage automatique")
+                .setMessage("Sans lui, le téléphone ne peut pas relancer l'assistant après un nettoyage : le panneau s'ouvre mais n'entend plus rien.\n\n" +
+                    "Active Aeria dans la liste. Astuce : verrouille aussi Aeria dans les applis récentes (appui long › cadenas) pour qu'un balayage ne la ferme pas.")
+                .setPositiveButton("Ouvrir le réglage") { _, _ -> Miui.openAutostart(this) }
+                .setNegativeButton("Plus tard", null).show()
+        }
+        if (held && !Miui.batteryFree(this)) pill("Batterie sans restriction") { Miui.askBattery(this) }
         if (AeriaInteractionService.detached(this)) pill("Réactiver l'assistant") {
             AlertDialog.Builder(this).setTitle("Réactiver l'assistant")
                 .setMessage("Android a détaché le service d'assistant d'Aeria (souvent après un arrêt forcé ou une autorisation changée) : " +
