@@ -14,6 +14,7 @@ Les versions 1.4.0 et précédentes (version C++) : voir les
 - Sur le téléphone, les notes ont la même mise en forme que sur le PC : gras, italique, souligné, barré, surligné, titres, listes, cases à cocher, citation et thème de fond.
 
 **Bugs résolus :**
+- Utilisation anormale du CPU sur certains mouvements
 - Android désactivait le rôle d'assistant d'Aeria
 - Le modèle local n'arrivait parfois pas à ouvrir une application.
 

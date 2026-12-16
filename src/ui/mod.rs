@@ -1578,8 +1578,9 @@ impl Ui {
         let colors = (self.t.fg, self.t.fg3, self.t.accent.fade(0.45));
         self.fields[f].draw(cv, r, st, focused, (view.x, view.y), self.now, colors);
         if focused {
-            let since = (self.now - self.fields[f].blink).max(0.0);
-            self.soon(field::BLINK - since % field::BLINK + 1.0);
+            if let Some(ms) = field::next_blink(self.now - self.fields[f].blink) {
+                self.soon(ms);
+            }
         }
     }
 

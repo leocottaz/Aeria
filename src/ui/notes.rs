@@ -844,9 +844,11 @@ impl Ui {
             cv.text("Écris ta note…", &text(14.5, 400).line(23.2), ox, r.y + 2.0, w, self.t.fg3);
         }
         if focused {
-            let since = (self.now - n.blink).max(0.0);
-            self.soon(field::BLINK - since % field::BLINK + 1.0);
-            if (since / field::BLINK) as i64 % 2 == 0 {
+            let since = self.now - n.blink;
+            if let Some(ms) = field::next_blink(since) {
+                self.soon(ms);
+            }
+            if field::caret_on(since) {
                 let g = n.laid(caret.0).map_or(line, |l| l.glyph);
                 cv.fill(&Rect::new(ox + at.0, oy + at.1 + (line - g) / 2.0, 1.2, g), 0.0, self.t.accent);
             }

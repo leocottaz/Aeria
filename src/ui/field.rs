@@ -7,6 +7,21 @@ use std::rc::Rc;
 
 /// Durée d'une phase du curseur clignotant (ms).
 pub const BLINK: f64 = 530.0;
+/// Le curseur ne clignote que ce temps après la dernière action, puis reste allumé (comme Windows) : chaque
+/// clignotement redessine tout le panneau (~30 ms), deux fois par seconde.
+pub const BLINK_FOR: f64 = 10_000.0;
+
+/// Curseur visible, `since` ms après la dernière action.
+pub fn caret_on(since: f64) -> bool {
+    let s = since.max(0.0);
+    s >= BLINK_FOR || (s / BLINK) as i64 % 2 == 0
+}
+
+/// Délai avant le prochain changement du curseur, `None` une fois qu'il ne clignote plus.
+pub fn next_blink(since: f64) -> Option<f64> {
+    let s = since.max(0.0);
+    (s < BLINK_FOR).then(|| (BLINK - s % BLINK + 1.0).min(BLINK_FOR - s + 1.0))
+}
 
 pub struct Field {
     buf: Vec<u16>,
@@ -200,7 +215,7 @@ impl Field {
             x = r.x - self.off + at;
             self.seen = Some((l, view.0 - self.off, view.1));
         }
-        if focused && ((now - self.blink).max(0.0) / BLINK) as i64 % 2 == 0 {
+        if focused && caret_on(now - self.blink) {
             cv.fill(&Rect::new(x, r.cy() - caret_h / 2.0, 1.2, caret_h), 0.0, c.0);
         }
     }
@@ -231,7 +246,7 @@ impl Field {
             }
         }
         cv.draw(&l, r.x, top, c.0);
-        if focused && ((now - self.blink).max(0.0) / BLINK) as i64 % 2 == 0 {
+        if focused && caret_on(now - self.blink) {
             let h = st.size * 1.33;
             cv.fill(&Rect::new(r.x + x, top + y + (st.line - h) / 2.0, 1.2, h), 0.0, c.0);
         }
@@ -279,5 +294,21 @@ mod tests {
         f.key(Key::Home, true);
         f.key(Key::Right, false); // va au bout de la sélection, sans avancer d'un caractère de plus
         assert_eq!((f.caret, f.anchor), (1, 1));
+    }
+}
+
+#[cfg(test)]
+mod blink_tests {
+    use super::*;
+
+    #[test]
+    fn curseur_fixe_apres_un_moment() {
+        assert!(caret_on(0.0) && !caret_on(BLINK + 1.0));
+        assert!(next_blink(0.0).is_some());
+        assert!(caret_on(BLINK_FOR) && caret_on(BLINK_FOR + BLINK));
+        assert_eq!(next_blink(BLINK_FOR), None);
+        // Le dernier réveil tombe sur la fin du clignotement, pour rallumer le curseur.
+        let s = BLINK_FOR - 10.0;
+        assert!(next_blink(s).unwrap() <= 11.0);
     }
 }

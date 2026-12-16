@@ -417,36 +417,77 @@ fn cover(x: f32, y: f32, rx: f32, ry: f32, rw: f32, rh: f32, r: f32) -> f32 {
     (0.5 - dist).clamp(0.0, 1.0)
 }
 
+/// Flou gaussien séparable, bords prolongés. Chaque ligne (puis colonne) est recopiée avec ses bords dans un tampon
+/// contigu : le produit avec le noyau se fait sur des tranches, sans bornage, et le compilateur le vectorise
+/// (l'ouverture du panneau calcule une quinzaine d'ombres de 30 px de flou d'un coup).
 pub(crate) fn blur(buf: &mut [f32], w: usize, h: usize, sigma: f32) {
-    if sigma < 0.1 {
+    if sigma < 0.1 || w == 0 || h == 0 {
         return;
     }
-    let n = (sigma * 3.0).ceil() as i32;
-    let mut k: Vec<f32> = (-n..=n).map(|i| (-(i * i) as f32 / (2.0 * sigma * sigma)).exp()).collect();
+    let n = (sigma * 3.0).ceil() as usize;
+    let mut k: Vec<f32> = (0..=2 * n).map(|i| {
+        let d = i as f32 - n as f32;
+        (-(d * d) / (2.0 * sigma * sigma)).exp()
+    }).collect();
     let sum: f32 = k.iter().sum();
     k.iter_mut().for_each(|v| *v /= sum);
-    let mut line = vec![0.0; w.max(h)];
-    let mut pass = |count: usize, len: usize, at: &dyn Fn(usize, usize) -> usize| {
-        for l in 0..count {
-            for (i, v) in line[..len].iter_mut().enumerate() {
-                *v = (-n..=n)
-                    .map(|d| {
-                        let j = (i as i32 + d).clamp(0, len as i32 - 1) as usize;
-                        buf[at(l, j)] * k[(d + n) as usize]
-                    })
-                    .sum();
-            }
-            for (i, v) in line[..len].iter().enumerate() {
-                buf[at(l, i)] = *v;
-            }
+    let mut pad = vec![0.0f32; w.max(h) + 2 * n];
+    let mut out = vec![0.0f32; w.max(h)];
+    let run = |pad: &mut [f32], len: usize, out: &mut [f32]| {
+        let (first, last) = (pad[n], pad[n + len - 1]);
+        pad[..n].fill(first);
+        pad[n + len..n + len + n].fill(last);
+        for (i, o) in out[..len].iter_mut().enumerate() {
+            *o = pad[i..i + 2 * n + 1].iter().zip(&k).map(|(a, b)| a * b).sum();
         }
     };
-    pass(h, w, &|l, i| l * w + i);
-    pass(w, h, &|l, i| i * w + l);
+    for y in 0..h {
+        let row = &mut buf[y * w..(y + 1) * w];
+        pad[n..n + w].copy_from_slice(row);
+        run(&mut pad, w, &mut out);
+        row.copy_from_slice(&out[..w]);
+    }
+    for x in 0..w {
+        for y in 0..h {
+            pad[n + y] = buf[y * w + x];
+        }
+        run(&mut pad, h, &mut out);
+        for y in 0..h {
+            buf[y * w + x] = out[y];
+        }
+    }
 }
 
 /// Boîte de `bw` × `bh` px et de rayon `r` px ; ombre déjà convertie en px. Seule l'opacité est gardée (un octet par px).
-pub fn shadow_tile(bw: usize, bh: usize, r: f32, s: &Shadow) -> ShadowTile {
+///
+/// Les tuiles déjà calculées sont gardées même quand le moteur de dessin est rendu (dock caché) : sans cela,
+/// chaque ouverture du panneau recalculait une quinzaine d'ombres et figeait son animation. Plafond : 4 Mo.
+pub fn shadow_tile(bw: usize, bh: usize, r: f32, s: &Shadow) -> std::rc::Rc<ShadowTile> {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    use std::rc::Rc;
+    const MAX_BYTES: usize = 4 << 20;
+    thread_local! {
+        static TILES: RefCell<(HashMap<[u32; 9], Rc<ShadowTile>>, usize)> = RefCell::new((HashMap::new(), 0));
+    }
+    let key = [bw as u32, bh as u32, r.to_bits(), s.dy.to_bits(), s.blur.to_bits(), s.spread.to_bits(),
+        s.inset as u32, s.full as u32, 0];
+    if let Some(t) = TILES.with(|c| c.borrow().0.get(&key).cloned()) {
+        return t;
+    }
+    let t = Rc::new(make_shadow_tile(bw, bh, r, s));
+    TILES.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.1 + t.pixels.len() > MAX_BYTES {
+            *c = (HashMap::new(), 0);
+        }
+        c.1 += t.pixels.len();
+        c.0.insert(key, t.clone());
+    });
+    t
+}
+
+fn make_shadow_tile(bw: usize, bh: usize, r: f32, s: &Shadow) -> ShadowTile {
     let margin = if s.inset { 0 } else { (s.blur * 1.5 + s.spread.max(0.0) + s.dy.abs()).ceil() as usize + 1 };
     let (w, h) = (bw + 2 * margin, bh + 2 * margin);
     let (m, fw, fh) = (margin as f32, bw as f32, bh as f32);
@@ -509,6 +550,38 @@ mod tests {
         let at = |x: usize, y: usize| t.pixels[y * t.w + x];
         assert_eq!(at(t.w / 2, t.h / 2), 0);
         assert!(at(t.w / 2, t.margin - 1) > 60);
+    }
+
+    #[test]
+    fn flou_identique_a_la_reference() {
+        // Ancienne version, point par point avec bornage : le nouveau flou doit donner la même image.
+        fn reference(buf: &mut [f32], w: usize, h: usize, sigma: f32) {
+            let n = (sigma * 3.0).ceil() as i32;
+            let mut k: Vec<f32> = (-n..=n).map(|i| (-(i * i) as f32 / (2.0 * sigma * sigma)).exp()).collect();
+            let sum: f32 = k.iter().sum();
+            k.iter_mut().for_each(|v| *v /= sum);
+            let mut line = vec![0.0; w.max(h)];
+            let mut pass = |count: usize, len: usize, at: &dyn Fn(usize, usize) -> usize| {
+                for l in 0..count {
+                    for (i, v) in line[..len].iter_mut().enumerate() {
+                        *v = (-n..=n).map(|d| buf[at(l, (i as i32 + d).clamp(0, len as i32 - 1) as usize)] * k[(d + n) as usize]).sum();
+                    }
+                    for (i, v) in line[..len].iter().enumerate() {
+                        buf[at(l, i)] = *v;
+                    }
+                }
+            };
+            pass(h, w, &|l, i| l * w + i);
+            pass(w, h, &|l, i| i * w + l);
+        }
+        for (w, h, sigma) in [(37, 23, 4.0), (5, 60, 9.5), (90, 70, 22.5), (1, 1, 3.0)] {
+            let src: Vec<f32> = (0..w * h).map(|i| ((i * 7919) % 101) as f32 / 100.0).collect();
+            let (mut a, mut b) = (src.clone(), src);
+            blur(&mut a, w, h, sigma);
+            reference(&mut b, w, h, sigma);
+            let worst = a.iter().zip(&b).map(|(x, y)| (x - y).abs()).fold(0.0, f32::max);
+            assert!(worst < 1e-4, "{w}x{h} σ {sigma} : écart {worst}");
+        }
     }
 
     #[test]

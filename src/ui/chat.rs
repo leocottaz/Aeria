@@ -1481,8 +1481,9 @@ impl Ui {
         let colors = (self.t.fg, self.t.fg3, self.t.accent.fade(0.45));
         self.fields[MSG].draw(cv, &t, &INPUT, focused, (view.x, view.y), self.now, colors);
         if focused {
-            let since = (self.now - self.fields[MSG].blink).max(0.0);
-            self.soon(field::BLINK - since % field::BLINK + 1.0);
+            if let Some(ms) = field::next_blink(self.now - self.fields[MSG].blink) {
+                self.soon(ms);
+            }
         }
         let send = Rect::new(r.right() - 7.0 - 32.0, by, 32.0, 32.0);
         let mic = Rect::new(send.x - 8.0 - 32.0, by, 32.0, 32.0);
