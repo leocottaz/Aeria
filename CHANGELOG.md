@@ -8,6 +8,11 @@ existe, sinon celle de `## X.Y.Z`.
 Les versions 1.4.0 et précédentes (version C++) : voir les
 [releases GitHub](https://github.com/leocottaz/Aeria/releases).
 
+## 2.0.3
+
+**Bugs résolus :**
+- La fluidité à été améliorée sur Linux
+
 ## 2.0.2
 
 **Nouveautés :**
