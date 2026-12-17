@@ -81,7 +81,11 @@ fn main() {
     }
     let ui = ui::Ui::new(model::Model::load(store::Store::open()));
     match dock::Dock::new(ui) {
-        Ok(d) => d.run(),
+        Ok(d) => {
+            d.run();
+            // Linux, après une mise à jour : la nouvelle version prend la place de ce processus.
+            updater::relaunch();
+        }
         Err(e) => eprintln!("Impossible de créer la fenêtre : {e}"),
     }
 }

@@ -12,10 +12,11 @@ Les versions 1.4.0 et précédentes (version C++) : voir les
 
 **Nouveautés :**
 - Sur le téléphone, les notes ont la même mise en forme que sur le PC : gras, italique, souligné, barré, surligné, titres, listes, cases à cocher, citation et thème de fond.
+- Sous Linux, Aeria se met à jour tout seul : « Mettre à jour » télécharge la nouvelle version, la vérifie, la met en place et relance le dock (paquet .deb : le mot de passe est demandé).
 
 **Bugs résolus :**
-- Utilisation anormale du CPU sur certains mouvements
-- Android désactivait le rôle d'assistant d'Aeria
+- Utilisation anormale du CPU sur certains mouvements.
+- Android désactivait le rôle d'assistant d'Aeria.
 - Le modèle local n'arrivait parfois pas à ouvrir une application.
 
 ## 2.0.1

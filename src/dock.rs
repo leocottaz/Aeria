@@ -392,7 +392,8 @@ impl Dock {
                 News::Releases(list) => self.ui.got_releases(now, list),
                 News::Update(s) => {
                     if s == crate::updater::Step::Restarting {
-                        // L'installateur arrête et relance le dock : on se ferme proprement juste avant.
+                        // Windows : l'installateur arrête et relance le dock, on se ferme proprement juste avant.
+                        // Linux : le nouvel exécutable est en place, `main` le relance à la sortie.
                         self.quit_at = Some(now + 700.0);
                     }
                     self.ui.update_step(now, s);

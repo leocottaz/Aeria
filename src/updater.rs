@@ -3,6 +3,9 @@
 //! comprises) ; au clic, l'installateur de CETTE version est téléchargé
 //! dans le dépôt officiel, vérifié d'après le `SHA256SUMS` de la même release, puis lancé en silencieux
 //! (`/VERYSILENT /RELAUNCH=1` : il arrête ce dock, remplace les fichiers et le relance).
+//! Linux : copie portable (dossier de l'exécutable modifiable) → l'archive `tar.gz` est vérifiée, son `aeria`
+//! remplace l'exécutable (renommage atomique) ; paquet `.deb` (`/usr/bin/aeria`) → `pkexec apt-get install`.
+//! Puis le dock se ferme et `main` se relance (`relaunch`).
 
 use crate::feed::{Feed, News};
 use serde_json::Value;
@@ -114,6 +117,79 @@ pub fn asset_name(tag: &str) -> String {
     format!("Aeria-{tag}-windows-x64-setup.exe")
 }
 
+/// Archive Linux de la release (`tools/package-linux.sh`) : `Aeria-v1.5.0-linux-x86_64.tar.gz`.
+pub fn linux_archive(tag: &str) -> String {
+    format!("Aeria-{tag}-linux-{}.tar.gz", std::env::consts::ARCH)
+}
+
+/// Paquet Debian de la release : « v1.5.0-dev1 » → `aeria_1.5.0~dev1_amd64.deb` (même règle que le script).
+pub fn linux_deb(tag: &str) -> String {
+    let arch = match std::env::consts::ARCH {
+        "x86_64" => "amd64",
+        "aarch64" => "arm64",
+        a => a,
+    };
+    format!("aeria_{}_{arch}.deb", tag.trim_start_matches('v').replacen('-', "~", 1))
+}
+
+/// Façon de se mettre à jour sous Linux.
+#[cfg_attr(windows, allow(dead_code))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum LinuxKind {
+    /// exécutable dans un dossier modifiable (archive décompressée, `~/.local/bin`…) : remplacé sur place
+    Portable,
+    /// paquet `.deb` installé dans `/usr/bin` : `pkexec` (mot de passe demandé par le bureau) + apt/dpkg
+    Deb,
+}
+
+/// Dossier de l'exécutable modifiable ? On y crée (et retire) un fichier témoin.
+#[cfg(not(windows))]
+fn dir_writable(dir: &std::path::Path) -> bool {
+    let probe = dir.join(format!(".aeria-probe-{}", std::process::id()));
+    let ok = std::fs::OpenOptions::new().write(true).create_new(true).open(&probe).is_ok();
+    let _ = std::fs::remove_file(&probe);
+    ok
+}
+
+#[cfg(not(windows))]
+fn in_path(cmd: &str) -> Option<std::path::PathBuf> {
+    // Chemins système d'abord : jamais un `pkexec` ou un `apt-get` posé dans un dossier de l'utilisateur.
+    ["/usr/bin", "/bin", "/usr/sbin", "/sbin"].iter().map(|d| std::path::Path::new(d).join(cmd)).find(|p| p.is_file())
+}
+
+#[cfg(not(windows))]
+fn linux_kind() -> Option<LinuxKind> {
+    static KIND: std::sync::OnceLock<Option<LinuxKind>> = std::sync::OnceLock::new();
+    *KIND.get_or_init(|| {
+        let exe = std::env::current_exe().ok()?;
+        let dir = exe.parent()?;
+        if exe == std::path::Path::new("/usr/bin/aeria") {
+            let packaged = std::path::Path::new("/var/lib/dpkg/info/aeria.list").exists();
+            return (packaged && in_path("pkexec").is_some() && in_path("dpkg").is_some()).then_some(LinuxKind::Deb);
+        }
+        dir_writable(dir).then_some(LinuxKind::Portable)
+    })
+}
+
+#[cfg(windows)]
+fn linux_kind() -> Option<LinuxKind> {
+    None
+}
+
+/// Exécutable à relancer une fois le dock fermé (Linux, après une mise à jour réussie).
+static RELAUNCH: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
+
+/// Appelé par `main` à la sortie : remplace ce processus par la nouvelle version, si une mise à jour l'a demandé.
+/// `exec` plutôt qu'un processus fils : la socket d'instance unique est fermée (CLOEXEC), le nouveau dock la reprend.
+pub fn relaunch() {
+    #[cfg(not(windows))]
+    if let Some(exe) = RELAUNCH.lock().ok().and_then(|mut r| r.take()) {
+        use std::os::unix::process::CommandExt;
+        let e = std::process::Command::new(&exe).args(std::env::args_os().skip(1)).exec();
+        eprintln!("Relance impossible ({}) : {e}", exe.display());
+    }
+}
+
 /// Lien de téléchargement de l'appli Android pour le QR code de l'annonce : l'APK de la même release que ce dock
 /// (`release.yml`), ou la page des releases pour une version de développement.
 pub fn android_apk_url() -> String {
@@ -141,9 +217,9 @@ pub fn expected_hash(sums: &str, file: &str) -> Option<String> {
 /// Copie installée par le programme d'installation (`unins000.exe` à côté) : seule celle-là se met à jour
 /// toute seule ; les autres renvoient vers GitHub.
 pub fn can_self_update() -> bool {
-    // Linux : le paquet s'installe par le gestionnaire de la distribution (comme la version C++).
+    // Linux : copie portable dans un dossier modifiable, ou paquet .deb (voir `LinuxKind`).
     if cfg!(not(windows)) {
-        return false;
+        return linux_kind().is_some();
     }
     std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("unins000.exe").exists())).unwrap_or(false)
 }
@@ -222,11 +298,6 @@ pub fn install(feed: &Feed, tag: &str) {
     if !is_valid_tag(tag) {
         return post(Step::Error("Numéro de version invalide.".into()));
     }
-    if cfg!(not(windows)) {
-        return post(Step::Error(
-            "La mise à jour automatique n'est pas disponible sous Linux : installe la nouvelle version avec ton gestionnaire de paquets ou depuis la page de la release.".into(),
-        ));
-    }
     if !can_self_update() {
         return post(Step::Error(
             "Cette copie n'a pas été installée par le programme d'installation : télécharge la nouvelle version depuis GitHub.".into(),
@@ -241,7 +312,12 @@ pub fn install(feed: &Feed, tag: &str) {
 }
 
 fn run(tag: &str, post: &dyn Fn(Step)) -> Result<(), String> {
-    let asset = asset_name(tag);
+    let kind = linux_kind();
+    let asset = match kind {
+        Some(LinuxKind::Portable) => linux_archive(tag),
+        Some(LinuxKind::Deb) => linux_deb(tag),
+        None => asset_name(tag),
+    };
     let base = format!("{DOWNLOAD}{tag}/");
     // 1. L'empreinte attendue, dans le SHA256SUMS de la même release.
     post(Step::Downloading(0));
@@ -252,9 +328,8 @@ fn run(tag: &str, post: &dyn Fn(Step)) -> Result<(), String> {
     let sums = String::from_utf8_lossy(&sums.body[..sums.body.len().min(64 << 10)]).into_owned();
     let hash = expected_hash(&sums, &asset).ok_or(format!("L'empreinte de {asset} est absente de SHA256SUMS : mise à jour annulée."))?;
 
-    // 2. L'installateur, dans un dossier temporaire dédié, vérifié en le recevant.
-    let dir = std::env::temp_dir().join("Aeria-update");
-    std::fs::create_dir_all(&dir).map_err(|e| format!("Impossible d'écrire dans {} : {e}", dir.display()))?;
+    // 2. Le fichier, dans un dossier dédié, vérifié en le recevant.
+    let dir = download_dir()?;
     let file = dir.join(&asset);
     let _ = std::fs::remove_file(&file);
     let mut last = 0u8;
@@ -266,10 +341,114 @@ fn run(tag: &str, post: &dyn Fn(Step)) -> Result<(), String> {
     })?;
     post(Step::Verifying);
 
-    // 3. Installation silencieuse par-dessus ; l'installateur arrête ce dock puis le relance.
+    // 3. Installation. Windows : silencieuse par-dessus, l'installateur arrête ce dock puis le relance.
+    //    Linux : remplacement, puis le dock se ferme et `main` le relance (`relaunch`).
     post(Step::Installing);
-    launch(&file)?;
+    match kind {
+        None => launch(&file)?,
+        Some(k) => {
+            let exe = install_linux(k, &file, &dir);
+            let _ = std::fs::remove_file(&file);
+            *RELAUNCH.lock().map_err(|_| "Erreur interne.")? = Some(exe?);
+        }
+    }
     post(Step::Restarting);
+    Ok(())
+}
+
+/// Dossier des téléchargements. Linux : dans le cache de l'utilisateur, en 0700 (pas `/tmp`, partagé : un autre
+/// compte pourrait y préparer le dossier).
+fn download_dir() -> Result<std::path::PathBuf, String> {
+    #[cfg(windows)]
+    let dir = std::env::temp_dir().join("Aeria-update");
+    #[cfg(not(windows))]
+    let dir = {
+        let cache = std::env::var_os("XDG_CACHE_HOME")
+            .map(std::path::PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| std::env::var_os("HOME").map(|h| std::path::Path::new(&h).join(".cache")))
+            .ok_or("Dossier personnel introuvable.")?;
+        cache.join("aeria-update")
+    };
+    let err = |e: std::io::Error| format!("Impossible d'écrire dans {} : {e}", dir.display());
+    #[cfg(not(windows))]
+    {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).map_err(err)?;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).map_err(err)?;
+    }
+    #[cfg(windows)]
+    std::fs::create_dir_all(&dir).map_err(err)?;
+    Ok(dir)
+}
+
+/// Installe le fichier vérifié ; rend l'exécutable à relancer.
+#[cfg(not(windows))]
+fn install_linux(kind: LinuxKind, file: &std::path::Path, dir: &std::path::Path) -> Result<std::path::PathBuf, String> {
+    use std::process::Command;
+    // Avant tout remplacement : ensuite, /proc/self/exe désigne l'ancien fichier, « (deleted) ».
+    let exe = std::env::current_exe().map_err(|e| format!("Exécutable introuvable ({e})."))?;
+    match kind {
+        LinuxKind::Portable => install_archive(file, dir, &exe)?,
+        LinuxKind::Deb => {
+            // pkexec : le bureau demande le mot de passe. apt-get résout d'éventuelles nouvelles dépendances.
+            let pkexec = in_path("pkexec").ok_or("pkexec est introuvable.")?;
+            let mut cmd = Command::new(pkexec);
+            match in_path("apt-get") {
+                Some(apt) => cmd.arg(apt).args(["install", "-y", "--allow-downgrades"]).arg(file),
+                None => cmd.arg(in_path("dpkg").ok_or("dpkg est introuvable.")?).arg("-i").arg(file),
+            };
+            let status = cmd.status().map_err(|e| format!("Impossible de lancer pkexec ({e})."))?;
+            match status.code() {
+                Some(0) => {}
+                Some(126) | Some(127) => return Err("Installation annulée : mot de passe refusé ou non saisi.".into()),
+                _ => return Err("Le paquet n'a pas pu être installé.".into()),
+            }
+        }
+    }
+    Ok(exe)
+}
+
+/// Archive `tar.gz` vérifiée → son `aeria` remplace `exe`. Seul `aeria` est extrait, dans un sous-dossier vide.
+#[cfg(not(windows))]
+fn install_archive(file: &std::path::Path, dir: &std::path::Path, exe: &std::path::Path) -> Result<(), String> {
+    let out = dir.join("extract");
+    let _ = std::fs::remove_dir_all(&out);
+    std::fs::create_dir_all(&out).map_err(|e| format!("Impossible de préparer l'extraction ({e})."))?;
+    let tar = in_path("tar").ok_or("La commande « tar » est introuvable.")?;
+    let ok = std::process::Command::new(tar).arg("-xzf").arg(file).arg("-C").arg(&out).arg("--no-same-owner").arg("aeria").stderr(std::process::Stdio::null()).status();
+    let new = out.join("aeria");
+    let r = if ok.is_ok_and(|s| s.success()) && new.symlink_metadata().is_ok_and(|m| m.is_file()) {
+        replace_exe(&new, exe)
+    } else {
+        Err("Archive illisible : mise à jour annulée.".into())
+    };
+    let _ = std::fs::remove_dir_all(&out);
+    r
+}
+
+#[cfg(windows)]
+fn install_linux(_: LinuxKind, _: &std::path::Path, _: &std::path::Path) -> Result<std::path::PathBuf, String> {
+    Err("Réservé à Linux.".into())
+}
+
+/// Remplace `exe` par `new` : copie à côté (même système de fichiers), droits 755, puis renommage atomique
+/// (l'ancien fichier reste ouvert par ce processus jusqu'à sa fin).
+#[cfg(not(windows))]
+fn replace_exe(new: &std::path::Path, exe: &std::path::Path) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = exe.parent().ok_or("Dossier de l'exécutable introuvable.")?;
+    let tmp = dir.join(".aeria.new");
+    let _ = std::fs::remove_file(&tmp);
+    let r = (|| {
+        std::fs::copy(new, &tmp)?;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
+        std::fs::rename(&tmp, exe)
+    })();
+    if let Err(e) = r {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("Impossible de remplacer {} : {e}", exe.display()));
+    }
     Ok(())
 }
 
@@ -321,6 +500,57 @@ mod tests {
         let sums = format!("{}  autre.exe\r\n{h} *Aeria-v1.2.3-windows-x64-setup.exe\nbad line\n", "b".repeat(64));
         assert_eq!(expected_hash(&sums, "Aeria-v1.2.3-windows-x64-setup.exe"), Some("a".repeat(64)));
         assert_eq!(expected_hash(&sums, "Aeria-v1.2.4-windows-x64-setup.exe"), None);
+    }
+
+    #[test]
+    fn linux_assets() {
+        let arch = std::env::consts::ARCH;
+        assert_eq!(linux_archive("v1.5.0"), format!("Aeria-v1.5.0-linux-{arch}.tar.gz"));
+        if arch == "x86_64" {
+            assert_eq!(linux_deb("v1.5.0"), "aeria_1.5.0_amd64.deb");
+            assert_eq!(linux_deb("v1.5.0-dev1"), "aeria_1.5.0~dev1_amd64.deb");
+        }
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn replace_in_place() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("aeria-replace-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (exe, new) = (dir.join("aeria"), dir.join("nouveau"));
+        std::fs::write(&exe, "ancien").unwrap();
+        std::fs::write(&new, "nouveau").unwrap();
+        replace_exe(&new, &exe).unwrap();
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "nouveau");
+        assert_eq!(std::fs::metadata(&exe).unwrap().permissions().mode() & 0o777, 0o755);
+        assert!(!dir.join(".aeria.new").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn archive_installee() {
+        let dir = std::env::temp_dir().join(format!("aeria-archive-{}", std::process::id()));
+        let (src, work) = (dir.join("src"), dir.join("work"));
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("aeria"), "v2").unwrap();
+        std::fs::write(src.join("aeria.svg"), "<svg/>").unwrap();
+        let tgz = dir.join("a.tar.gz");
+        let st = std::process::Command::new("tar").arg("-czf").arg(&tgz).arg("-C").arg(&src).args(["aeria", "aeria.svg"]).status().unwrap();
+        assert!(st.success());
+        let exe = dir.join("aeria");
+        std::fs::write(&exe, "v1").unwrap();
+        install_archive(&tgz, &work, &exe).unwrap();
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "v2");
+        assert!(!work.join("extract").exists());
+        // Archive sans `aeria` : rien n'est remplacé.
+        std::fs::write(&exe, "v1").unwrap();
+        let st = std::process::Command::new("tar").arg("-czf").arg(&tgz).arg("-C").arg(&src).arg("aeria.svg").status().unwrap();
+        assert!(st.success());
+        assert!(install_archive(&tgz, &work, &exe).is_err());
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "v1");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
