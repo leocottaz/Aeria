@@ -5,7 +5,7 @@
 //!
 //! Comme sous Windows, les fonctions appelées par GTK ne font que ranger des évènements dans la file du dock.
 
-use crate::dock::{push, Event};
+use crate::dock::Event;
 use crate::feed::{Feed, News, Waker};
 use crate::gfx::{Px, Surface};
 use crate::linux::ffi::*;
@@ -20,6 +20,12 @@ use std::sync::Arc;
 static NEWS: AtomicBool = AtomicBool::new(false);
 /// Une seconde instance demande d'ouvrir le panneau.
 static SUMMON: AtomicBool = AtomicBool::new(false);
+
+/// Range un évènement pour le dock (et note qu'il y en a un : `wait` peut rendre la main).
+fn push(e: Event) {
+    PUSHED.set(true);
+    crate::dock::push(e);
+}
 
 /// Instance unique : un socket Unix dans `XDG_RUNTIME_DIR`. Faux si une autre instance tourne déjà (elle est alors
 /// prévenue). Le fil d'écoute réveille la boucle comme une nouvelle.
@@ -53,6 +59,99 @@ thread_local! {
     static DRAGGING: Cell<bool> = const { Cell::new(false) };
     static HOTKEY: Cell<u32> = const { Cell::new(0) };
     static TIMER_FIRED: Cell<bool> = const { Cell::new(false) };
+    static PUSHED: Cell<bool> = const { Cell::new(false) };
+    static PROBE: RefCell<Option<Probe>> = const { RefCell::new(None) };
+    /// Clic ailleurs depuis que la fenêtre est active ; bouton enfoncé au dernier relevé.
+    static AWAY: Cell<bool> = const { Cell::new(false) };
+    static BUTTONS: Cell<bool> = const { Cell::new(true) };
+}
+
+/// Mesures d'images (`AERIA_FRAMES=1`) : une ligne par seconde d'activité sur la sortie d'erreur. Le calcul d'une
+/// image est compté en temps CPU du fil, que les pauses de la machine (WSL…) ne faussent pas.
+#[derive(Default)]
+struct Probe {
+    since: Option<std::time::Instant>,
+    /// fin de la dernière attente (temps CPU du fil, ms)
+    woke: f64,
+    last: Option<std::time::Instant>,
+    images: u32,
+    cpu: f64,
+    cpu_max: f64,
+    region: f64,
+    gaps: f64,
+    gap_max: f64,
+    draws: u32,
+    wakes: u32,
+    /// sorties de GLib sans rien pour le dock
+    idle: u32,
+}
+
+fn probe(f: impl FnOnce(&mut Probe)) {
+    PROBE.with_borrow_mut(|p| {
+        if let Some(p) = p {
+            f(p)
+        }
+    });
+}
+
+fn cpu_ms() -> f64 {
+    #[repr(C)]
+    struct Ts {
+        s: i64,
+        ns: i64,
+    }
+    extern "C" {
+        fn clock_gettime(clock: c_int, ts: *mut Ts) -> c_int;
+    }
+    const CLOCK_THREAD_CPUTIME_ID: c_int = 3;
+    let mut t = Ts { s: 0, ns: 0 };
+    unsafe { clock_gettime(CLOCK_THREAD_CPUTIME_ID, &mut t) };
+    t.s as f64 * 1000.0 + t.ns as f64 / 1e6
+}
+
+fn ms(d: std::time::Duration) -> f64 {
+    d.as_secs_f64() * 1000.0
+}
+
+impl Probe {
+    fn woke(&mut self) {
+        self.woke = cpu_ms();
+        self.wakes += 1;
+        let now = std::time::Instant::now();
+        let since = *self.since.get_or_insert(now);
+        if ms(now - since) < 1000.0 {
+            return;
+        }
+        if self.images > 0 {
+            let n = self.images as f64;
+            eprintln!(
+                "[images] {} images : calcul {:.2} ms (max {:.1}), dont forme d'entrée {:.2} ms ; écart {:.1} ms (max {:.1}) ; \
+                 {} affichages ; {} réveils, {} sorties de GLib pour rien",
+                self.images,
+                self.cpu / n,
+                self.cpu_max,
+                self.region / n,
+                self.gaps / n,
+                self.gap_max,
+                self.draws,
+                self.wakes,
+                self.idle
+            );
+        }
+        *self = Probe { since: Some(now), woke: self.woke, ..Probe::default() };
+    }
+
+    fn present(&mut self) {
+        let (now, cpu) = (std::time::Instant::now(), cpu_ms() - self.woke);
+        self.images += 1;
+        self.cpu += cpu;
+        self.cpu_max = self.cpu_max.max(cpu);
+        if let Some(l) = self.last {
+            self.gaps += ms(now - l);
+            self.gap_max = self.gap_max.max(ms(now - l));
+        }
+        self.last = Some(now);
+    }
 }
 
 const GDK_FILTER_CONTINUE: c_int = 0;
@@ -75,6 +174,7 @@ unsafe fn state(e: Obj) -> c_uint {
 }
 
 extern "C" fn on_draw(_: Obj, cr: Obj, _: gpointer) -> gboolean {
+    probe(|p| p.draws += 1);
     let (s, w, h) = SHOWN.get();
     unsafe {
         cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
@@ -103,6 +203,7 @@ extern "C" fn on_leave(_: Obj, _: Obj, _: gpointer) -> gboolean {
 }
 
 extern "C" fn on_press(_: Obj, e: Obj, _: gpointer) -> gboolean {
+    AWAY.set(false);
     unsafe {
         // GTK envoie aussi des « double clic » à part : le double clic est reconnu ici, comme Windows le fait.
         if gdk_event_get_event_type(e) != GDK_BUTTON_PRESS {
@@ -232,6 +333,7 @@ extern "C" fn on_commit(_: Obj, t: *const c_char, _: gpointer) {
 }
 
 extern "C" fn on_focus_in(_: Obj, _: Obj, _: gpointer) -> gboolean {
+    AWAY.set(false);
     let im = IM.get();
     if !im.is_null() {
         unsafe { gtk_im_context_focus_in(im) };
@@ -439,6 +541,9 @@ impl Host {
             connect(tray, "popup-menu", on_tray_menu as GCallback, null_mut());
 
             grab_hotkey();
+            if std::env::var_os("AERIA_FRAMES").is_some() {
+                PROBE.set(Some(Probe::default()));
+            }
             let d = gdk_display_get_default();
             let cursors = [GDK_LEFT_PTR, GDK_HAND2, GDK_XTERM].map(|c| gdk_cursor_new_for_display(d, c));
             Ok(Host { win, tray, cursors, cursor: Cell::new(Cursor::Arrow), closed: false })
@@ -528,11 +633,48 @@ impl Host {
         self.pointer().2 & if right { GDK_BUTTON3_MASK } else { GDK_BUTTON1_MASK } != 0
     }
 
+    /// Fenêtre active, sauf si l'on a cliqué ailleurs depuis. Sous X11, un clic sur le bureau, sur une fenêtre qui
+    /// ne prend pas le focus ou (WSLg) sur une appli Windows ne retire pas le focus au dock ; sous Windows, il le
+    /// fait toujours, et le dock se replie. Le clic est vu au relevé de la souris (toutes les 30 ms) : bouton
+    /// enfoncé hors de l'image (ou sur un pixel transparent, qui laisse passer le clic).
     pub fn active(&self) -> bool {
-        unsafe { gtk_window_is_active(self.win) != 0 }
+        if unsafe { gtk_window_is_active(self.win) } == 0 {
+            AWAY.set(false);
+            BUTTONS.set(true); // un bouton déjà enfoncé à l'activation ne compte pas
+            return false;
+        }
+        let (x, y, mask) = self.pointer();
+        let down = mask & (GDK_BUTTON1_MASK | GDK_BUTTON3_MASK) != 0;
+        if down && !BUTTONS.get() && !DRAGGING.get() && !self.over_image(x, y) {
+            AWAY.set(true);
+        }
+        BUTTONS.set(down);
+        !AWAY.get()
+    }
+
+    /// Le point (écran) tombe sur un pixel visible du dock.
+    fn over_image(&self, x: i32, y: i32) -> bool {
+        let (s, w, h) = SHOWN.get();
+        unsafe {
+            let gw = gtk_widget_get_window(self.win);
+            if s.is_null() || gw.is_null() {
+                return false;
+            }
+            // Position réelle de la fenêtre : le gestionnaire (WSLg…) peut ignorer celle demandée.
+            let (mut ox, mut oy) = (0, 0);
+            gdk_window_get_origin(gw, &mut ox, &mut oy);
+            let (lx, ly) = (x - ox, y - oy);
+            let data = cairo_image_surface_get_data(s);
+            if data.is_null() || lx < 0 || ly < 0 || lx >= w.min(cairo_image_surface_get_width(s)) || ly >= h.min(cairo_image_surface_get_height(s)) {
+                return false;
+            }
+            *data.add((ly * cairo_image_surface_get_stride(s) + lx * 4 + 3) as usize) > 3
+        }
     }
 
     pub fn activate(&self) {
+        AWAY.set(false);
+        BUTTONS.set(true);
         unsafe {
             gtk_window_present_with_time(self.win, gtk_get_current_event_time());
             gtk_widget_grab_focus(self.win);
@@ -578,6 +720,8 @@ impl Host {
 
     /// Affiche l'image, fenêtre en (`x`, `y`) de taille `w`×`h` ; `dirty` = seule partie qui a changé.
     pub fn present(&self, s: &Surface, x: i32, y: i32, w: i32, h: i32, dirty: Option<Px>) {
+        let t0 = std::time::Instant::now();
+        probe(Probe::present);
         unsafe {
             let raw = s.raw();
             let (old, ow, oh) = SHOWN.get();
@@ -604,6 +748,7 @@ impl Host {
                         gdk_window_input_shape_combine_region(gw, region, 0, 0);
                     }
                     cairo_region_destroy(region);
+                    probe(|p| p.region += ms(t0.elapsed()));
                     gtk_widget_queue_draw(self.win);
                 }
             }
@@ -658,9 +803,18 @@ impl Host {
         unsafe {
             let ready = NEWS.load(Ordering::Acquire) || g_main_context_pending(null_mut()) != 0;
             if ms > 0 && !ready {
+                // GLib rend parfois la main sans rien avoir traité (des milliers de fois par seconde sous WSLg,
+                // panneau ouvert) : on n'en sort que pour la minuterie, un évènement du dock ou une nouvelle.
                 TIMER_FIRED.set(false);
+                PUSHED.set(false);
                 let id = g_timeout_add(ms, on_timer, null_mut());
-                g_main_context_iteration(null_mut(), 1);
+                loop {
+                    g_main_context_iteration(null_mut(), 1);
+                    if TIMER_FIRED.get() || PUSHED.get() || NEWS.load(Ordering::Acquire) {
+                        break;
+                    }
+                    probe(|p| p.idle += 1);
+                }
                 if !TIMER_FIRED.get() {
                     g_source_remove(id);
                 }
@@ -670,6 +824,7 @@ impl Host {
                 n += 1;
             }
         }
+        probe(Probe::woke);
         if NEWS.swap(false, Ordering::AcqRel) {
             push(Event::News);
         }

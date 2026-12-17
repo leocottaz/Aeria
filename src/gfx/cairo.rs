@@ -676,6 +676,34 @@ impl Canvas {
 
     /// Remplit le tracé en cours avec une peinture.
     fn fill_with(&self, p: &Paint) {
+        // Un dégradé radial qui finit transparent ne peint rien hors de son ellipse : on limite le remplissage à
+        // son cadre. Les halos du verre couvrent ainsi bien moins que tout le panneau, et pixman calcule ces
+        // dégradés lentement (près de la moitié d'une image du panneau sans cette limite).
+        let reach = match p {
+            Paint::Radial(cx, cy, r, l) => Some((*cx, *cy, *r, *r, l)),
+            Paint::Ellipse(cx, cy, rx, ry, l) => Some((*cx, *cy, *rx, *ry, l)),
+            _ => None,
+        }
+        .filter(|(.., l)| l.last().is_some_and(|s| s.1.a <= 0.0));
+        if let Some((cx, cy, rx, ry, _)) = reach {
+            unsafe {
+                let path = cairo_copy_path(self.cr);
+                cairo_save(self.cr);
+                cairo_new_path(self.cr);
+                let (rx, ry) = (rx.abs() as f64 + 1.0, ry.abs() as f64 + 1.0);
+                cairo_rectangle(self.cr, cx as f64 - rx, cy as f64 - ry, 2.0 * rx, 2.0 * ry);
+                cairo_clip(self.cr);
+                cairo_append_path(self.cr, path);
+                cairo_path_destroy(path);
+                self.paint_path(p);
+                cairo_restore(self.cr);
+            }
+        } else {
+            self.paint_path(p);
+        }
+    }
+
+    fn paint_path(&self, p: &Paint) {
         let opacity = self.source(p);
         unsafe {
             if opacity < 0.999 {

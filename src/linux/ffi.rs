@@ -61,6 +61,8 @@ extern "C" {
     pub fn cairo_image_surface_create(format: c_int, w: c_int, h: c_int) -> Obj;
     pub fn cairo_image_surface_create_for_data(data: *mut u8, format: c_int, w: c_int, h: c_int, stride: c_int) -> Obj;
     pub fn cairo_image_surface_get_data(s: Obj) -> *mut u8;
+    pub fn cairo_image_surface_get_width(s: Obj) -> c_int;
+    pub fn cairo_image_surface_get_height(s: Obj) -> c_int;
     pub fn cairo_image_surface_get_stride(s: Obj) -> c_int;
     pub fn cairo_format_stride_for_width(format: c_int, w: c_int) -> c_int;
     pub fn cairo_surface_flush(s: Obj);
@@ -126,6 +128,9 @@ extern "C" {
     pub fn cairo_font_options_set_hint_style(o: Obj, h: c_int);
     pub fn cairo_font_options_set_hint_metrics(o: Obj, h: c_int);
     pub fn cairo_font_options_destroy(o: Obj);
+    pub fn cairo_copy_path(cr: Obj) -> Obj;
+    pub fn cairo_append_path(cr: Obj, path: Obj);
+    pub fn cairo_path_destroy(path: Obj);
     pub fn cairo_region_create() -> Obj;
     pub fn cairo_region_union_rectangle(r: Obj, rect: *const cairo_rectangle_int_t) -> c_int;
     pub fn cairo_region_destroy(r: Obj);
