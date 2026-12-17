@@ -7,6 +7,8 @@ use crate::updater::{self, Release, Step};
 use serde_json::Value;
 
 const SMALL: Style = text(11.5, 400);
+/// Taille du texte des nouveautés.
+const NOTES_SIZE: f32 = 14.0;
 const BTN: Style = text(13.0, 400);
 const BTN_STRONG: Style = text(13.0, 600);
 
@@ -290,9 +292,14 @@ impl Ui {
 
     /// Fond commun : dégradé d'accent sur le sombre (`.update-banner`, `.whatsnew`).
     pub(super) fn accent_card(&mut self, cv: &mut Canvas, r: &Rect, error: bool) {
+        self.tinted_card(cv, r, error, (0.55, 0.40));
+    }
+
+    /// Comme `accent_card`, avec la part d'accent (haut, bas) dans le fond sombre.
+    fn tinted_card(&mut self, cv: &mut Canvas, r: &Rect, error: bool, (top, bottom): (f32, f32)) {
         let (a, base) = (self.t.accent, Color::hex(0x1a1a24));
         cv.shadow(r, 20.0, &[shadow(14.0, 34.0, -10.0, self.t.shadow), shadow(0.0, 26.0, -8.0, a)]);
-        let fill = if error { linear(*r, 180.0, Color::hex(0x6b2a35), Color::hex(0x4d1f28)) } else { linear(*r, 180.0, a.mix(0.55, base), a.mix(0.40, base)) };
+        let fill = if error { linear(*r, 180.0, Color::hex(0x6b2a35), Color::hex(0x4d1f28)) } else { linear(*r, 180.0, a.mix(top, base), a.mix(bottom, base)) };
         cv.fill(r, 20.0, fill);
         cv.border(r, 20.0, 1.0, self.t.stroke_hi);
     }
@@ -388,18 +395,19 @@ impl Ui {
             return;
         }
         let full = self.full_w();
-        let w = 480f32.min(full - 48.0);
+        let w = 520f32.min(full - 48.0);
         let inner = w - 2.0 - 36.0;
         let many = groups.len() > 1;
         let title = if many { "Nouveautés depuis ta version précédente".to_string() } else { format!("Nouveautés de la version {}", groups[0].0) };
         // Un seul texte Markdown : chaque version sous son titre s'il y en a plusieurs.
         let src = if many { groups.iter().map(|(v, n)| format!("### Version {v}\n\n{n}")).collect::<Vec<_>>().join("\n\n") } else { groups[0].1.clone() };
-        let list_h = self.md_height(cv, &src, inner, 13.0);
+        let list_h = self.md_height(cv, &src, inner, NOTES_SIZE);
         let max_h = self.m.settings.panel_h - 48.0;
         let h = (1.0 + 16.0 + 20.0 + 10.0 + list_h + 10.0 + 30.0 + 12.0 + 1.0).min(max_h);
         let r = Rect::new((full - w) / 2.0, INSET + BAR_H + 24.0, w, h);
         let g = self.fx(cv, &r, op, lerp(0.94, 1.0, tf), 0.0, lerp(16.0, 0.0, tf));
-        self.accent_card(cv, &r, false);
+        // Texte long : fond plus sombre et moins saturé que la bannière, pour bien le lire sur n'importe quel accent.
+        self.tinted_card(cv, &r, false, (0.32, 0.22));
         self.hit(cv, Act::Shield, &r, Cursor::Arrow);
         let x = r.x + 1.0 + 18.0;
         cv.text(&title, &text(15.0, 650).line(20.0), x, r.y + 1.0 + 16.0, inner, Color::WHITE);
@@ -413,8 +421,8 @@ impl Ui {
         // Le texte est blanc sur l'accent : puces, traits et tableaux aussi, le temps de le dessiner.
         let t = &mut self.t;
         let saved = (t.accent, t.fg, t.fg2, t.stroke, t.dark);
-        (t.accent, t.fg, t.fg2, t.stroke, t.dark) = (Color::WHITE, Color::WHITE, Color::WHITE.fade(0.8), Color::WHITE.fade(0.24), true);
-        self.md(cv, x, top - off, inner, &src, 13.0, Color::WHITE.fade(0.92), false);
+        (t.accent, t.fg, t.fg2, t.stroke, t.dark) = (Color::WHITE, Color::WHITE, Color::WHITE.fade(0.85), Color::WHITE.fade(0.24), true);
+        self.md(cv, x, top - off, inner, &src, NOTES_SIZE, Color::WHITE, false);
         let t = &mut self.t;
         (t.accent, t.fg, t.fg2, t.stroke, t.dark) = saved;
         self.hit_clip = None;

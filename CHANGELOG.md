@@ -10,6 +10,9 @@ Les versions 1.4.0 et précédentes (version C++) : voir les
 
 ## 2.0.3
 
+**Ajustements :**
+- L'affichage des changelogs à été ajusté pour être plus compréhensible
+
 **Bugs résolus :**
 - La fluidité à été améliorée sur Linux
 
