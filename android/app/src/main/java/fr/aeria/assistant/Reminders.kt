@@ -99,7 +99,7 @@ object Reminders {
             rang += r
         }
         if (rang.isNotEmpty()) {
-            AeriaSync.save(c, "reminders", a)
+            AeriaSync.save(c, "reminders", a, auto = true)
             // Un rappel déjà passé depuis longtemps (téléphone éteint) sonne quand même, une fois.
             for (r in rang) notify(c, r.optString("id"), r.optString("text"))
         }

@@ -122,6 +122,8 @@ pub struct Settings {
     /// dire « Aeria » ouvre le dock
     pub voice_wake: bool,
     pub voice_model: &'static str,
+    /// moteur de la voix : `whisper` (tout sur ce PC) ou `groq` (« Aeria » par Windows, la phrase par Groq ; Windows)
+    pub voice_engine: &'static str,
     pub update_check: bool,
     /// proposer aussi les préversions (`vX.Y.Z-dev1`)
     pub update_dev: bool,
@@ -189,6 +191,7 @@ impl Settings {
             custom_instr: v.s("customInstr").into(),
             voice_wake: on("voiceWake", false),
             voice_model: pick(v.s("voiceModel"), &["small", "base", "medium"]),
+            voice_engine: if cfg!(windows) { pick(v.s("voiceEngine"), &["whisper", "groq"]) } else { "whisper" },
             update_check: on("updateCheck", true),
             update_dev: on("updateDev", false),
             update_skipped: v.s("updateSkipped").into(),
@@ -433,6 +436,18 @@ impl Model {
         let v = self.value(key);
         self.save_key(key, &v);
         self.track(key, &v);
+    }
+    /// Comme `save`, pour un changement automatique (rappel qui sonne) : voir `Ledger::diff_auto`.
+    fn save_auto(&self, key: &str) {
+        let v = self.value(key);
+        self.save_key(key, &v);
+        let mut l = self.ledger.borrow_mut();
+        let Some(l) = l.as_mut() else { return };
+        let new = l.diff_auto(key, &v, now_ms());
+        if !new.is_empty() {
+            self.fresh.borrow_mut().extend(new);
+            self.save_key("sync", &l.json());
+        }
     }
 
     // ---------------------------------------------------------- synchro
@@ -901,7 +916,7 @@ impl Model {
             texts.push((r.s("id").to_string(), r.s("text").to_string()));
         }
         if !texts.is_empty() {
-            self.save("reminders");
+            self.save_auto("reminders");
             rang = true;
         }
         if self.timer.check(now) {

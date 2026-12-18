@@ -138,12 +138,13 @@ object AeriaSync {
         tmp.renameTo(File(c.filesDir, "$kind.json"))
     }
 
-    /** Enregistre une liste modifiée ici : ses changements partent au serveur. */
+    /** Enregistre une liste modifiée ici : ses changements partent au serveur.
+     *  `auto` : changement que personne n'a demandé (rappel qui sonne), qui garde la date de l'élément (`sync.rs`). */
     @Synchronized
-    fun save(c: Context, kind: String, v: JSONArray) {
+    fun save(c: Context, kind: String, v: JSONArray, auto: Boolean = false) {
         write(c, kind, v)
         val l = ledger(c)
-        if (l.diff(kind, v, System.currentTimeMillis()) > 0) write(c, "sync", l.json())
+        if (l.diff(kind, v, System.currentTimeMillis(), auto) > 0) write(c, "sync", l.json())
         syncSoon(c)
     }
 
@@ -180,7 +181,7 @@ object AeriaSync {
             }
         }
 
-        fun diff(kind: String, v: Any, now: Long): Int {
+        fun diff(kind: String, v: Any, now: Long, auto: Boolean = false): Int {
             val k = known.getOrPut(kind) { mutableMapOf() }
             val found = mutableListOf<JSONObject>()
             val here = HashSet<String>()
@@ -189,7 +190,8 @@ object AeriaSync {
                 here += id
                 val old = k[id]
                 if (old == null || old.second != h) {
-                    val t = maxOf(now, (old?.first ?: 0) + 1)
+                    // Automatique sur un élément connu : sa date + 1, pour ne pas l'emporter sur une suppression faite ailleurs.
+                    val t = if (auto && old != null) old.first + 1 else maxOf(now, (old?.first ?: 0) + 1)
                     k[id] = t to h
                     found += change(kind, id, t, item)
                 }

@@ -41,6 +41,7 @@ pub fn run(dir: &str) {
         ("set-aeria-free", State::Panel, Tab::Settings, vec![Act::Page(0), Act::Set("category", "free"), Act::Adv(1)]),
         ("set-modes", State::Panel, Tab::Settings, vec![Act::Page(5)]),
         ("set-voice", State::Panel, Tab::Settings, vec![Act::Page(4)]),
+        ("set-voice-win", State::Panel, Tab::Settings, vec![Act::Page(4), Act::Set("voiceEngine", "groq")]),
         ("upd-banner", State::Panel, Tab::Settings, vec![Act::Page(6)]),
         ("upd-busy", State::Panel, Tab::Today, vec![]),
         ("upd-notes", State::Panel, Tab::Today, vec![]),

@@ -142,7 +142,7 @@ impl Dock {
             finder: Finder::new(feed.clone()),
             watch,
             apps: pc::AppWatch::default(),
-            voice: crate::voice::Voice::new(feed.clone()),
+            voice: crate::voice::Voice::new(feed.clone(), ui.m.keys_dir().to_path_buf()),
             listening: false,
             quit_at: None,
             update_at: 0.0,
@@ -409,6 +409,7 @@ impl Dock {
     fn sync_voice(&mut self) {
         let s = &self.ui.m.settings;
         let (on, model) = (s.voice_wake, s.voice_model);
+        self.voice.set_engine(s.voice_engine == "groq");
         self.voice.set_model(model);
         self.voice.apply(on);
     }

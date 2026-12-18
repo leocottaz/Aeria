@@ -11,6 +11,11 @@ const MODELS: [(&str, &str, u32, &str); 3] = [
     ("small", "Small", 190, "Le bon compromis : environ 2 s par phrase, assez précis."),
     ("medium", "Medium", 540, "Le plus lourd : environ 6 s par phrase sur un PC courant (le double pour « Aeria, … » dit d’une traite)."),
 ];
+/// Moteurs de la commande (Windows seulement) : id, nom, description.
+const ENGINES: [(&str, &str, &str); 2] = [
+    ("whisper", "Whisper (sur ce PC)", "Tout est transcrit par le modèle ci-dessous, sans rien envoyer."),
+    ("groq", "En ligne (Groq)", "« Aeria » est reconnu par Windows sur ce PC ; la phrase qui suit est transcrite par Whisper large v3 chez Groq, avec la clé Groq du mode Gratuit (Réglages › Aeria). Aucun modèle à télécharger. Marque une courte pause après « Aeria »."),
+];
 const HINT: Style = text(11.0, 400);
 const LABEL: Style = text(12.0, 400);
 const RED: Color = Color::hex(0xff7a7a);
@@ -210,8 +215,14 @@ impl Ui {
     pub(super) fn voice_page(&mut self, cv: &mut Canvas, r: &Rect) -> f32 {
         let s = self.m.settings.clone();
         // Réveil à la voix
-        let note = "Le micro est écouté en continu, mais tout reste sur ce PC : le son n’est ni enregistré ni envoyé, \
-                    seules les phrases sont transcrites en mémoire par un modèle local.";
+        let win = s.voice_engine == "groq";
+        let note = if win {
+            "Windows écoute le micro en continu pour repérer « Aeria », sur ce PC et sans réseau. Seule la phrase \
+             qui suit est envoyée à Groq pour être transcrite."
+        } else {
+            "Le micro est écouté en continu, mais tout reste sur ce PC : le son n’est ni enregistré ni envoyé, \
+             seules les phrases sont transcrites en mémoire par un modèle local."
+        };
         let nl = cv.layout(note, &HINT.line(15.4), r.w - 31.6, true);
         let nh = nl.as_ref().map_or(0.0, |l| l.h);
         let h1 = 35.4 + 40.0 + 2.0 + nh + 17.8;
@@ -223,7 +234,40 @@ impl Ui {
         }
 
         // Reconnaissance
-        let top = r.y + h1 + 10.0;
+        let mut top = r.y + h1 + 10.0;
+        if cfg!(windows) {
+            let engine = ENGINES.iter().position(|e| e.0 == s.voice_engine).unwrap_or(0);
+            let el = cv.layout(ENGINES[engine].2, &HINT.line(15.4), r.w - 31.6, true);
+            let eh = el.as_ref().map_or(0.0, |l| l.h);
+            // Windows : pas de modèle, l'état de l'écoute vient sous le choix
+            let h = 104.4 + eh + if win { 11.0 + 40.0 + super::settings::FOOT } else { 17.8 };
+            let c = self.section(cv, Rect::new(r.x, top, r.w, h), "Moteur");
+            cv.text("Qui reconnaît la voix", &LABEL, c.x, top + 42.4, c.w, self.t.fg2);
+            let items = ENGINES.iter().map(|e| (e.1, Act::Set("voiceEngine", e.0))).collect();
+            self.seg(cv, &Rect::new(c.x, top + 66.8, c.w, 35.6), engine, items);
+            if let Some(l) = el {
+                cv.draw(&l, c.x, top + 104.4, self.t.fg3);
+            }
+            if win {
+                let y = top + 104.4 + eh + 11.0;
+                cv.rule(c.x, y, c.w, self.t.stroke);
+                let v = &self.voice;
+                let status = match v.state {
+                    "loading" => "Préparation de l’écoute…".to_string(),
+                    "idle" => "À l’écoute : dis « Aeria », puis ta phrase.".into(),
+                    "awake" => "Je t’écoute…".into(),
+                    "working" => "Je transcris…".into(),
+                    "error" if !v.msg.is_empty() => v.msg.clone(),
+                    "error" => "Erreur de l’écoute.".into(),
+                    _ if s.voice_wake => "Désactivé.".into(),
+                    _ => "Prêt : active l’interrupteur, ou utilise le bouton micro.".into(),
+                };
+                let color = if v.state == "error" { RED } else { self.t.fg3 };
+                cv.text(&status, &HINT, c.x, y + 20.4 - HINT.line / 2.0, c.w, color);
+                return top + h - r.y;
+            }
+            top += h + 10.0;
+        }
         let model = MODELS.iter().position(|m| m.0 == s.voice_model).unwrap_or(1);
         let (id, label, mb, about) = MODELS[model];
         let info = format!("{label} · {mb} Mo — {about}");

@@ -10,11 +10,15 @@ Les versions 1.4.0 et précédentes (version C++) : voir les
 
 ## 2.0.3
 
+**Nouveautés :**
+- Sous Windows, la voix peut passer en ligne (Réglages › Voix › « En ligne (Groq) ») : « Aeria » est reconnu par Windows et la phrase est transcrite par Groq, plus juste et plus rapide, sans modèle à télécharger (clé Groq du mode Gratuit nécessaire).
+
 **Ajustements :**
 - L'affichage des changelogs à été ajusté pour être plus compréhensible
 
 **Bugs résolus :**
 - La fluidité à été améliorée sur Linux
+- Un rappel supprimé pouvait réapparaître quand il sonnait sur un autre appareil synchronisé.
 
 ## 2.0.2
 

@@ -4,6 +4,8 @@
 //!
 //! Règles : la modification la plus récente l'emporte, élément par élément ; une suppression laisse une
 //! pierre tombale (id, date) pour qu'un appareil en retard ne fasse pas revenir l'élément.
+//! Un changement automatique (rappel qui sonne) garde la date de l'élément, à peine avancée : fait sur une copie
+//! en retard, il ne doit pas l'emporter sur une suppression ou une modification faite ailleurs entre-temps.
 //! Format partagé avec l'appli Android et le serveur : voir `server/README.md`.
 
 use crate::sha256::Sha256;
@@ -101,6 +103,14 @@ impl Ledger {
     /// Compare l'état enregistré d'une clé à ce qui est connu ; les différences partent dans `outbox`.
     /// Renvoie les changements trouvés.
     pub fn diff(&mut self, kind: &str, v: &Value, now: i64) -> Vec<Change> {
+        self.diff_as(kind, v, now, false)
+    }
+    /// Comme `diff`, pour un changement que personne n'a demandé (rappel qui sonne, rappel répété qui avance) :
+    /// un élément déjà connu garde sa date + 1 ms au lieu de prendre l'heure actuelle.
+    pub fn diff_auto(&mut self, kind: &str, v: &Value, now: i64) -> Vec<Change> {
+        self.diff_as(kind, v, now, true)
+    }
+    fn diff_as(&mut self, kind: &str, v: &Value, now: i64, auto: bool) -> Vec<Change> {
         if !LISTS.contains(&kind) && kind != "settings" {
             return Vec::new();
         }
@@ -113,7 +123,10 @@ impl Ledger {
             match known.get(&id) {
                 Some((_, old)) if *old == h => {}
                 k => {
-                    let t = now.max(k.map_or(0, |k| k.0 + 1));
+                    let t = match k {
+                        Some(k) if auto => k.0 + 1,
+                        _ => now.max(k.map_or(0, |k| k.0 + 1)),
+                    };
                     known.insert(id.clone(), (t, h));
                     found.push(Change { kind: kind.into(), id, t, data: Some(item) });
                 }
@@ -329,6 +342,25 @@ mod tests {
         assert!(!l.accept(&gone), "rien à retirer");
         let again = Change { kind: "todos".into(), id: "z".into(), t: 40, data: Some(json!({"id": "z"})) };
         assert!(!l.accept(&again), "la pierre tombale reçue est retenue");
+    }
+
+    /// Une copie en retard (dock de dev, téléphone resté éteint) fait sonner un rappel supprimé ailleurs :
+    /// la suppression, plus récente que la dernière vraie modification, l'emporte quand même.
+    #[test]
+    fn un_rappel_qui_sonne_ne_revient_pas() {
+        let start = json!([{"id": "r", "text": "Appeler", "firedAt": null}]);
+        let (mut vieux, mut pc) = (Ledger::default(), Ledger::default());
+        vieux.diff("reminders", &start, 100);
+        pc.diff("reminders", &start, 100);
+        pc.diff("reminders", &json!([]), 500); // supprimé sur le PC
+        let fired = json!([{"id": "r", "text": "Appeler", "firedAt": 900}]);
+        let c = vieux.diff_auto("reminders", &fired, 900);
+        assert_eq!(c[0].t, 101, "garde la date de la dernière vraie modification");
+        assert!(!pc.accept(&c[0]), "la suppression l'emporte");
+        assert_eq!(vieux.diff_auto("reminders", &json!([{"id": "n", "firedAt": 900}]), 900)[0].t, 900, "nouveau : l'heure");
+        // Une vraie modification faite ensuite, elle, l'emporte.
+        let edit = vieux.diff("reminders", &json!([{"id": "r", "text": "Rappeler", "firedAt": 900}]), 1000);
+        assert!(pc.accept(&edit[0]));
     }
 
     #[test]

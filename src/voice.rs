@@ -3,6 +3,11 @@
 //! sont transcrites, hors ligne, par whisper.cpp (modèle base, small ou medium, téléchargé à la demande). Aucun son
 //! n'est enregistré ni envoyé.
 //!
+//! Sous Windows, un moteur en ligne remplace whisper (réglage `voiceEngine = groq`, fil `worker_windows`) : « Aeria »
+//! est repéré sur ce PC par la reconnaissance de Windows dans une liste de mots (`winspeech`, hors ligne), puis la
+//! phrase qui suit est enregistrée et transcrite par Whisper large v3 chez Groq (`groq`, clé du mode Gratuit). La
+//! dictée en ligne de Windows n'est pas utilisée : elle échoue (« Unknown ») hors d'une appli empaquetée.
+//!
 //! Deux fils : la capture du micro découpe le son ; le « worker » transcrit les phrases une à une. Démarrer, arrêter
 //! et changer de modèle se font depuis le fil de la fenêtre (`Voice`), qui reçoit aussi la fin des téléchargements.
 
@@ -105,6 +110,10 @@ struct Shared {
     partial_running: AtomicBool,
     abort_partial: AtomicBool,
     notch: AtomicBool,
+    /// moteur en ligne : « Aeria » par Windows, la commande par Groq
+    online: AtomicBool,
+    /// dossier des clés API (clé Groq)
+    keys: PathBuf,
     listen_req: AtomicI64,
     cancel_req: AtomicI64,
     queue: Mutex<VecDeque<Vec<f32>>>,
@@ -134,6 +143,9 @@ impl Shared {
             *self.last.lock().unwrap() = Some(m.clone());
         }
         self.feed.send(News::Voice(m));
+    }
+    fn win(&self) -> bool {
+        cfg!(windows) && self.online.load(SeqCst)
     }
     fn selected(&self) -> &'static ModelInfo {
         *self.model.lock().unwrap()
@@ -418,6 +430,129 @@ mod whisper {
     }
 }
 
+#[cfg(windows)]
+mod winspeech {
+    //! Reconnaissance de Windows (`Windows.Media.SpeechRecognition`, dictée) : la même que Win+H. Elle lit le micro
+    //! elle-même et envoie le son au service en ligne de Microsoft (case « Reconnaissance vocale en ligne »).
+    use std::time::{Duration, Instant};
+    use windows::core::HSTRING;
+    use windows::Media::SpeechRecognition::*;
+    use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
+    use windows_future::{AsyncStatus, IAsyncOperation};
+
+    /// La case « Reconnaissance vocale en ligne » est décochée (HRESULT_FROM_SPEECH 0x80045509).
+    const PRIVACY: i32 = 0x80045509u32 as i32;
+
+    fn span(d: Duration) -> windows_time::TimeSpan {
+        windows_time::TimeSpan { duration: d.as_nanos() as i64 / 100 }
+    }
+
+    /// Attend `op` en surveillant `stop` ; `None` si annulé ou trop long.
+    fn wait<T: windows_core::RuntimeType + 'static>(op: &IAsyncOperation<T>, until: Instant, stop: &dyn Fn() -> bool) -> Option<windows_core::Result<T>> {
+        loop {
+            match op.Status() {
+                Ok(AsyncStatus::Started) => {}
+                Ok(_) => return Some(op.GetResults()),
+                Err(e) => return Some(Err(e)),
+            }
+            if stop() || Instant::now() > until {
+                let _ = op.Cancel();
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn explain(e: &windows_core::Error) -> String {
+        if e.code().0 == PRIVACY {
+            return "Active « Reconnaissance vocale en ligne » dans Paramètres › Confidentialité et sécurité › Voix, ou choisis Whisper.".into();
+        }
+        format!("Reconnaissance de Windows indisponible ({}).", e.message())
+    }
+
+    fn status_text(s: SpeechRecognitionResultStatus) -> &'static str {
+        match s {
+            SpeechRecognitionResultStatus::TopicLanguageNotSupported => "La langue vocale de Windows ne permet pas la dictée : installe le français dans Paramètres › Heure et langue › Voix.",
+            SpeechRecognitionResultStatus::NetworkFailure => "Reconnaissance de Windows : pas de réseau.",
+            SpeechRecognitionResultStatus::MicrophoneUnavailable => "Micro indisponible pour Windows (coupé, ou refusé dans Confidentialité › Microphone).",
+            SpeechRecognitionResultStatus::AudioQualityFailure => "Son trop mauvais pour la reconnaissance de Windows.",
+            SpeechRecognitionResultStatus::PauseLimitExceeded => "Reconnaissance de Windows : pause trop longue.",
+            _ => "La reconnaissance de Windows a échoué.",
+        }
+    }
+
+    /// Mots qui réveillent Aeria. Une liste fixe est reconnue sur le PC, sans réseau, par le moteur local de Windows.
+    const WAKE: [&str; 5] = ["Aeria", "Aéria", "Hey Aeria", "OK Aeria", "Dis Aeria"];
+
+    /// Écoute d'« Aeria » par Windows (liste de mots, hors ligne).
+    pub struct Wake {
+        rec: SpeechRecognizer,
+    }
+
+    impl Wake {
+        pub fn new() -> Result<Wake, String> {
+            let _ = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
+            let rec = SpeechRecognizer::new().map_err(|e| explain(&e))?;
+            let words: Vec<HSTRING> = WAKE.iter().map(|w| HSTRING::from(*w)).collect();
+            let list = SpeechRecognitionListConstraint::Create(&windows::Foundation::Collections::IIterable::<HSTRING>::from(words)).map_err(|e| explain(&e))?;
+            rec.Constraints().and_then(|c| c.Append(&list)).map_err(|e| explain(&e))?;
+            let far = Instant::now() + Duration::from_secs(15);
+            let compiled = wait(&rec.CompileConstraintsAsync().map_err(|e| explain(&e))?, far, &|| false)
+                .ok_or("La reconnaissance de Windows ne répond pas.")?
+                .map_err(|e| explain(&e))?;
+            let st = compiled.Status().map_err(|e| explain(&e))?;
+            if st != SpeechRecognitionResultStatus::Success {
+                return Err(status_text(st).into());
+            }
+            if let Ok(t) = rec.Timeouts() {
+                let _ = t.SetInitialSilenceTimeout(span(Duration::from_secs(60)));
+                let _ = t.SetEndSilenceTimeout(span(Duration::from_millis(250)));
+            }
+            Ok(Wake { rec })
+        }
+
+        /// Attend une phrase : `Ok(true)` si c'était « Aeria », `Ok(false)` pour toute autre phrase, un silence ou un
+        /// arrêt demandé par `stop`.
+        pub fn listen(&self, stop: &dyn Fn() -> bool) -> Result<bool, String> {
+            let op = self.rec.RecognizeAsync().map_err(|e| explain(&e))?;
+            let Some(r) = wait(&op, Instant::now() + Duration::from_secs(90), stop) else { return Ok(false) };
+            let res = r.map_err(|e| explain(&e))?;
+            let st = res.Status().map_err(|e| explain(&e))?;
+            let conf = res.Confidence().unwrap_or(SpeechRecognitionConfidence::Rejected);
+            if super::debug() {
+                let text = res.Text().map(|t| t.to_string_lossy()).unwrap_or_default();
+                eprintln!("[voice] éveil Windows : {st:?} « {text} » {conf:?} ({:.2})", res.RawConfidence().unwrap_or(0.0));
+            }
+            match st {
+                SpeechRecognitionResultStatus::Success => Ok(conf == SpeechRecognitionConfidence::High || conf == SpeechRecognitionConfidence::Medium),
+                SpeechRecognitionResultStatus::UserCanceled | SpeechRecognitionResultStatus::TimeoutExceeded | SpeechRecognitionResultStatus::PauseLimitExceeded => Ok(false),
+                // bruit, son trop faible… : on réécoute
+                SpeechRecognitionResultStatus::AudioQualityFailure | SpeechRecognitionResultStatus::Unknown => Ok(false),
+                st => Err(status_text(st).into()),
+            }
+        }
+    }
+
+    impl Drop for Wake {
+        fn drop(&mut self) {
+            let _ = self.rec.Close();
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod winspeech {
+    pub struct Wake;
+    impl Wake {
+        pub fn new() -> Result<Wake, String> {
+            Err("La reconnaissance de Windows n'existe pas sur ce système.".into())
+        }
+        pub fn listen(&self, _: &dyn Fn() -> bool) -> Result<bool, String> {
+            Ok(false)
+        }
+    }
+}
+
 fn transcribe(ctx: &whisper::Ctx, sh: &Shared, pcm: &mut Vec<f32>, precise: bool, beam: bool, draft: bool) -> String {
     if pcm.len() < MIN_SAMPLES {
         pcm.resize(MIN_SAMPLES, 0.0);
@@ -471,17 +606,207 @@ fn handle(sh: &Shared, text: &str, awake_until: &mut Instant) {
     }
 }
 
+/// Transcription d'une phrase par Whisper chez Groq (API compatible OpenAI), avec la clé du mode Gratuit.
+mod groq {
+    use crate::http::End;
+
+    pub const NO_KEY: &str = "Ajoute une clé Groq dans Réglages › Aeria (mode Gratuit) pour la voix en ligne.";
+    const MODEL: &str = "whisper-large-v3";
+
+    /// WAV 16 kHz mono 16 bits.
+    pub fn wav(pcm: &[f32]) -> Vec<u8> {
+        let data = (pcm.len() * 2) as u32;
+        let mut w = Vec::with_capacity(44 + data as usize);
+        w.extend_from_slice(b"RIFF");
+        w.extend_from_slice(&(36 + data).to_le_bytes());
+        w.extend_from_slice(b"WAVEfmt ");
+        w.extend_from_slice(&16u32.to_le_bytes());
+        w.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        w.extend_from_slice(&1u16.to_le_bytes()); // mono
+        w.extend_from_slice(&16000u32.to_le_bytes());
+        w.extend_from_slice(&32000u32.to_le_bytes());
+        w.extend_from_slice(&2u16.to_le_bytes());
+        w.extend_from_slice(&16u16.to_le_bytes());
+        w.extend_from_slice(b"data");
+        w.extend_from_slice(&data.to_le_bytes());
+        for &v in pcm {
+            w.extend_from_slice(&((v.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
+        }
+        w
+    }
+
+    /// Corps `multipart/form-data` de la requête.
+    pub fn body(boundary: &str, pcm: &[f32]) -> Vec<u8> {
+        let mut b = Vec::new();
+        for (name, value) in [("model", MODEL), ("language", "fr"), ("response_format", "json"), ("temperature", "0"), ("prompt", "Aeria.")] {
+            b.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n").as_bytes());
+        }
+        b.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"phrase.wav\"\r\nContent-Type: audio/wav\r\n\r\n").as_bytes());
+        b.extend_from_slice(&wav(pcm));
+        b.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+        b
+    }
+
+    /// Message d'erreur de l'API (`{"error":{"message":…}}`), s'il y en a un.
+    fn message(body: &str) -> Option<String> {
+        let v: serde_json::Value = serde_json::from_str(body).ok()?;
+        v["error"]["message"].as_str().map(|m| m.chars().take(160).collect())
+    }
+
+    pub fn transcribe(key: &str, pcm: &[f32]) -> Result<String, String> {
+        let boundary = "aeria-voix-5d1c8e2b";
+        let headers = format!("authorization: Bearer {key}\r\ncontent-type: multipart/form-data; boundary={boundary}\r\n");
+        let stop = crate::stop::Stop::default();
+        let mut out = String::new();
+        let end = crate::http::stream("api.groq.com", "POST", "/openai/v1/audio/transcriptions", &headers, &body(boundary, pcm), &stop, |l| out.push_str(&l));
+        match end {
+            End::Done => {
+                let v: serde_json::Value = serde_json::from_str(&out).map_err(|_| "Réponse de Groq illisible.".to_string())?;
+                Ok(v["text"].as_str().unwrap_or("").trim().to_string())
+            }
+            End::Cancelled => Ok(String::new()),
+            End::Status(401 | 403, _) => Err("Clé Groq refusée : vérifie-la dans Réglages › Aeria.".into()),
+            End::Status(429, _) => Err("Quota gratuit de Groq atteint : réessaie dans un moment.".into()),
+            End::Status(code, body) => Err(match message(&body) {
+                Some(m) => format!("Groq a refusé la phrase ({code}) : {m}"),
+                None => format!("Groq a refusé la phrase ({code})."),
+            }),
+            End::Network(_) => Err("Groq injoignable : vérifie la connexion.".into()),
+        }
+    }
+}
+
+/// La commande, dite après « Aeria » ou après le bouton micro : le micro découpe la phrase, Whisper chez Groq la
+/// transcrit. Bloque jusqu'à la fin de la transcription, un silence de 8 s, une annulation ou l'arrêt de l'écoute.
+fn command_groq(sh: &Arc<Shared>) {
+    let cancel0 = sh.cancel_req.load(SeqCst);
+    let stopped = || sh.stop.load(SeqCst) || sh.cancel_req.load(SeqCst) != cancel0;
+    let end = |state: &'static str, msg: &str| {
+        sh.awake.store(false, SeqCst);
+        sh.post(state, None, msg, "");
+    };
+    let Some(key) = crate::keys::get(&sh.keys, "groq") else { return end("error", groq::NO_KEY) };
+    let got: Arc<Mutex<Option<Vec<f32>>>> = Arc::new(Mutex::new(None));
+    let speaking = Arc::new(AtomicBool::new(false));
+    let capture = {
+        let (got, speaking) = (got.clone(), speaking.clone());
+        // Micro tout juste ouvert : un plancher bas pour ne pas rater le début d'une voix faible ; il s'ajuste vite.
+        let mut seg = Segmenter { floor: 25.0, ..Segmenter::new() };
+        mic::start(Box::new(move |s: &[i16]| {
+            if got.lock().unwrap().is_some() {
+                return;
+            }
+            seg.feed(s, END_AWAKE, &mut |pcm| *got.lock().unwrap() = Some(pcm));
+            speaking.store(seg.speaking, SeqCst);
+        }))
+    };
+    let capture = match capture {
+        Ok(c) => c,
+        Err(e) => return end("error", &e),
+    };
+    sh.awake.store(true, SeqCst);
+    sh.post("awake", None, "", "");
+    let mut until = Instant::now() + AWAKE_WINDOW;
+    let pcm = loop {
+        if stopped() {
+            break None;
+        }
+        if let Some(p) = got.lock().unwrap().take() {
+            break Some(p);
+        }
+        if speaking.load(SeqCst) {
+            until = until.max(Instant::now() + Duration::from_secs(3));
+        }
+        if Instant::now() > until {
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(40));
+    };
+    drop(capture);
+    let Some(pcm) = pcm else { return end("idle", "") };
+    sh.post("working", None, "", "");
+    let t0 = Instant::now();
+    let r = groq::transcribe(&key, &pcm);
+    if debug() {
+        eprintln!("[voice] Groq ({} ms de son, {} ms) : {r:?}", pcm.len() / 16, t0.elapsed().as_millis());
+    }
+    if stopped() {
+        return end("idle", "");
+    }
+    match r {
+        Ok(t) if !is_noise(&trim_lead(&t)) => deliver(sh, &trim_lead(&t)),
+        Ok(_) => end("idle", ""),
+        Err(e) => end("error", &e),
+    }
+}
+
+fn finish(sh: &Shared) {
+    *sh.loaded.lock().unwrap() = None;
+    sh.awake.store(false, SeqCst);
+    sh.early_wake.store(false, SeqCst);
+    sh.queue.lock().unwrap().clear();
+    sh.running.store(false, SeqCst);
+}
+
+/// Fil d'écoute du moteur en ligne : « Aeria » repéré par Windows sur ce PC, la commande transcrite par Groq.
+fn worker_windows(sh: Arc<Shared>) {
+    if sh.one_shot.load(SeqCst) {
+        command_groq(&sh); // bouton micro, réveil coupé : une phrase et on referme
+    } else {
+        sh.post("loading", None, "", "");
+        let mut failed = false;
+        let mut first = true;
+        while !sh.stop.load(SeqCst) {
+            let listen0 = sh.listen_req.load(SeqCst);
+            let asked = || sh.listen_req.load(SeqCst) != listen0;
+            // L'écoute d'« Aeria » est recréée à chaque phrase (30 ms) et fermée pendant la commande.
+            let heard = winspeech::Wake::new().and_then(|wake| {
+                if first {
+                    first = false;
+                    sh.post("idle", None, "", "");
+                }
+                wake.listen(&|| sh.stop.load(SeqCst) || asked())
+            });
+            match heard {
+                Ok(heard) if heard || asked() => {
+                    if !sh.stop.load(SeqCst) {
+                        command_groq(&sh);
+                    }
+                    failed = false;
+                }
+                Ok(_) if failed => {
+                    failed = false;
+                    sh.post("idle", None, "", "");
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    // micro débranché… : on le dit et on réessaie dans 3 s
+                    if !failed {
+                        sh.post("error", None, &e, "");
+                    }
+                    failed = true;
+                    first = false;
+                    let until = Instant::now() + Duration::from_secs(3);
+                    while Instant::now() < until && !sh.stop.load(SeqCst) && !asked() {
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                }
+            }
+        }
+    }
+    finish(&sh);
+    if sh.one_shot.swap(false, SeqCst) && !sh.stop.load(SeqCst) && !sh.want.load(SeqCst) {
+        sh.post("off", None, "", "");
+    }
+}
+
 fn worker(sh: Arc<Shared>) {
+    if sh.win() {
+        return worker_windows(sh);
+    }
     sh.post("loading", None, "", "");
     let model = sh.selected();
     *sh.loaded.lock().unwrap() = Some(model.id);
-    let finish = |sh: &Shared| {
-        *sh.loaded.lock().unwrap() = None;
-        sh.awake.store(false, SeqCst);
-        sh.early_wake.store(false, SeqCst);
-        sh.queue.lock().unwrap().clear();
-        sh.running.store(false, SeqCst);
-    };
     let Some(ctx) = whisper::Ctx::open(&path_of(model)) else {
         let msg = if cfg!(feature = "voice") { "Modèle vocal illisible : télécharge-le de nouveau." } else { "Commande vocale absente de cette version." };
         sh.post("error", None, msg, "");
@@ -637,7 +962,7 @@ pub struct Voice {
 }
 
 impl Voice {
-    pub fn new(feed: Feed) -> Voice {
+    pub fn new(feed: Feed, keys: PathBuf) -> Voice {
         let small = find_model("small").unwrap_or(&MODELS[1]);
         Voice {
             sh: Arc::new(Shared {
@@ -652,6 +977,8 @@ impl Voice {
                 partial_running: AtomicBool::new(false),
                 abort_partial: AtomicBool::new(false),
                 notch: AtomicBool::new(false),
+                online: AtomicBool::new(false),
+                keys,
                 listen_req: AtomicI64::new(0),
                 cancel_req: AtomicI64::new(0),
                 queue: Mutex::new(VecDeque::new()),
@@ -674,7 +1001,7 @@ impl Voice {
         if self.running() || sh.downloading.load(SeqCst) {
             return;
         }
-        if !present(sh.selected()) {
+        if !present(sh.selected()) && !sh.win() {
             return sh.post("nomodel", None, "", "");
         }
         if let Some(w) = self.worker.take() {
@@ -714,6 +1041,26 @@ impl Voice {
         }
     }
 
+    /// Réglage « voiceEngine » (`online` : « Aeria » par Windows, la commande par Groq) : l'écoute est relancée.
+    pub fn set_engine(&mut self, online: bool) {
+        if self.sh.online.swap(online, SeqCst) == online {
+            return;
+        }
+        if self.running() {
+            self.stop();
+            self.sh.one_shot.store(false, SeqCst);
+            if self.sh.want.load(SeqCst) {
+                self.start();
+            } else {
+                self.sh.post("off", None, "", "");
+            }
+        } else if self.sh.want.load(SeqCst) {
+            self.start(); // whisper sans modèle → Windows : l'écoute peut démarrer
+        } else {
+            self.status();
+        }
+    }
+
     /// Réglage « voiceModel » : l'écoute est rechargée avec le nouveau modèle.
     pub fn set_model(&mut self, id: &str) {
         let Some(m) = find_model(id) else { return };
@@ -723,6 +1070,9 @@ impl Voice {
                 return;
             }
             *cur = m;
+        }
+        if self.sh.win() {
+            return; // le moteur Windows n'utilise pas de modèle
         }
         let want = self.sh.want.load(SeqCst);
         if self.running() {
@@ -744,7 +1094,7 @@ impl Voice {
             return; // la progression arrive d'elle-même
         }
         if !self.running() {
-            let state = if present(sh.selected()) { "off" } else { "nomodel" };
+            let state = if present(sh.selected()) || sh.win() { "off" } else { "nomodel" };
             return sh.post(state, None, "", "");
         }
         if let Some(m) = sh.last.lock().unwrap().clone() {
@@ -799,7 +1149,7 @@ impl Voice {
             self.stop();
         }
         let _ = std::fs::remove_file(path_of(m));
-        if sh.want.load(SeqCst) && !self.running() && !present(sh.selected()) {
+        if sh.want.load(SeqCst) && !self.running() && !present(sh.selected()) && !sh.win() {
             sh.post("nomodel", None, "", "");
         } else {
             let st = if self.running() { if sh.awake.load(SeqCst) { "awake" } else { "idle" } } else { "off" };
@@ -1016,6 +1366,50 @@ mod tests {
         }
         assert!(is_noise("Sous-titrage ST' 501"));
         assert!(!is_noise("mets un minuteur"));
+    }
+
+    /// La liste « Aeria » se compile-t-elle (moteur local) ? (`cargo test windows_wake -- --ignored --nocapture`)
+    /// Coupe l'écoute au bout de 0,3 s.
+    #[test]
+    #[ignore]
+    fn windows_wake() {
+        let t0 = Instant::now();
+        let wake = winspeech::Wake::new();
+        println!("liste compilée en {} ms : {}", t0.elapsed().as_millis(), wake.is_ok());
+        let wake = wake.unwrap();
+        let t1 = Instant::now();
+        let r = wake.listen(&|| t1.elapsed() > Duration::from_millis(300));
+        println!("écoute : {r:?} en {} ms", t1.elapsed().as_millis());
+        assert_eq!(r, Ok(false));
+    }
+
+    /// Vrai appel à Groq avec un WAV 16 kHz mono (`AERIA_TEST_WAV`) et la clé du dossier `AERIA_TEST_KEYS` :
+    /// `cargo test groq_live -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn groq_live() {
+        let wav = std::fs::read(std::env::var("AERIA_TEST_WAV").unwrap()).unwrap();
+        let at = wav.windows(4).position(|w| w == b"data").unwrap() + 8;
+        let pcm: Vec<f32> = wav[at..].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect();
+        let key = crate::keys::get(std::path::Path::new(&std::env::var("AERIA_TEST_KEYS").unwrap()), "groq").unwrap();
+        let t0 = Instant::now();
+        let r = groq::transcribe(&key, &pcm);
+        println!("{} ms de son → {r:?} en {} ms", pcm.len() / 16, t0.elapsed().as_millis());
+        assert!(r.is_ok());
+    }
+
+    #[test]
+    fn groq_body() {
+        let pcm = vec![0.5f32; 16000];
+        let w = groq::wav(&pcm);
+        assert_eq!(w.len(), 44 + 32000);
+        assert_eq!(&w[..4], b"RIFF");
+        assert_eq!(u32::from_le_bytes(w[40..44].try_into().unwrap()), 32000);
+        let b = groq::body("B", &pcm);
+        let head = String::from_utf8_lossy(&b[..400]);
+        assert!(head.starts_with("--B\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nwhisper-large-v3\r\n"));
+        assert!(head.contains("name=\"language\"\r\n\r\nfr\r\n"));
+        assert!(b.ends_with(b"\r\n--B--\r\n"));
     }
 
     #[test]

@@ -1,5 +1,6 @@
 # Builds
 /target/
+/rust/
 /server/target/
 /stage/
 /dist/
