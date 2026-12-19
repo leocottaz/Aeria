@@ -12,18 +12,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: true # third_party/whisper.cpp (voix)
-      - uses: msys2/setup-msys2@v2
+      - uses: ./.github/actions/outils
         with:
-          msystem: MINGW64
-          update: true
-          install: >-
-            mingw-w64-x86_64-gcc
-            mingw-w64-x86_64-cmake
-            mingw-w64-x86_64-ninja
-            mingw-w64-x86_64-binutils
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-pc-windows-gnu
+          profil: test
       - name: Compiler et tester
         shell: pwsh
         run: |
@@ -37,8 +28,56 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: true
-      - name: Dépendances
-        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build pkg-config libgtk-3-dev libcurl4-openssl-dev libx11-dev
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/outils
+        with:
+          profil: test
       - name: Compiler et tester
         run: cargo test
+
+  # Remplit les caches que lira release.yml (un tag ne lit que ceux de main). Ne compile que si les dépendances
+  # ou la version de Rust ont changé.
+  cache-release:
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: ./.github/actions/outils
+        id: outils
+        with:
+          profil: release
+      - name: Compiler (Windows)
+        if: runner.os == 'Windows' && steps.outils.outputs.deps-en-cache != 'true'
+        shell: pwsh
+        run: |
+          $env:PATH = "${{ runner.temp }}\msys64\mingw64\bin;$env:PATH"
+          # Même dossier et même cible que tools/package.ps1.
+          $env:CARGO_TARGET_DIR = "$PWD\target\package"
+          cargo build --release --target x86_64-pc-windows-gnu
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Compiler (Linux)
+        if: runner.os == 'Linux' && steps.outils.outputs.deps-en-cache != 'true'
+        run: cargo build --release
+
+  # Même build que la release, sans la clé de signature : teste l'appli et garde les dépendances de Gradle
+  # (setup-gradle n'écrit son cache que depuis main).
+  android:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Compiler et tester
+        run: |
+          echo "sdk.dir=$ANDROID_HOME" > android/local.properties
+          chmod +x android/gradlew
+          android/gradlew -p android --no-daemon --build-cache testReleaseUnitTest assembleRelease

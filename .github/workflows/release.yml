@@ -16,22 +16,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: true # third_party/whisper.cpp (voix)
-      - uses: msys2/setup-msys2@v2
+      - uses: ./.github/actions/outils
         with:
-          msystem: MINGW64
-          update: true
-          install: >-
-            mingw-w64-x86_64-gcc
-            mingw-w64-x86_64-cmake
-            mingw-w64-x86_64-ninja
-            mingw-w64-x86_64-binutils
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-pc-windows-gnu
+          profil: release
       - name: Installateur, ZIP portable
         shell: pwsh
         run: |
-          choco install innosetup -y --no-progress
+          # Inno Setup 6 est déjà sur les machines de GitHub ; sinon, on l'installe.
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
           $version = "${{ github.ref_name }}".TrimStart('v')
           tools\package.ps1 -Version $version -Msys "${{ runner.temp }}\msys64\mingw64\bin"
           # Sans Setup, l'updater des versions installées ne trouverait rien : la release échoue plutôt.
@@ -49,9 +41,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: true
-      - name: Dépendances
-        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build pkg-config libgtk-3-dev libcurl4-openssl-dev libx11-dev
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/outils
+        with:
+          profil: release
       - name: Archive et paquet .deb
         run: |
           tools/package-linux.sh "${GITHUB_REF_NAME#v}"
@@ -74,7 +66,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      # Garde les dépendances d'une release à l'autre : Maven Central limite les runners de GitHub (erreur 429).
+      # Dépendances gardées par le job « android » de ci.yml (cache écrit depuis main) : Maven Central limite les runners de GitHub (erreur 429).
       - uses: gradle/actions/setup-gradle@v4
       - name: APK signé
         env:
@@ -92,7 +84,7 @@ jobs:
           chmod +x android/gradlew
           # Jusqu'à 4 essais : un refus passager de Maven Central (429) ne doit pas faire échouer la release.
           for n in 1 2 3 4; do
-            AERIA_SIGNING="$RUNNER_TEMP/signing.properties" android/gradlew -p android --no-daemon \
+            AERIA_SIGNING="$RUNNER_TEMP/signing.properties" android/gradlew -p android --no-daemon --build-cache \
               -PaeriaVersion="${GITHUB_REF_NAME#v}" testReleaseUnitTest assembleRelease && break
             [ "$n" = 4 ] && { rm -f "$RUNNER_TEMP/aeria-release.jks" "$RUNNER_TEMP/signing.properties"; exit 1; }
             echo "::warning::Échec de Gradle (essai $n), nouvel essai dans $((n * 60)) s."

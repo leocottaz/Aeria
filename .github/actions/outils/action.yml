@@ -1,0 +1,75 @@
+name: Outils de compilation
+description: Rust, compilateur C++ et caches, communs à ci.yml et release.yml.
+
+# Les caches ne changent rien à l'exécutable : mêmes options (LTO…), Aeria est toujours recompilée en entier.
+# GitHub ne laisse un tag lire que les caches de main (ou les siens) : c'est donc ci.yml, sur main, qui les
+# remplit pour les releases. Un cache absent rend seulement le build plus lent.
+inputs:
+  profil:
+    description: « test » (cargo test) ou « release » (cargo build --release) ; un cache de dépendances pour chacun
+    required: true
+outputs:
+  deps-en-cache:
+    description: « true » si les dépendances Rust étaient exactement dans le cache
+    value: ${{ steps.rust.outputs.cache-hit }}
+
+runs:
+  using: composite
+  steps:
+    # Windows : MINGW64 installé est gardé tel quel. La clé dépend de ce fichier : changer « v1 » ou la liste des
+    # paquets le réinstalle, à jour.
+    - name: Cache de MINGW64
+      if: runner.os == 'Windows'
+      id: mingw
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}\msys64\mingw64
+        key: mingw64-v1-${{ hashFiles('.github/actions/outils/action.yml') }}
+    - if: runner.os == 'Windows' && steps.mingw.outputs.cache-hit != 'true'
+      uses: msys2/setup-msys2@v2
+      with:
+        msystem: MINGW64
+        update: true
+        cache: false # déjà gardé par l'étape précédente
+        install: >-
+          mingw-w64-x86_64-gcc
+          mingw-w64-x86_64-cmake
+          mingw-w64-x86_64-ninja
+          mingw-w64-x86_64-binutils
+          mingw-w64-x86_64-ccache
+
+    - name: Dépendances
+      if: runner.os == 'Linux'
+      shell: bash
+      run: sudo apt-get update && sudo apt-get install -y cmake ninja-build ccache pkg-config libgtk-3-dev libcurl4-openssl-dev libx11-dev
+
+    # whisper.cpp (compilé par build.rs) : CMake lit CMAKE_*_COMPILER_LAUNCHER dans l'environnement.
+    - name: Réglages de ccache
+      shell: bash
+      run: |
+        {
+          echo "CCACHE_DIR=$RUNNER_TEMP/ccache"
+          echo "CCACHE_COMPILERCHECK=content"
+          echo "CMAKE_C_COMPILER_LAUNCHER=ccache"
+          echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache"
+        } >> "$GITHUB_ENV"
+        echo "commit=$(git rev-parse HEAD:third_party/whisper.cpp)" >> "$GITHUB_OUTPUT"
+      id: whisper
+    - name: Cache de whisper.cpp
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/ccache
+        key: whisper-${{ runner.os }}-${{ steps.whisper.outputs.commit }}-${{ hashFiles('build.rs', '.github/actions/outils/action.yml') }}
+        restore-keys: whisper-${{ runner.os }}-
+
+    - uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: ${{ runner.os == 'Windows' && 'x86_64-pc-windows-gnu' || '' }}
+    - name: Cache des dépendances Rust
+      id: rust
+      uses: Swatinem/rust-cache@v2
+      with:
+        shared-key: ${{ inputs.profil }}
+        # tools/package.ps1 compile dans target\package.
+        workspaces: . -> ${{ runner.os == 'Windows' && inputs.profil == 'release' && 'target/package' || 'target' }}
+        save-if: ${{ github.ref == 'refs/heads/main' }}
