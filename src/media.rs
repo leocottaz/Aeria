@@ -49,9 +49,11 @@ impl Source {
         [Source::Spotify, Source::All].into_iter().find(|s| s.id() == id).unwrap_or(Source::Deezer)
     }
     /// L'appli `app` (identifiant Windows) est-elle celle qu'on suit ? Deezer et Spotify existent en version
-    /// classique (`Spotify.exe`) et du Store (`SpotifyAB.SpotifyMusic_…!Spotify`).
+    /// classique (`Spotify.exe`) et du Store (`SpotifyAB.SpotifyMusic_…!Spotify`). Spotifast, client Spotify
+    /// indépendant (`spotifast.exe`, `spotifast` en MPRIS), compte comme Spotify.
     fn takes(self, app: &str) -> bool {
-        self == Source::All || app.to_lowercase().contains(self.id())
+        let app = app.to_lowercase();
+        self == Source::All || app.contains(self.id()) || (self == Source::Spotify && app.contains("spotifast"))
     }
 }
 
@@ -82,9 +84,10 @@ impl Track {
     }
     /// Nom lisible de l'appli.
     pub fn source(&self) -> String {
-        const NAMES: [(&str, &str); 5] = [
+        const NAMES: [(&str, &str); 6] = [
             ("deezer", "Deezer"),
             ("spotify", "Spotify"),
+            ("spotifast", "Spotifast"),
             ("msedge", "Microsoft Edge"),
             ("chrome", "Google Chrome"),
             ("firefox", "Firefox"),
@@ -437,6 +440,10 @@ mod tests {
         for app in ["Spotify.exe", "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify"] {
             assert!(Source::Spotify.takes(app) && Source::All.takes(app) && !Source::Deezer.takes(app));
             assert_eq!(Track { app: app.into(), ..Default::default() }.source(), "Spotify");
+        }
+        for app in ["rocks.spotifast.Spotifast", "C:\\Programs\\Spotifast\\spotifast.exe", "spotifast"] {
+            assert!(Source::Spotify.takes(app) && Source::All.takes(app) && !Source::Deezer.takes(app));
+            assert_eq!(Track { app: app.into(), ..Default::default() }.source(), "Spotifast");
         }
         assert!(Source::Deezer.takes("Deezer.62021768415AF_q7m17pa7q8kj0!Deezer.Music"));
         assert!(!Source::Spotify.takes("MSEdge"));

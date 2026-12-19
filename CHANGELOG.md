@@ -12,6 +12,7 @@ Les versions 1.4.0 et précédentes (version C++) : voir les
 
 **Nouveautés :**
 - Sous Windows, la voix peut passer en ligne (Réglages › Voix › « En ligne (Groq) ») : « Aeria » est reconnu par Windows et la phrase est transcrite par Groq, plus juste et plus rapide, sans modèle à télécharger (clé Groq du mode Gratuit nécessaire).
+- La source de musique « Spotify » suit aussi Spotifast.
 
 **Ajustements :**
 - L'affichage des changelogs à été ajusté pour être plus compréhensible
