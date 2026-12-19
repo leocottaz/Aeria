@@ -215,6 +215,29 @@ pub fn devices(feed: &Feed, a: Account, remove: Option<String>) {
     });
 }
 
+/// Retire cet appareil-ci du compte (synchro désactivée) : son jeton ne vaut plus rien, il faudra se reconnecter.
+/// Fil de fond ; sans réseau, quelques essais, puis l'appareil reste à retirer depuis un autre.
+pub fn leave(a: Account) {
+    std::thread::spawn(move || {
+        let ask = |method: &str, path: &str| call(&a.host, &a.token, method, path, &Value::Null);
+        let quit = || {
+            let list = devices_in(&ask("GET", "/v1/devices")?).unwrap_or_default();
+            match list.iter().find(|d| d.me) {
+                Some(d) => ask("DELETE", &format!("/v1/devices/{}", d.id)).map(|_| ()),
+                None => Err(Fail::Net("réponse illisible".into())),
+            }
+        };
+        for pause in [5, 30, 120, 0] {
+            match quit() {
+                // Jeton refusé : déjà retiré.
+                Ok(()) | Err(Fail::Refused(_)) => return,
+                Err(Fail::Net(e)) => eprintln!("Synchro : appareil non retiré du compte : {e}"),
+            }
+            std::thread::sleep(Duration::from_secs(pause));
+        }
+    });
+}
+
 /// Fils d'envoi et de réception ; s'arrêtent quand on lâche la valeur.
 pub struct Relay {
     tx: Sender<Vec<Change>>,
@@ -269,6 +292,7 @@ impl Relay {
                         pause = 2;
                         feed2.send(News::Sync(Event::Sent(batch)));
                     }
+                    Err(Fail::Refused(_)) if !live.load(Ordering::SeqCst) => return,
                     Err(Fail::Refused(_)) => return feed2.send(News::Sync(Event::Refused)),
                     Err(Fail::Net(_)) => {
                         match rx.recv_timeout(Duration::from_secs(pause)) {
@@ -310,6 +334,8 @@ impl Relay {
                             }
                         }
                     }
+                    // Synchro désactivée entre-temps : ce refus est attendu.
+                    Err(Fail::Refused(_)) if !live.load(Ordering::SeqCst) => return,
                     Err(Fail::Refused(_)) => return feed.send(News::Sync(Event::Refused)),
                     Err(Fail::Net(e)) => {
                         if online != Some(false) {

@@ -13,6 +13,7 @@ Les versions 1.4.0 et précédentes (version C++) : voir les
 - Réglages › Appareils montre les appareils connectés à ton compte et permet d'en retirer un (téléphone perdu, ancien PC).
 
 **Ajustements :**
+- Désactiver la synchro retire aussi ce PC de ton compte : il faut se reconnecter pour y avoir de nouveau accès.
 - L'écran des modes est plus simple : une liste courte, puis une page par mode qui ne montre que ce que tu as réglé.
 - L'écran des nouveautés n'affiche que ce qui a changé depuis la version que tu avais avant.
 

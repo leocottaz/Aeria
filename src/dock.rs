@@ -493,6 +493,9 @@ impl Dock {
                 },
                 Cmd::SyncStop => {
                     self.relay = None;
+                    if let Some(a) = crate::relay::Account::load(self.ui.m.keys_dir()) {
+                        crate::relay::leave(a);
+                    }
                     crate::relay::Account::forget(self.ui.m.keys_dir());
                     self.ui.m.sync_stop();
                 }
@@ -520,6 +523,8 @@ impl Dock {
         use crate::relay::Event;
         let s = &mut self.ui.sync;
         match e {
+            // Réponses arrivées après « Désactiver » : elles ne concernent plus personne.
+            Event::Refused | Event::Devices(_) | Event::Removed(_) if !self.ui.m.sync_on() => {}
             Event::Sent(c) => self.ui.m.sync_sent(&c),
             Event::Got(c, last) => {
                 if self.ui.m.absorb(&c, last) {
@@ -554,8 +559,6 @@ impl Dock {
                 s.show_link(&link);
                 s.devices_at = 0.0;
             }
-            // Réponses arrivées après « Désactiver » : elles ne concernent plus personne.
-            Event::Devices(_) | Event::Removed(_) if !self.ui.m.sync_on() => {}
             Event::Devices(r) => s.got_devices(r),
             Event::Removed(r) => s.removed(r),
         }
