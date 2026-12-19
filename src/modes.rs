@@ -6,13 +6,22 @@ use crate::gfx::Color;
 use crate::model::{fold, list, near, uid, Model, Rec, ACCENTS};
 use serde_json::{json, Map, Value};
 
-/// Sortes d'étapes, valeur de départ.
-pub const STEPS: [(&str, &str); 6] =
-    [("open", "Ouvrir"), ("volume", "Volume"), ("mute", "Son"), ("music", "Musique"), ("wait", "Attendre"), ("lock", "Verrouiller")];
-pub const MUSIC: [(&str, &str); 4] =
-    [("play", "Lecture"), ("pause", "Pause"), ("next", "Morceau suivant"), ("previous", "Morceau précédent")];
-pub const MUTE: [(&str, &str); 3] = [("on", "Couper le son"), ("off", "Rétablir le son"), ("toggle", "Basculer")];
-pub const VOICE: [(&str, &str); 3] = [("", "Inchangée"), ("off", "Coupée"), ("on", "Forcée")];
+/// Sortes d'actions et leur nom dans « Ajouter une action ».
+pub const STEPS: [(&str, &str); 6] = [
+    ("open", "Ouvrir une appli, un fichier ou un site"),
+    ("volume", "Régler le volume"),
+    ("mute", "Couper ou rétablir le son"),
+    ("music", "Piloter la musique"),
+    ("wait", "Attendre quelques secondes"),
+    ("lock", "Verrouiller la session"),
+];
+pub const MUSIC: [(&str, &str); 4] = [
+    ("play", "Lancer la musique"),
+    ("pause", "Mettre la musique en pause"),
+    ("next", "Morceau suivant"),
+    ("previous", "Morceau précédent"),
+];
+pub const MUTE: [(&str, &str); 3] = [("on", "Couper le son"), ("off", "Rétablir le son"), ("toggle", "Inverser : couper ou rétablir le son")];
 
 pub fn default_value(kind: &str) -> Value {
     match kind {
@@ -42,6 +51,59 @@ pub fn app_file(s: &str) -> &str {
 pub fn app_id(s: &str) -> String {
     let f = app_file(s).to_lowercase();
     f.strip_suffix(".exe").map_or(f.clone(), str::to_string)
+}
+
+/// « C:\\…\\Teams.exe » → « Teams »
+pub fn app_name(s: &str) -> &str {
+    let f = app_file(s);
+    match f.rsplit_once('.') {
+        Some((name, ext)) if !name.is_empty() && ["exe", "lnk", "url"].iter().any(|e| ext.eq_ignore_ascii_case(e)) => name,
+        _ => f,
+    }
+}
+
+/// Une action dite en clair : icône et phrase.
+pub fn step_line(kind: &str, value: &str) -> (&'static str, String) {
+    let v = value.trim();
+    let named = |list: &[(&str, &str)]| list.iter().find(|c| c.0 == v).unwrap_or(&list[0]).1.to_string();
+    match kind {
+        "volume" => ("volume", format!("Volume à {} %", if v.is_empty() { "0" } else { v })),
+        "mute" => (if v == "off" { "volume" } else { "mute" }, named(&MUTE)),
+        "music" => ("music", named(&MUSIC)),
+        "wait" => ("clock", format!("Attendre {v} seconde{}", if matches!(v, "0" | "1") { "" } else { "s" })),
+        "lock" => ("lock", "Verrouiller la session".into()),
+        _ if v.is_empty() => ("external", "Ouvrir… (à choisir)".into()),
+        _ => {
+            let low = v.to_lowercase();
+            if let Some(p) = ["https://", "http://"].iter().find(|p| low.starts_with(**p)) {
+                return ("globe", format!("Ouvrir {}", v[p.len()..].trim_start_matches("www.").trim_end_matches('/')));
+            }
+            let name = app_name(v.trim_end_matches(['\\', '/']));
+            ("external", format!("Ouvrir {}", if name.is_empty() { v } else { name }))
+        }
+    }
+}
+
+/// Ce que fait un mode, en une ligne pour la liste.
+pub fn summary(m: &Map<String, Value>) -> String {
+    let all = |k: &str| m.get(k).and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+    let mut out = Vec::new();
+    match all("steps").len() {
+        0 => {}
+        1 => out.push("1 action".to_string()),
+        n => out.push(format!("{n} actions")),
+    }
+    let apps = all("apps");
+    if let Some(a) = apps.first().and_then(Value::as_str) {
+        let more = if apps.len() > 1 { format!(" (+ {})", apps.len() - 1) } else { String::new() };
+        out.push(format!("démarre avec {}{more}", app_name(a)));
+    }
+    out.extend(Model::behaviors(m));
+    if out.is_empty() {
+        "Rien de réglé pour l’instant".into()
+    } else {
+        out.join(" · ")
+    }
 }
 
 fn plain(name: &str) -> String {
@@ -153,8 +215,7 @@ impl Model {
     pub fn add_mode(&mut self) -> String {
         let id = uid();
         let name = if self.modes.is_empty() { "Travail" } else { "Nouveau mode" };
-        let steps = json!([{"type": "open", "value": ""}, {"type": "volume", "value": 20}]);
-        self.modes.extend(list(Some(json!([{"id": id, "name": name, "steps": steps, "on": {}, "apps": []}]))));
+        self.modes.extend(list(Some(json!([{"id": id, "name": name, "steps": [], "on": {}, "apps": []}]))));
         self.save_modes();
         id
     }
@@ -200,6 +261,21 @@ impl Model {
 mod tests {
     use super::*;
     use crate::store::Store;
+
+    #[test]
+    fn mode_dit_en_clair() {
+        let line = |k, v| step_line(k, v).1;
+        assert_eq!(line("open", "C:\\Program Files\\Teams.exe"), "Ouvrir Teams");
+        assert_eq!(line("open", "D:\\Cours\\"), "Ouvrir Cours");
+        assert_eq!(line("open", "C:\\"), "Ouvrir C:");
+        assert_eq!(line("open", "HTTPS://www.exemple.fr/"), "Ouvrir exemple.fr");
+        assert_eq!(line("open", " "), "Ouvrir… (à choisir)");
+        assert_eq!(line("wait", "1"), "Attendre 1 seconde");
+        assert_eq!(line("mute", "inconnu"), "Couper le son");
+        let m = json!({"steps": [{}, {}], "apps": ["x/Teams.exe", "zoom"], "on": {"silent": true}});
+        assert_eq!(summary(m.as_object().unwrap()), "2 actions · démarre avec Teams (+ 1) · notifications sans son");
+        assert_eq!(summary(json!({}).as_object().unwrap()), "Rien de réglé pour l’instant");
+    }
 
     #[test]
     fn mode_demarre_puis_rend_les_reglages() {

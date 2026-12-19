@@ -8,6 +8,13 @@ existe, sinon celle de `## X.Y.Z`.
 Les versions 1.4.0 et précédentes (version C++) : voir les
 [releases GitHub](https://github.com/leocottaz/Aeria/releases).
 
+## 2.1.0
+**Ajustements :**
+- L'écran des modes est plus simple : une liste courte, puis une page par mode qui ne montre que ce que tu as réglé.
+
+**Bugs résolus :**
+- Dans un mode, le bouton « Ajouter » n'ajoutait pas l'appli dont on avait écrit le nom.
+
 ## 2.0.3
 
 **Nouveautés :**

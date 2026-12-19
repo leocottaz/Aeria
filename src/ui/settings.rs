@@ -376,6 +376,7 @@ impl Ui {
     pub(super) fn change_setting(&mut self, a: Act) {
         match a {
             Act::Page(i) => {
+                self.open_mode(None); // revenir sur Modes montre la liste
                 (self.page, self.scroll) = (i, 0.0);
                 self.m.set("settingsPage", PAGES[i].0);
             }

@@ -553,11 +553,11 @@ pub struct Ui {
     pub vpill: listen::Pill,
     pub update: update::UpdateView,
     pub phone: phone::PhoneIntro,
-    /// page Modes : hauteur de la carte, de chaque bloc, largeur intérieure d'un bloc
+    /// page Modes : hauteur de la carte, mode ouvert (aucun = la liste), ligne dépliée
     modes_h: f32,
-    block_h: HashMap<String, f32>,
-    modes_w: f32,
-    /// curseurs de volume des étapes : zone, mode, étape
+    mode_open: Option<String>,
+    mode_row: Option<modes_page::Md>,
+    /// curseurs de volume des actions : zone, mode, action
     vol_rails: Vec<(Rect, String, usize)>,
     slide_step: Option<(String, usize)>,
     /// champ de mode en cours d'édition
@@ -565,7 +565,7 @@ pub struct Ui {
     /// menu ouvert : choix, et l'élément qui l'a ouvert
     menu: Vec<(String, Act)>,
     menu_for: Option<Act>,
-    /// « Parcourir… » en attente : mode, étape (aucune = appli à surveiller)
+    /// « Parcourir… » en attente : mode, action (aucune = appli à surveiller)
     picking: Option<(String, Option<usize>)>,
     /// rubriques « Avancé » ouvertes
     adv: std::collections::HashSet<u8>,
@@ -640,8 +640,8 @@ impl Ui {
             update: update::UpdateView::default(),
             phone: phone::PhoneIntro::default(),
             modes_h: 200.0,
-            block_h: HashMap::new(),
-            modes_w: 0.0,
+            mode_open: None,
+            mode_row: None,
             vol_rails: Vec::new(),
             slide_step: None,
             mode_edit: None,

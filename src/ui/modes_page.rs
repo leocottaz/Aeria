@@ -1,89 +1,128 @@
-//! Page « Modes » des Réglages, pilule du mode en cours dans la barre, démarrage par l'ouverture d'une appli
-//!. Le modèle est dans `modes.rs`.
+//! Page « Modes » des Réglages (liste, puis page d'un mode), pilule du mode en cours dans la barre, démarrage par
+//! l'ouverture d'une appli. Le modèle est dans `modes.rs`.
 //!
-//! Les champs de texte d'un mode (nom, appli à ajouter, valeur d'une étape) partagent un seul `Field` : celui
-//! qu'on clique le reçoit, les autres s'affichent en texte simple.
+//! La page d'un mode ne montre que ce qui est réglé, une phrase par ligne ; un clic déplie la ligne à modifier.
+//! Ses champs de texte (nom, appli, valeur d'une action) partagent un seul `Field` : celui qu'on clique le reçoit,
+//! les autres s'affichent en texte simple.
 
 use super::settings::FOOT;
 use super::*;
 use crate::model::ACCENTS;
-use crate::modes::{app_file, app_id, default_value, step_text, MUSIC, MUTE, STEPS, VOICE};
+use crate::modes::{app_file, app_id, app_name, default_value, step_line, step_text, summary, MUSIC, MUTE, STEPS};
 use serde_json::{json, Map, Value};
 
 /// Ce qu'on fait à un mode.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Md {
+    /// page du mode, retour à la liste
+    Open,
+    Back,
     Run,
     Del,
     Name,
-    App,
+    /// menu « Choisir une appli », saisie de son nom
     AppAdd,
+    AppType,
+    App,
+    AppOk,
     AppPick,
     AppDel(usize),
+    /// menu « Ajouter une action »
     StepAdd,
+    SetAdd(&'static str),
     StepDel(usize),
+    /// déplie l'action
+    StepRow(usize),
     StepPick(usize),
-    /// menu des sortes d'étapes
-    StepType(usize),
-    SetType(usize, &'static str),
     /// menu « Musique » ou « Son »
     StepChoice(usize),
     SetChoice(usize, &'static str),
-    /// champ d'une étape (chemin, secondes)
+    /// champ d'une action (chemin, secondes)
     StepValue(usize),
-    VoiceMenu,
-    SetVoice(&'static str),
-    Switch(&'static str),
-    /// couleur imposée ; `usize::MAX` = inchangée
+    /// menu « Ajouter un réglage »
+    OnAdd,
+    SetOn(&'static str, &'static str),
+    OnDel(&'static str),
+    AccentRow,
     Accent(usize),
 }
 
-const SWITCHES: [(&str, &str, &str); 3] = [
-    ("silent", "Notifications sans son", "rappels et minuteur s’affichent sans sonner"),
-    ("noTrackCard", "Ne pas montrer le morceau à chaque changement", "la carte musique reste rangée"),
-    ("noLyrics", "Paroles du mini-dock coupées", "pas de paroles quand le dock est rangé"),
+/// Réglages imposés pendant le mode : clé, valeur (vide : oui / non), icône, libellé.
+const BEHAVIORS: [(&str, &str, &str, &str); 5] = [
+    ("silent", "", "bell", "Notifications sans son"),
+    ("noTrackCard", "", "music", "Carte musique toujours rangée"),
+    ("noLyrics", "", "lyrics", "Pas de paroles, dock rangé"),
+    ("voice", "off", "mic", "Réveil par « Aeria » coupé"),
+    ("voice", "on", "mic", "Réveil par « Aeria » actif"),
 ];
 const HINT: Style = text(11.0, 400);
 const SMALL: Style = text(12.0, 400);
 const BODY: Style = text(13.0, 400);
+const SEC: Style = text(12.5, 600);
 const RED: Color = Color::hex(0xff7b8a);
+/// Hauteur d'une ligne ; d'un mode dans la liste.
+const ROW: f32 = 36.0;
+const ITEM: f32 = 52.0;
 
-fn sec_style() -> Style {
-    text(10.5, 650).spaced(0.6)
+/// Une ligne de la page d'un mode.
+struct Line<'a> {
+    icon: &'static str,
+    label: &'a str,
+    /// reste à remplir
+    dim: bool,
+    /// clic sur la ligne, et ligne dépliée
+    act: Option<Md>,
+    open: bool,
+    del: Md,
 }
 
 fn mode_on<'a>(m: &'a Map<String, Value>, k: &str) -> Option<&'a Value> {
     m.get("on").and_then(|o| o.get(k))
 }
 
+fn behaves(m: &Map<String, Value>, k: &str, v: &str) -> bool {
+    match mode_on(m, k) {
+        Some(Value::Bool(on)) => v.is_empty() && *on,
+        Some(Value::String(s)) => !v.is_empty() && s == v,
+        _ => false,
+    }
+}
+
+fn accent_of(m: &Map<String, Value>) -> Option<usize> {
+    let cur = mode_on(m, "accent").and_then(Value::as_str)?;
+    ACCENTS.iter().position(|a| a.0 == cur)
+}
+
+/// Réglages que le mode n'a pas encore. La voix n'a qu'une valeur à la fois.
+fn on_choices(m: &Map<String, Value>) -> Vec<(&'static str, Md)> {
+    let voice = BEHAVIORS.iter().any(|b| b.0 == "voice" && behaves(m, b.0, b.1));
+    let mut v: Vec<_> = BEHAVIORS
+        .iter()
+        .filter(|b| !behaves(m, b.0, b.1) && !(voice && b.0 == "voice"))
+        .map(|b| (b.3, Md::SetOn(b.0, b.1)))
+        .collect();
+    if accent_of(m).is_none() {
+        v.push(("Couleur d’accent", Md::SetOn("accent", ACCENTS[0].0)));
+    }
+    v
+}
+
 impl Ui {
     // -------------------------------------------------------------- page
 
     pub(super) fn modes_page(&mut self, cv: &mut Canvas, r: &Rect) -> f32 {
-        let top = r.y;
-        let c = self.section(cv, Rect::new(r.x, top, r.w, self.modes_h), "Modes");
-        let mut y = top + 38.6;
-        let hint = "Un mode lance d’abord ses étapes de démarrage (ouvrir tes applis, régler le volume, lancer la \
-                    musique…), puis reste en cours : une pastille s’affiche dans la barre et ses comportements \
-                    s’appliquent jusqu’à ce que tu l’arrêtes. Aeria peut aussi le démarrer : « lance le mode travail ».";
-        if let Some(l) = cv.layout(hint, &HINT.line(15.4), c.w, true) {
-            cv.draw(&l, c.x, y, self.t.fg3);
-            y += l.h;
-        }
-        y += 10.0;
         self.vol_rails.clear();
-        let ids: Vec<String> = self.m.modes.iter().map(|m| m.s("id").to_string()).collect();
-        if ids.is_empty() {
-            cv.text("Aucun mode pour l’instant.", &HINT, c.x, y, c.w, self.t.fg3);
-            y += HINT.line + 8.0;
-        }
-        for id in &ids {
-            y = self.mode_block(cv, &c, y, id) + 9.0;
-        }
-        let w = cv.width("Nouveau mode", &BODY) + 56.0;
-        self.ghost_icon(cv, Act::ModeAdd, "plus", "Nouveau mode", &Rect::new(c.x, y, w, 30.0));
-        y += 30.0 + 8.0;
-        let h = y + FOOT - top;
+        // Le mode ouvert a pu être supprimé depuis un autre appareil.
+        let open = self.mode_open.as_ref().and_then(|id| self.m.mode(id)).cloned();
+        let bottom = match &open {
+            Some(m) => {
+                let card = Rect::new(r.x, r.y, r.w, self.modes_h);
+                self.glass(cv, &card, 16.0, key("card", "mode"), None, None);
+                self.mode_view(cv, &Rect::new(r.x + 15.8, r.y, r.w - 31.6, self.modes_h), m)
+            }
+            None => self.mode_list(cv, r),
+        };
+        let h = bottom + FOOT - r.y;
         if (h - self.modes_h).abs() > 0.5 {
             self.modes_h = h;
             self.soon(0.0);
@@ -91,187 +130,214 @@ impl Ui {
         h
     }
 
-    /// Bloc d'un mode ; renvoie son bas.
-    fn mode_block(&mut self, cv: &mut Canvas, c: &Rect, y: f32, id: &str) -> f32 {
-        let Some(m) = self.m.mode(id).cloned() else { return y };
-        let running = self.m.active.as_ref().is_some_and(|a| a.0 == id);
-        let k = key("amode", id);
-        let h = self.block_h.get(id).copied().unwrap_or(300.0);
-        let b = Rect::new(c.x, y, c.w, h);
-        let on = self.on(key("amode-on", id), running, 300.0, Ease::Css);
-        let pop = self.mark(k.clone());
-        let p = if pop > 0.0 { Ease::Spring.at(self.anim(pop, 0.0, 450.0)) } else { 1.0 };
-        let g = self.fx(cv, &b, p.min(1.0), lerp(0.9, 1.0, p), 0.0, 0.0);
-        let t = &self.t;
-        let a = t.accent;
-        if on > 0.003 {
-            cv.border(&b.inset(-3.0), 16.0, 3.2, a.fade(0.16 * on));
-        }
-        cv.fill(&b, 13.0, t.glass_b);
-        cv.border(&b, 13.0, 1.0, a.fade(0.7).mix(on, t.stroke));
-
-        let (x, w) = (c.x + 10.0, c.w - 20.0);
-        self.modes_w = w;
-        let mut yy = y + 10.0;
-
-        // En-tête : nom, Démarrer / Arrêter, supprimer.
-        let label = if running { "Arrêter" } else { "Démarrer" };
-        let st = text(13.0, if running { 400 } else { 600 });
-        let rw = cv.width(label, &st) + 46.0;
-        let del = Rect::new(x + w - 30.0, yy + 1.0, 30.0, 30.0);
-        let run = Rect::new(del.x - 6.0 - rw, yy, rw, 32.0);
-        let name = Rect::new(x, yy, run.x - 6.0 - x, 32.0);
-        let nm = m.s("name").to_string();
-        self.mode_input(cv, id, Md::Name, &name, &nm, "Nom du mode", &text(13.0, 600));
-        let act = Act::Md(id.into(), Md::Run);
-        if running {
-            self.ghost_small(cv, act, Some("stop"), label, &run, 12.0, &BODY);
-        } else {
-            self.primary(cv, act, "play", label, &run, &st);
-        }
-        self.small_icon(cv, Act::Md(id.into(), Md::Del), &del, "trash", 15.0, RED);
-        yy += 32.0 + 10.0;
-
-        // Applis qui démarrent le mode.
-        yy = self.sec(cv, x, yy, w, "Démarre quand une de ces applis s’ouvre") + 3.8;
-        yy = self.app_chips(cv, id, &m, x, yy, w) + 6.0;
-        let st = SMALL;
-        let pick = cv.width("Parcourir…", &st) + 22.0;
-        let add = cv.width("Ajouter", &st) + 22.0;
-        let pr = Rect::new(x + w - pick, yy, pick, 30.0);
-        let ar = Rect::new(pr.x - 6.0 - add, yy, add, 30.0);
-        let input = Rect::new(x, yy, ar.x - 6.0 - x, 30.0);
-        self.mode_input(cv, id, Md::App, &input, "", "Nom de l’appli, ex. teams.exe", &text(12.5, 400));
-        self.ghost_small(cv, Act::Md(id.into(), Md::AppAdd), None, "Ajouter", &ar, 12.0, &st);
-        self.ghost_small(cv, Act::Md(id.into(), Md::AppPick), None, "Parcourir…", &pr, 12.0, &st);
-        yy += 30.0 + 10.0;
-
-        // Étapes de démarrage.
-        yy = self.sec(cv, x, yy, w, "Au démarrage");
-        let steps: Vec<Map<String, Value>> =
-            m.get("steps").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_object).cloned().collect();
-        for (i, s) in steps.iter().enumerate() {
-            yy += 5.0;
-            self.step_row(cv, id, i, s, x, yy, w);
-            yy += 30.0;
-        }
-        yy += 7.0;
-        let aw = cv.width("Étape", &SMALL) + 47.0;
-        self.ghost_small(cv, Act::Md(id.into(), Md::StepAdd), Some("plus"), "Étape", &Rect::new(x, yy, aw, 28.0), 12.0, &SMALL);
-        yy += 28.0 + 10.0;
-
-        // Comportements tant que le mode est en cours.
-        yy = self.sec(cv, x, yy, w, "Tant que le mode est en cours") + 2.1;
-        for (i, (k, label, hint)) in SWITCHES.into_iter().enumerate() {
-            let on = mode_on(&m, k).and_then(Value::as_bool).unwrap_or(false);
-            let act = Act::Md(id.into(), Md::Switch(k));
-            self.button(cv, act.clone(), &Rect::new(x, yy, w, 36.0));
-            self.opt_label(cv, x, yy, w - 50.0, label, hint, i > 0);
-            self.toggle(cv, &act, &Rect::new(x + w - 42.0, yy + 6.0, 40.0, 24.0), on);
-            yy += 36.0;
-        }
-        // Voix
-        self.opt_label(cv, x, yy, w - 120.0, "Voix", "réveil par « Aeria »", true);
-        let cur = mode_on(&m, "voice").and_then(Value::as_str).unwrap_or("");
-        let shown = VOICE.iter().find(|v| v.0 == cur).map_or("Inchangée", |v| v.1);
-        let sel = Rect::new(x + w - 114.0, yy + 4.0, 112.0, 28.0);
-        self.select(cv, Act::Md(id.into(), Md::VoiceMenu), &sel, shown, &SMALL);
-        yy += 36.0;
-        // Couleur d'accent
-        self.opt_label(cv, x, yy, w - 200.0, "Couleur d’accent", "propre à ce mode", true);
-        let cur = mode_on(&m, "accent").and_then(Value::as_str).unwrap_or("");
-        let n = ACCENTS.len() + 1;
-        let mut sx = x + w - 2.0 - (n as f32 * 26.0 - 6.0);
-        for i in 0..n {
-            let which = if i == 0 { usize::MAX } else { i - 1 };
-            let chosen = if i == 0 { !ACCENTS.iter().any(|a| a.0 == cur) } else { ACCENTS[i - 1].0 == cur };
-            self.mode_swatch(cv, id, which, &Rect::new(sx, yy + 8.0, 20.0, 20.0), chosen);
-            sx += 26.0;
-        }
-        yy += 36.0;
-        let bottom = yy + 10.0;
-        self.fx_end(cv, g);
-        let h = bottom - y;
-        if (h - self.block_h.get(id).copied().unwrap_or(0.0)).abs() > 0.5 {
-            self.block_h.insert(id.into(), h);
-            self.soon(0.0);
-        }
-        bottom
-    }
-
-    /// `.amode-sec` : petit titre en capitales. Renvoie le bas.
-    fn sec(&mut self, cv: &mut Canvas, x: f32, y: f32, w: f32, s: &str) -> f32 {
-        let st = sec_style();
-        cv.text(&s.to_uppercase(), &st, x + 2.0, y, w, self.t.fg3);
-        y + st.line
-    }
-
-    /// Libellé d'un comportement, sa précision à la suite ; trait au-dessus sauf pour le premier.
-    #[allow(clippy::too_many_arguments)]
-    fn opt_label(&mut self, cv: &mut Canvas, x: f32, y: f32, room: f32, label: &str, hint: &str, rule: bool) {
-        if rule {
-            cv.rule(x, y, self.modes_w, self.t.stroke);
-        }
-        let lw = cv.width(label, &SMALL);
-        cv.text(label, &SMALL, x + 2.0, y + 18.0 - SMALL.line / 2.0, room, self.t.fg);
-        let hx = x + 2.0 + lw + 4.0;
-        if hx < x + room {
-            cv.text(hint, &HINT, hx, y + 18.0 - SMALL.line / 2.0 + 1.0, x + room - hx, self.t.fg3);
-        }
-    }
-
-    /// Pastilles des applis ; renvoie le bas (26 px au moins).
-    fn app_chips(&mut self, cv: &mut Canvas, id: &str, m: &Map<String, Value>, x: f32, y: f32, w: f32) -> f32 {
-        let apps: Vec<String> = m.get("apps").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(String::from).collect();
-        if apps.is_empty() {
-            let s = "Aucune appli : le mode ne démarre qu’à la main ou par Aeria.";
-            if let Some(l) = cv.layout(s, &HINT, w, true) {
-                let top = if l.h < 26.0 { y + (26.0 - l.h) / 2.0 } else { y };
-                cv.draw(&l, x, top, self.t.fg3);
-                return y + l.h.max(26.0);
+    /// Un mode par ligne ; renvoie le bas.
+    fn mode_list(&mut self, cv: &mut Canvas, r: &Rect) -> f32 {
+        let c = self.section(cv, Rect::new(r.x, r.y, r.w, self.modes_h), "Modes");
+        let mut y = r.y + 40.0;
+        let modes = self.m.modes.clone();
+        if modes.is_empty() {
+            let hint = "Un mode prépare ton ordinateur d’un clic : il ouvre tes applis, règle le son, coupe les notifications…";
+            if let Some(l) = cv.layout(hint, &HINT.line(15.4), c.w, true) {
+                cv.draw(&l, c.x, y, self.t.fg3);
+                y += l.h + 10.0;
             }
-            return y + 26.0;
         }
-        let st = text(12.0, 600);
-        let (mut cx, mut row) = (x, y + 1.0);
-        for (i, a) in apps.iter().enumerate() {
-            let tw = cv.width(a, &st);
-            let cw = tw + 35.0;
-            if cx > x && cx + cw > x + w {
-                (cx, row) = (x, row + 30.0);
-            }
-            let r = Rect::new(cx, row, cw, 24.0);
-            cv.fill(&r, 12.0, self.t.field);
-            cv.border(&r, 12.0, 1.0, self.t.stroke);
-            cv.text(a, &st, r.x + 11.0, r.cy() - st.line / 2.0, tw + 2.0, self.t.fg);
-            let xb = Rect::new(r.right() - 22.0, r.cy() - 9.0, 18.0, 18.0);
-            let act = Act::Md(id.into(), Md::AppDel(i));
+        for m in &modes {
+            let id = m.s("id");
+            let item = Rect::new(c.x, y, c.w, ITEM);
+            let act = Act::Md(id.into(), Md::Open);
             let h = self.hover(&act);
-            self.button(cv, act, &xb);
-            cv.fill(&xb, 9.0, self.t.hover.fade(h));
-            cv.icon("x", &Rect::centered(xb.cx(), xb.cy(), 10.0, 10.0), RED.mix(h, self.t.fg3), 2.0, false);
-            cx += cw + 6.0;
+            self.button(cv, act, &item);
+            cv.rule(c.x, y, c.w, self.t.stroke);
+            cv.fill(&Rect::new(c.x - 8.0, y + 2.0, c.w + 16.0, ITEM - 4.0), 10.0, self.t.hover.fade(h));
+            let chev = Rect::centered(c.right() - 7.0, item.cy(), 14.0, 14.0);
+            self.chevron(cv, &chev, -90.0, h);
+            let run = self.run_button(cv, id, chev.x - 8.0, item.cy());
+            let running = self.m.active.as_ref().is_some_and(|a| a.0 == id);
+            let room = run.x - 10.0 - c.x;
+            let name = m.s("name").trim();
+            cv.text(if name.is_empty() { "Mode" } else { name }, &text(13.0, 600), c.x, y + 8.0, room, self.t.fg);
+            let (s, col) = if running { (format!("En cours · {}", summary(m)), self.t.accent) } else { (summary(m), self.t.fg3) };
+            cv.text(&s, &HINT, c.x, y + 28.0, room, col);
+            y += ITEM;
         }
-        row + 25.0
+        self.add_row(cv, Act::ModeAdd, "Nouveau mode", c.x, y, c.w)
     }
 
-    /// Ligne d'une étape : sorte, réglage, retirer.
+    /// Page d'un mode ; renvoie son bas.
+    fn mode_view(&mut self, cv: &mut Canvas, c: &Rect, m: &Map<String, Value>) -> f32 {
+        let id = m.s("id");
+        let (x, w) = (c.x, c.w);
+        let mut y = c.y + 12.0;
+        self.icon_button(cv, Act::Md(id.into(), Md::Back), &Rect::new(x - 6.0, y, 32.0, 32.0), "chevron", 90.0);
+        let run = self.run_button(cv, id, c.right(), y + 16.0);
+        let name = Rect::new(x + 32.0, y, run.x - 8.0 - x - 32.0, 32.0);
+        self.mode_input(cv, id, Md::Name, &name, m.s("name"), "Nom du mode", &text(13.0, 600));
+        y += 32.0;
+
+        y = self.sec(cv, x, y, w, "Quand je le démarre");
+        let steps: Vec<(String, String)> = m
+            .get("steps")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_object)
+            .map(|s| (s.s("type").to_string(), step_text(s.get("value"))))
+            .collect();
+        for (i, (kind, value)) in steps.iter().enumerate() {
+            y = self.step(cv, id, i, kind, value, x, y, w);
+        }
+        y = self.add_row(cv, Act::Md(id.into(), Md::StepAdd), "Ajouter une action", x, y, w);
+
+        y = self.sec(cv, x, y, w, "Pendant qu’il est actif");
+        for (k, v, icon, label) in BEHAVIORS {
+            if behaves(m, k, v) {
+                let l = Line { icon, label, dim: false, act: None, open: false, del: Md::OnDel(k) };
+                y = self.line_row(cv, id, &l, x, y, w);
+            }
+        }
+        if let Some(cur) = accent_of(m) {
+            let open = self.mode_row == Some(Md::AccentRow);
+            let label = format!("Couleur d’accent : {}", ACCENTS[cur].0);
+            let l = Line { icon: "palette", label: &label, dim: false, act: Some(Md::AccentRow), open, del: Md::OnDel("accent") };
+            y = self.line_row(cv, id, &l, x, y, w);
+            if open {
+                for i in 0..ACCENTS.len() {
+                    self.mode_swatch(cv, id, i, &Rect::new(x + 30.0 + i as f32 * 28.0, y + 4.0, 20.0, 20.0), i == cur);
+                }
+                y += 36.0;
+            }
+        }
+        if !on_choices(m).is_empty() {
+            y = self.add_row(cv, Act::Md(id.into(), Md::OnAdd), "Ajouter un réglage", x, y, w);
+        }
+
+        y = self.sec(cv, x, y, w, "Démarrage automatique");
+        let apps: Vec<&str> = m.get("apps").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
+        let typing = self.mode_row == Some(Md::AppType);
+        for (i, a) in apps.iter().enumerate() {
+            let label = format!("Quand {} s’ouvre", app_name(a));
+            let l = Line { icon: "routine", label: &label, dim: false, act: None, open: false, del: Md::AppDel(i) };
+            y = self.line_row(cv, id, &l, x, y, w);
+        }
+        if apps.is_empty() && !typing {
+            cv.rule(x, y, w, self.t.stroke);
+            cv.text("Jamais : lance-le toi-même ou demande à Aeria", &SMALL, x + 2.0, y + (ROW - SMALL.line) / 2.0, w, self.t.fg3);
+            y += ROW;
+        }
+        if typing {
+            // Même hauteur que la ligne qui la remplacera : rien ne bouge sous la souris.
+            cv.rule(x, y, w, self.t.stroke);
+            let bw = cv.width("Ajouter", &SMALL) + 22.0;
+            let ok = Rect::new(x + w - bw, y + 3.0, bw, 30.0);
+            let input = Rect::new(x, y + 3.0, ok.x - 8.0 - x, 30.0);
+            self.mode_input(cv, id, Md::App, &input, "", "Nom de l’appli, ex. teams", &text(12.5, 400));
+            self.ghost_small(cv, Act::Md(id.into(), Md::AppOk), None, "Ajouter", &ok, 12.0, &SMALL);
+            y += ROW;
+        }
+        y = self.add_row(cv, Act::Md(id.into(), Md::AppAdd), "Choisir une appli", x, y, w) + 14.0;
+
+        // Supprimer, à l'écart du reste.
+        let act = Act::Md(id.into(), Md::Del);
+        let h = self.hover(&act);
+        cv.rule(x, y, w, self.t.stroke);
+        let col = RED.mix(h, self.t.fg3);
+        self.button(cv, act, &Rect::new(x, y, w, ROW));
+        cv.icon("trash", &Rect::new(x + 2.0, y + ROW / 2.0 - 7.5, 15.0, 15.0), col, 2.0, false);
+        cv.text("Supprimer ce mode", &BODY, x + 28.0, y + (ROW - BODY.line) / 2.0, w - 28.0, col);
+        y + ROW
+    }
+
+    /// Démarrer ou Arrêter, calé sur son bord droit et centré sur `cy`.
+    fn run_button(&mut self, cv: &mut Canvas, id: &str, right: f32, cy: f32) -> Rect {
+        let running = self.m.active.as_ref().is_some_and(|a| a.0 == id);
+        let (icon, label) = if running { ("stop", "Arrêter") } else { ("play", "Démarrer") };
+        let w = cv.width(label, &SMALL) + 40.0;
+        let r = Rect::new(right - w, cy - 15.0, w, 30.0);
+        self.ghost_small(cv, Act::Md(id.into(), Md::Run), Some(icon), label, &r, 12.0, &SMALL);
+        r
+    }
+
+    /// Titre d'une partie. Renvoie le bas.
+    fn sec(&mut self, cv: &mut Canvas, x: f32, y: f32, w: f32, s: &str) -> f32 {
+        cv.text(s, &SEC, x, y + 18.0, w, self.t.fg2);
+        y + 18.0 + SEC.line + 6.0
+    }
+
+    /// Le menu ouvert par `act` se place sous cette ligne.
+    fn menu_under(&mut self, cv: &Canvas, act: &Act, r: &Rect) {
+        if self.popup == Some(Popup::Menu) && self.menu_for.as_ref() == Some(act) {
+            self.anchor = cv.to_view(&Rect { w: r.w.min(300.0), ..*r });
+        }
+    }
+
+    /// « + Ajouter… », en couleur d'accent. Renvoie le bas.
+    fn add_row(&mut self, cv: &mut Canvas, act: Act, label: &str, x: f32, y: f32, w: f32) -> f32 {
+        let r = Rect::new(x, y, w, ROW);
+        self.menu_under(cv, &act, &r);
+        let h = self.hover(&act);
+        self.button(cv, act, &r);
+        cv.rule(x, y, w, self.t.stroke);
+        cv.fill(&Rect::new(x - 8.0, y + 2.0, w + 16.0, ROW - 4.0), 10.0, self.t.hover.fade(h));
+        let a = self.t.accent;
+        cv.icon("plus", &Rect::new(x + 2.0, r.cy() - 7.5, 15.0, 15.0), a, 2.0, false);
+        cv.text(label, &BODY, x + 28.0, r.cy() - BODY.line / 2.0, w - 28.0, a);
+        y + ROW
+    }
+
+    /// Une ligne : icône, phrase, chevron si elle se modifie, croix. Renvoie le bas.
+    fn line_row(&mut self, cv: &mut Canvas, id: &str, l: &Line, x: f32, y: f32, w: f32) -> f32 {
+        let r = Rect::new(x, y, w, ROW);
+        cv.rule(x, y, w, self.t.stroke);
+        let del = Rect::new(x + w - 26.0, r.cy() - 13.0, 26.0, 26.0);
+        let mut right = del.x - 6.0;
+        if let Some(md) = l.act {
+            let act = Act::Md(id.into(), md);
+            self.menu_under(cv, &act, &r);
+            let h = self.hover(&act);
+            cv.fill(&Rect::new(x - 8.0, y + 2.0, w + 16.0, ROW - 4.0), 10.0, self.t.hover.fade(h));
+            let turn = self.on(key("mode-turn", &act), l.open, 250.0, Ease::Smooth);
+            self.button(cv, act, &r);
+            right -= 18.0;
+            self.chevron(cv, &Rect::new(right + 2.0, r.cy() - 7.0, 14.0, 14.0), 180.0 * turn, h);
+        }
+        cv.icon(l.icon, &Rect::new(x + 2.0, r.cy() - 7.5, 15.0, 15.0), self.t.fg2, 2.0, false);
+        let c = if l.dim { self.t.fg3 } else { self.t.fg };
+        cv.text(l.label, &BODY, x + 28.0, r.cy() - BODY.line / 2.0, right - x - 28.0, c);
+        self.small_icon(cv, Act::Md(id.into(), l.del), &del, "x", 14.0, RED);
+        y + ROW
+    }
+
+    fn chevron(&mut self, cv: &mut Canvas, r: &Rect, deg: f32, h: f32) {
+        cv.save();
+        cv.rotate_at(deg, r.cx(), r.cy());
+        cv.icon("chevron", r, self.t.fg.mix(h, self.t.fg3), 2.0, false);
+        cv.restore();
+    }
+
+    /// Une action, avec son réglage dessous si elle est dépliée. Renvoie le bas.
     #[allow(clippy::too_many_arguments)]
-    fn step_row(&mut self, cv: &mut Canvas, id: &str, i: usize, s: &Map<String, Value>, x: f32, y: f32, w: f32) {
-        let kind = s.s("type");
-        let label = STEPS.iter().find(|k| k.0 == kind).map_or("Ouvrir", |k| k.1);
-        self.select(cv, Act::Md(id.into(), Md::StepType(i)), &Rect::new(x, y, 104.0, 30.0), label, &BODY);
-        let del = Rect::new(x + w - 26.0, y + 2.0, 26.0, 26.0);
-        self.small_icon(cv, Act::Md(id.into(), Md::StepDel(i)), &del, "x", 14.0, RED);
-        let cx = x + 110.0;
-        let cw = del.x - 6.0 - cx;
-        let value = step_text(s.get("value"));
+    fn step(&mut self, cv: &mut Canvas, id: &str, i: usize, kind: &str, value: &str, x: f32, y: f32, w: f32) -> f32 {
+        let target = self.slide_step.as_ref().is_some_and(|t| t.0 == id && t.1 == i);
+        let held = self.slide.filter(|s| s.0 == "stepvol" && target).map(|s| s.2.round().to_string());
+        let value = held.as_deref().unwrap_or(value);
+        let (icon, label) = step_line(kind, value);
+        let act = match kind {
+            "music" | "mute" => Some(Md::StepChoice(i)),
+            "lock" => None,
+            _ => Some(Md::StepRow(i)),
+        };
+        let open = act == Some(Md::StepRow(i)) && self.mode_row == act;
+        let dim = kind == "open" && value.trim().is_empty();
+        let y = self.line_row(cv, id, &Line { icon, label: &label, dim, act, open, del: Md::StepDel(i) }, x, y, w);
+        if !open {
+            return y;
+        }
+        let (cx, cw) = (x + 28.0, w - 28.0);
         match kind {
             "volume" => {
-                let held = self.slide.filter(|s| s.0 == "stepvol").map(|s| s.2);
-                let target = self.slide_step.as_ref().is_some_and(|t| t.0 == id && t.1 == i);
-                let v = if target { held.unwrap_or(0.0) } else { value.parse::<f32>().unwrap_or(0.0) };
-                let rail = Rect::new(cx, y + 6.0, cw - 48.0, 18.0);
+                let v = value.parse::<f32>().unwrap_or(0.0);
+                let rail = Rect::new(cx, y + 4.0, cw, 18.0);
                 self.hit(cv, Act::Slider("stepvol"), &rail, Cursor::Hand);
                 if let Some(h) = self.hits.last() {
                     self.vol_rails.push((h.rect, id.into(), i));
@@ -289,30 +355,21 @@ impl Ui {
                 let knob = Rect::centered(rail.x + 9.0 + (rail.w - 18.0) * p, rail.cy(), 18.0, 18.0);
                 cv.shadow(&knob, 9.0, &[shadow(2.0, 8.0, 0.0, Color::rgba(0, 0, 0, 0.35))]);
                 cv.fill(&knob, 9.0, Color::WHITE);
-                let out = format!("{} %", v.round() as i32);
-                let st = text(12.0, 600).tabular();
-                let ow = cv.width(&out, &st);
-                cv.text(&out, &st, cx + cw - ow, y + 15.0 - st.line / 2.0, ow + 2.0, self.t.fg);
-            }
-            "music" | "mute" => {
-                let list: &[(&str, &str)] = if kind == "music" { &MUSIC } else { &MUTE };
-                let shown = list.iter().find(|c| c.0 == value).map_or(list[0].1, |c| c.1);
-                self.select(cv, Act::Md(id.into(), Md::StepChoice(i)), &Rect::new(cx, y, cw, 30.0), shown, &text(12.5, 400));
-            }
-            "lock" => {
-                cv.text("Verrouille la session (à mettre en dernier)", &HINT, cx, y + 15.0 - HINT.line / 2.0, cw, self.t.fg3);
+                y + 34.0
             }
             "wait" => {
-                let r = Rect::new(cx, y, 64.0, 30.0);
-                self.mode_input(cv, id, Md::StepValue(i), &r, &value, "", &text(12.5, 400));
-                cv.text("secondes", &HINT, r.right() + 8.0, y + 15.0 - HINT.line / 2.0, 80.0, self.t.fg3);
+                let r = Rect::new(cx, y + 1.0, 64.0, 30.0);
+                self.mode_input(cv, id, Md::StepValue(i), &r, value, "", &text(12.5, 400));
+                cv.text("secondes (60 au plus)", &HINT, r.right() + 8.0, r.cy() - HINT.line / 2.0, 160.0, self.t.fg3);
+                y + 41.0
             }
             _ => {
                 let pw = cv.width("Parcourir…", &SMALL) + 22.0;
-                let pr = Rect::new(cx + cw - pw, y, pw, 30.0);
-                let r = Rect::new(cx, y, pr.x - 8.0 - cx, 30.0);
-                self.mode_input(cv, id, Md::StepValue(i), &r, &value, "Appli, dossier, fichier ou https://…", &text(12.5, 400));
+                let pr = Rect::new(cx + cw - pw, y + 1.0, pw, 30.0);
+                let r = Rect::new(cx, y + 1.0, pr.x - 8.0 - cx, 30.0);
+                self.mode_input(cv, id, Md::StepValue(i), &r, value, "Appli, dossier, fichier ou https://…", &text(12.5, 400));
                 self.ghost_small(cv, Act::Md(id.into(), Md::StepPick(i)), None, "Parcourir…", &pr, 12.0, &SMALL);
+                y + 41.0
             }
         }
     }
@@ -330,6 +387,9 @@ impl Ui {
         self.field_box(cv, r, fk, editing);
         let inner = Rect::new(r.x + 12.0, r.y + 1.0, r.w - 24.0, r.h - 2.0);
         if editing {
+            if self.fields[MODE].text().is_empty() {
+                cv.text(hint, &Style { weight: 400, ..*st }, inner.x, r.cy() - st.line / 2.0, inner.w, self.t.fg3);
+            }
             self.input(cv, MODE, &Rect::new(inner.x, r.cy() - st.line / 2.0, inner.w, st.line), st);
             return;
         }
@@ -339,20 +399,6 @@ impl Ui {
         let st = if value.is_empty() { Style { weight: 400, ..*st } } else { *st };
         cv.text(s, &st, inner.x, r.cy() - st.line / 2.0, 4000.0, c);
         cv.pop();
-    }
-
-    /// `<select>` : valeur et chevron ; le clic ouvre un menu sous lui.
-    fn select(&mut self, cv: &mut Canvas, act: Act, r: &Rect, shown: &str, st: &Style) {
-        let open = self.popup == Some(Popup::Menu) && self.menu_for.as_ref() == Some(&act);
-        let h = self.hover(&act);
-        self.button(cv, act, r);
-        cv.fill(r, 10.0, self.t.field);
-        cv.border(r, 10.0, 1.0, self.t.accent.fade(0.65).mix(if open { 1.0 } else { 0.0 }, self.t.stroke_hi.mix(h, self.t.stroke)));
-        cv.text(shown, st, r.x + 12.0, r.cy() - st.line / 2.0, r.w - 34.0, self.t.fg);
-        cv.icon("chevron", &Rect::centered(r.right() - 14.0, r.cy() + 0.3, 12.0, 12.0), self.t.fg2, 2.5, false);
-        if open {
-            self.anchor = cv.to_view(r);
-        }
     }
 
     /// `.ghost` petit : hauteur donnée, texte 12 px, icône facultative.
@@ -388,7 +434,7 @@ impl Ui {
         cv.restore();
     }
 
-    /// Pastille de couleur d'un mode ; la première (`usize::MAX`) veut dire « inchangée ».
+    /// Pastille de couleur d'un mode.
     fn mode_swatch(&mut self, cv: &mut Canvas, id: &str, which: usize, r: &Rect, chosen: bool) {
         let act = Act::Md(id.into(), Md::Accent(which));
         let over = if self.is_hover(&act) { 1.15 } else { 1.0 };
@@ -397,30 +443,18 @@ impl Ui {
         cv.save();
         cv.scale_at(k, k, r.cx(), r.cy());
         let rad = r.w / 2.0;
-        if which == usize::MAX {
-            let t = &self.t;
-            if chosen {
-                cv.ring(r.cx(), r.cy(), rad + 3.0, 2.0, 1.0, t.fg2);
-                cv.ring(r.cx(), r.cy(), rad + 1.0, 2.0, 1.0, t.glass_a);
-            }
-            cv.fill(r, rad, t.field);
-            cv.border(r, rad, 1.0, t.stroke_hi);
-            let d = rad * 0.7;
-            cv.stroke_path(&[Seg::Move(r.cx() - d, r.cy() + d), Seg::Line(r.cx() + d, r.cy() - d)], 1.6, t.fg3);
+        let (_, a, b) = ACCENTS[which];
+        let (a, b) = (Color::hex(a), Color::hex(b));
+        if chosen {
+            cv.shadow(r, rad, &[shadow(4.0, 14.0, -2.0, a)]);
+            cv.ring(r.cx(), r.cy(), rad + 3.0, 2.0, 1.0, a);
+            cv.ring(r.cx(), r.cy(), rad + 1.0, 2.0, 1.0, self.t.glass_a);
         } else {
-            let (_, a, b) = ACCENTS[which];
-            let (a, b) = (Color::hex(a), Color::hex(b));
-            if chosen {
-                cv.shadow(r, rad, &[shadow(4.0, 14.0, -2.0, a)]);
-                cv.ring(r.cx(), r.cy(), rad + 3.0, 2.0, 1.0, a);
-                cv.ring(r.cx(), r.cy(), rad + 1.0, 2.0, 1.0, self.t.glass_a);
-            } else {
-                cv.shadow(r, rad, &[shadow(4.0, 10.0, -4.0, a)]);
-            }
-            cv.fill(r, rad, linear(*r, 135.0, a, b));
-            if !chosen {
-                cv.shadow(r, rad, &[inset(1.0, 0.0, Color::WHITE.fade(0.4))]);
-            }
+            cv.shadow(r, rad, &[shadow(4.0, 10.0, -4.0, a)]);
+        }
+        cv.fill(r, rad, linear(*r, 135.0, a, b));
+        if !chosen {
+            cv.shadow(r, rad, &[inset(1.0, 0.0, Color::WHITE.fade(0.4))]);
         }
         cv.restore();
     }
@@ -481,7 +515,7 @@ impl Ui {
         match a {
             Act::ModeAdd => {
                 let id = self.m.add_mode();
-                self.marks.insert(key("amode", &id), self.now);
+                self.open_mode(Some(id.clone()));
                 self.edit_mode_field(&id, Md::Name);
                 self.fields[MODE].select_all();
             }
@@ -509,6 +543,8 @@ impl Ui {
 
     fn mode_act(&mut self, id: &str, md: Md) {
         match md {
+            Md::Open => self.open_mode(Some(id.into())),
+            Md::Back => self.open_mode(None),
             Md::Run => {
                 let running = self.m.active.as_ref().is_some_and(|a| a.0 == id);
                 let name = self.m.mode(id).map(|m| m.s("name").to_string()).unwrap_or_default();
@@ -517,12 +553,11 @@ impl Ui {
                     self.say(&format!("Mode « {name} » arrêté"));
                 } else {
                     let steps = self.m.start_mode(id);
-                    let none = if steps.is_empty() { " (aucune étape)" } else { "" };
                     if !steps.is_empty() {
                         self.cmds.push(Cmd::Steps(steps));
                     }
                     self.marks.insert(key("pill", id), self.now);
-                    self.say(&format!("Mode « {name} » démarré{none}"));
+                    self.say(&format!("Mode « {name} » démarré"));
                 }
                 self.mode_changed();
             }
@@ -531,18 +566,20 @@ impl Ui {
                     self.m.stop_mode();
                 }
                 self.m.delete_mode(id);
-                self.block_h.remove(id);
+                self.open_mode(None);
                 self.mode_changed();
             }
             Md::Name | Md::App | Md::StepValue(_) => self.edit_mode_field(id, md),
             Md::AppAdd => {
-                let editing = self.mode_edit.as_ref().is_some_and(|e| e.0 == id && e.1 == Md::App);
-                if editing {
-                    let t = self.fields[MODE].text();
-                    self.fields[MODE].clear();
-                    self.add_app(id, &t);
-                }
+                let items = [("Parcourir…", Md::AppPick), ("Écrire son nom", Md::AppType)];
+                self.open_menu(Act::Md(id.into(), md), items.map(|(l, a)| (l.into(), Act::Md(id.into(), a))).into());
             }
+            Md::AppType => {
+                self.mode_row = Some(md);
+                self.edit_mode_field(id, Md::App);
+            }
+            // Quitter le champ a déjà ajouté l'appli ; il était vide si ce bouton est encore là.
+            Md::AppOk => self.mode_row = None,
             Md::AppPick => {
                 self.picking = Some((id.into(), None));
                 self.cmds.push(Cmd::Pick);
@@ -556,9 +593,25 @@ impl Ui {
                     }
                 });
             }
-            Md::StepAdd => self.m.edit_mode(id, |m| steps_of(m).push(json!({"type": "open", "value": ""}))),
+            Md::StepAdd => {
+                let items = STEPS.iter().map(|(k, l)| (l.to_string(), Act::Md(id.into(), Md::SetAdd(k)))).collect();
+                self.open_menu(Act::Md(id.into(), md), items);
+            }
+            Md::SetAdd(k) => {
+                let mut at = 0;
+                self.m.edit_mode(id, |m| {
+                    let s = steps_of(m);
+                    // Rien ne sert après le verrouillage : il reste en dernier.
+                    at = s.len() - usize::from(k != "lock" && s.last().is_some_and(|l| l["type"] == "lock"));
+                    s.insert(at, json!({"type": k, "value": default_value(k)}));
+                });
+                self.mode_row = matches!(k, "open" | "volume" | "wait").then_some(Md::StepRow(at));
+                if k == "open" {
+                    self.edit_mode_field(id, Md::StepValue(at));
+                }
+            }
             Md::StepDel(i) => {
-                self.set_focus(None);
+                self.mode_row = None;
                 self.m.edit_mode(id, |m| {
                     let s = steps_of(m);
                     if i < s.len() {
@@ -566,21 +619,10 @@ impl Ui {
                     }
                 });
             }
+            Md::StepRow(_) | Md::AccentRow => self.mode_row = if self.mode_row == Some(md) { None } else { Some(md) },
             Md::StepPick(i) => {
                 self.picking = Some((id.into(), Some(i)));
                 self.cmds.push(Cmd::Pick);
-            }
-            Md::StepType(i) => {
-                let items = STEPS.iter().map(|(k, l)| (l.to_string(), Act::Md(id.into(), Md::SetType(i, k)))).collect();
-                self.open_menu(Act::Md(id.into(), md), items);
-            }
-            Md::SetType(i, k) => {
-                self.set_focus(None);
-                self.m.edit_mode(id, |m| {
-                    if let Some(s) = steps_of(m).get_mut(i) {
-                        *s = json!({"type": k, "value": default_value(k)});
-                    }
-                });
             }
             Md::StepChoice(i) => {
                 let kind = self.m.mode(id).and_then(|m| m["steps"].get(i)).map(|s| s["type"].as_str().unwrap_or("").to_string());
@@ -593,21 +635,48 @@ impl Ui {
                     s["value"] = json!(k);
                 }
             }),
-            Md::VoiceMenu => {
-                let items = VOICE.iter().map(|(k, l)| (l.to_string(), Act::Md(id.into(), Md::SetVoice(k)))).collect();
+            Md::OnAdd => {
+                let Some(m) = self.m.mode(id) else { return };
+                let items = on_choices(m).into_iter().map(|(l, a)| (l.into(), Act::Md(id.into(), a))).collect();
                 self.open_menu(Act::Md(id.into(), md), items);
             }
-            Md::SetVoice(v) => {
-                self.set_behavior(id, "voice", json!(v));
+            Md::SetOn(k, v) => {
+                self.set_behavior(id, k, if v.is_empty() { json!(true) } else { json!(v) });
+                if k == "accent" {
+                    self.mode_row = Some(Md::AccentRow);
+                }
             }
-            Md::Switch(k) => {
-                let on = self.m.mode(id).and_then(|m| mode_on(m, k)).and_then(Value::as_bool).unwrap_or(false);
-                self.set_behavior(id, k, json!(!on));
+            Md::OnDel(k) => {
+                let flag = BEHAVIORS.iter().any(|b| b.0 == k && b.1.is_empty());
+                self.set_behavior(id, k, if flag { json!(false) } else { json!("") });
             }
             Md::Accent(i) => {
                 let v = ACCENTS.get(i).map_or("", |a| a.0);
                 self.set_behavior(id, "accent", json!(v));
             }
+        }
+    }
+
+    /// Page d'un mode, ou la liste ; on arrive en haut, rien de déplié.
+    pub(super) fn open_mode(&mut self, id: Option<String>) {
+        self.set_focus(None);
+        (self.mode_open, self.mode_row, self.scroll) = (id, None, 0.0);
+    }
+
+    /// Étapes des captures hors écran.
+    #[cfg(feature = "shot")]
+    pub fn mode_demo(&mut self, name: &str) {
+        let Some(id) = self.m.modes.first().map(|m| m.s("id").to_string()) else { return };
+        match name {
+            "set-mode" => self.mode_act(&id, Md::Open),
+            "set-mode-step" => self.mode_act(&id, Md::SetAdd("open")),
+            "set-mode-menu" => self.mode_act(&id, Md::StepAdd),
+            "set-mode-end" => {
+                self.popup = None;
+                self.mode_act(&id, Md::SetOn("accent", "rose"));
+                self.scroll = self.scroll_max + 200.0;
+            }
+            _ => self.mode_click(Act::ModeAdd),
         }
     }
 
@@ -666,28 +735,31 @@ impl Ui {
                     s["value"] = if s["type"] == "wait" { json!(t.trim().parse::<i64>().unwrap_or(0).clamp(0, 60)) } else { json!(t) };
                 }
             }),
+            // Ajoutée même sans « Ajouter » : un clic ailleurs ne perd pas ce qui est écrit.
+            Md::App => {
+                if self.add_app(&id, &t) {
+                    self.mode_row = None;
+                }
+            }
             _ => {}
         }
     }
 
     /// Entrée dans un champ de mode.
     pub(super) fn submit_mode_field(&mut self) {
-        if let Some((id, Md::App)) = self.mode_edit.clone() {
-            let t = self.fields[MODE].text();
-            self.fields[MODE].clear();
-            return self.add_app(&id, &t);
-        }
         self.set_focus(None);
     }
 
-    fn add_app(&mut self, id: &str, input: &str) {
+    /// Vrai si l'appli est dans la liste.
+    fn add_app(&mut self, id: &str, input: &str) -> bool {
         let file = app_file(input).to_string();
         if file.is_empty() {
-            return;
+            return false;
         }
         let low = file.to_lowercase();
         if low.ends_with(".lnk") || low.ends_with(".url") {
-            return self.say("Choisis l’exécutable de l’appli (.exe), pas un raccourci.");
+            self.say("Choisis l’exécutable de l’appli (.exe), pas un raccourci.");
+            return false;
         }
         self.m.edit_mode(id, |m| {
             if !m.get("apps").is_some_and(Value::is_array) {
@@ -698,6 +770,7 @@ impl Ui {
                 apps.push(json!(file));
             }
         });
+        true
     }
 
     /// Fichier choisi dans la fenêtre « Parcourir… ».
@@ -708,7 +781,9 @@ impl Ui {
             return;
         }
         match step {
-            None => self.add_app(&id, &path),
+            None => {
+                self.add_app(&id, &path);
+            }
             Some(i) => self.m.edit_mode(&id, |m| {
                 if let Some(s) = m.get_mut("steps").and_then(|s| s.get_mut(i)) {
                     s["value"] = json!(path);
@@ -772,4 +847,90 @@ fn steps_of(m: &mut Map<String, Value>) -> &mut Vec<Value> {
         m.insert("steps".into(), json!([]));
     }
     m.get_mut("steps").and_then(Value::as_array_mut).unwrap_or_else(|| unreachable!())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gfx::{Px, Surface};
+    use crate::{model::Model, store::Store};
+
+    /// La page dessinée pour de vrai, cliquée à la souris.
+    struct Page {
+        ui: Ui,
+        cv: Canvas,
+        s: Surface,
+        now: f64,
+    }
+
+    impl Page {
+        fn draw(&mut self) {
+            for _ in 0..8 {
+                self.now += 200.0;
+                self.cv.begin(&self.s, &Px { left: 0, top: 0, right: 1000, bottom: 900 }).unwrap();
+                self.ui.draw(&mut self.cv, 0.0, 0.0, self.now);
+                self.cv.end().unwrap();
+            }
+        }
+        fn click(&mut self, a: Act) {
+            self.draw();
+            let r = self.ui.hits.iter().rev().find(|h| h.act == a).unwrap_or_else(|| panic!("{a:?} absent")).rect;
+            self.ui.mouse_move(r.cx(), r.cy());
+            self.ui.mouse_down(false);
+            self.draw();
+            self.ui.mouse_up();
+            self.draw();
+        }
+        /// Choix du menu ouvert, par son libellé.
+        fn pick(&mut self, label: &str) {
+            let i = self.ui.menu.iter().position(|m| m.0 == label).unwrap_or_else(|| panic!("{label} absent"));
+            self.click(Act::MenuPick(i));
+        }
+        fn type_in(&mut self, s: &str) {
+            s.encode_utf16().for_each(|c| self.ui.char(c));
+        }
+    }
+
+    #[test]
+    fn mode_cree_a_la_souris() {
+        let dir = std::env::temp_dir().join(format!("aeria-page-modes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut ui = Ui::new(Model::load(Store::at(dir.clone())));
+        ui.open_tab(Tab::Settings);
+        ui.set_state(State::Panel, 0.0);
+        ui.change_setting(Act::Page(5));
+        let mut p = Page { ui, cv: Canvas::new(1.0).unwrap(), s: Surface::new(1000, 900).unwrap(), now: 1e5 };
+
+        p.click(Act::ModeAdd);
+        p.type_in("Révisions");
+        let id = p.ui.m.modes[0].s("id").to_string();
+        let md = |m: Md| Act::Md(id.clone(), m);
+        p.click(md(Md::StepAdd));
+        p.pick("Verrouiller la session");
+        p.click(md(Md::StepAdd));
+        p.pick("Ouvrir une appli, un fichier ou un site");
+        p.type_in("https://exemple.fr");
+        p.click(md(Md::OnAdd));
+        p.pick("Notifications sans son");
+        p.click(md(Md::AppAdd));
+        p.pick("Écrire son nom");
+        p.type_in("teams");
+        p.click(md(Md::AppOk));
+        assert!(p.ui.mode_row.is_none());
+
+        let m = p.ui.m.modes[0].clone();
+        assert_eq!(m.s("name"), "Révisions");
+        assert_eq!(m["steps"], json!([{"type": "open", "value": "https://exemple.fr"}, {"type": "lock", "value": "now"}]));
+        assert_eq!((&m["apps"], &m["on"]), (&json!(["teams"]), &json!({"silent": true})));
+
+        // La croix d'une ligne ne la déplie pas ; le retour montre la liste.
+        p.click(md(Md::StepDel(0)));
+        p.click(md(Md::OnDel("silent")));
+        assert_eq!(summary(&p.ui.m.modes[0]), "1 action · démarre avec teams");
+        p.click(md(Md::Back));
+        p.click(md(Md::Open));
+        p.click(md(Md::Del));
+        assert!(p.ui.m.modes.is_empty() && p.ui.mode_open.is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
