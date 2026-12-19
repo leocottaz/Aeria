@@ -366,7 +366,8 @@ impl Ui {
 
         // Pochette : tourne pendant la lecture, avec un petit égaliseur.
         let art = Rect::new(r.x + 5.0, r.y + 4.0, 32.0, 32.0);
-        self.button(cv, Act::Open(Tab::Music), &art);
+        // Toute la pilule ouvre l'onglet ; le bouton lecture, ajouté après, garde son clic.
+        self.button(cv, Act::Open(Tab::Music), r);
         cv.shadow(&art, 16.0, &[shadow(2.0, 10.0, -3.0, self.t.tint)]);
         let turn = if on { self.phase(14_000.0) * 360.0 } else { 0.0 };
         cv.save();
@@ -804,5 +805,32 @@ mod tests {
     #[test]
     fn durees() {
         assert_eq!((clock(0), clock(61_999), clock(-5)), ("0:00".into(), "1:01".into(), "0:00".into()));
+    }
+
+    /// Cliquer sur le titre du mini-lecteur ouvre l'onglet, sans gêner le bouton lecture.
+    #[test]
+    fn titre_ouvre_la_musique() {
+        use crate::gfx::{Px, Surface};
+        use crate::store::Store;
+        let dir = std::env::temp_dir().join(format!("aeria-mini-lecteur-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut ui = Ui::new(Model::load(Store::at(dir.clone())));
+        ui.open_tab(Tab::Today);
+        ui.set_state(State::Panel, 0.0);
+        ui.got_track(Some(crate::media::demo_track(1)), None, 1e5);
+        let (mut cv, s) = (Canvas::new(1.0).unwrap(), Surface::new(1000, 900).unwrap());
+        for i in 0..8 {
+            cv.begin(&s, &Px { left: 0, top: 0, right: 1000, bottom: 900 }).unwrap();
+            ui.draw(&mut cv, 0.0, 0.0, 1e5 + 200.0 * i as f64);
+            cv.end().unwrap();
+        }
+        let np = ui.hits.iter().find(|h| h.act == Act::Open(Tab::Music)).expect("mini-lecteur absent").rect;
+        ui.mouse_move(np.right() - 20.0, np.cy());
+        assert!(ui.top_hit().is_some_and(|h| h.act == Act::MusicToggle));
+        ui.mouse_move(np.x + 70.0, np.y + 12.0);
+        ui.mouse_down(false);
+        ui.mouse_up();
+        assert!(ui.tab == Tab::Music);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

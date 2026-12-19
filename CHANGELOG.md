@@ -19,6 +19,7 @@ Les versions 1.4.0 et précédentes (version C++) : voir les
 
 **Bugs résolus :**
 - Dans un mode, le bouton « Ajouter » n'ajoutait pas l'appli dont on avait écrit le nom.
+- Cliquer sur le titre ou l'artiste dans la barre ouvre l'onglet Musique, plus seulement la pochette.
 
 ## 2.0.3
 
