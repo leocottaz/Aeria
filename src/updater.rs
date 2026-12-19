@@ -242,6 +242,60 @@ fn notes(body: &str) -> String {
     lines.join("\n").trim().to_string()
 }
 
+/// Nouveautés entre la version d'avant (`seen`, vide : inconnue) et celle installée : (version, texte Markdown), la
+/// plus récente d'abord. Les notes d'une version reprennent celles de ses préversions (2.0.3 = 2.0.3-dev1, dev2…) :
+/// ce que `seen` ou une version antérieure annonçait déjà est retiré, et rien n'est affiché deux fois.
+pub fn whats_new(list: &[Release], seen: &str, current: &str) -> Vec<(String, String)> {
+    let mut known = std::collections::HashSet::new();
+    if !seen.is_empty() {
+        for r in list.iter().filter(|r| !is_newer(&r.tag, seen)) {
+            fresh(&r.notes, &mut known);
+        }
+    }
+    list.iter()
+        .filter(|r| if seen.is_empty() { r.version == current } else { is_newer(&r.tag, seen) && !is_newer(&r.tag, current) })
+        .map(|r| (r.version.clone(), fresh(&r.notes, &mut known)))
+        .filter(|(_, n)| !n.is_empty())
+        .collect()
+}
+
+/// `notes` sans les points déjà dans `known` (qui reçoit les autres), ni les titres restés vides. Un point : une puce
+/// et ses lignes en retrait, ou un paragraphe (ou tableau) entier.
+fn fresh(notes: &str, known: &mut std::collections::HashSet<String>) -> String {
+    let title = |l: &str| l.starts_with('#') || (l.len() > 4 && l.starts_with("**") && l.trim_end().ends_with("**"));
+    let bullet = |l: &str| l.starts_with("- ") || l.starts_with("* ");
+    // (titre ?, précédé d'une ligne vide ?, texte)
+    let mut blocks: Vec<(bool, bool, String)> = Vec::new();
+    let mut blank = false;
+    for l in notes.lines() {
+        if l.trim().is_empty() {
+            blank = true;
+            continue;
+        }
+        match blocks.last_mut() {
+            Some((false, _, t)) if !title(l) && !bullet(l) && (!blank || l.starts_with([' ', '\t'])) => {
+                t.push_str(if blank { "\n\n" } else { "\n" });
+                t.push_str(l);
+            }
+            _ => blocks.push((title(l), blank, l.into())),
+        }
+        blank = false;
+    }
+    // Un point final ajouté ou retiré entre deux versions ne compte pas.
+    blocks.retain(|(title, _, t)| *title || known.insert(t.trim_start_matches(['-', '*', ' ']).trim_end_matches(['.', ' ']).to_string()));
+    let mut out = String::new();
+    for (i, (title, blank, t)) in blocks.iter().enumerate() {
+        if *title && blocks.get(i + 1).is_none_or(|n| n.0) {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push_str(if *blank || *title { "\n\n" } else { "\n" });
+        }
+        out.push_str(t);
+    }
+    out
+}
+
 /// Releases publiées, la plus récente d'abord : les stables seulement, ou aussi les préversions (`dev`).
 fn releases(json: &Value, dev: bool) -> Vec<Release> {
     let mut out: Vec<Release> = json
@@ -551,6 +605,33 @@ mod tests {
         assert!(install_archive(&tgz, &work, &exe).is_err());
         assert_eq!(std::fs::read_to_string(&exe).unwrap(), "v1");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn nouveautes_depuis_la_version_precedente() {
+        let r = |v: &str, n: &str| Release { tag: format!("v{v}"), version: v.into(), url: String::new(), notes: n.into() };
+        let list = [
+            r("2.2.0", "- Pas encore installée"),
+            r("2.1.0-dev1", "**Ajustements :**\n- Modes"),
+            r("2.0.3", "**Nouveautés :**\n- Groq\n- Spotifast\n\n**Bugs résolus :**\n- Linux."),
+            r("2.0.3-dev4", "**Nouveautés :**\n- Groq\n- Spotifast\n\n**Bugs résolus :**\n- Linux"),
+            r("2.0.3-dev3", "**Nouveautés :**\n- Groq\n\n**Bugs résolus :**\n- Linux"),
+            r("2.0.2", "- Notes"),
+        ];
+        let get = |seen: &str, v: &str| whats_new(&list, seen, v);
+        let own = |l: &[(&str, &str)]| l.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
+        let modes = ("2.1.0-dev1", "**Ajustements :**\n- Modes");
+        // Préversion → suivante : les points déjà connus et les titres vides disparaissent.
+        assert_eq!(get("2.0.3-dev4", "2.1.0-dev1"), own(&[modes]));
+        assert_eq!(get("2.0.3-dev3", "2.1.0-dev1"), own(&[modes, ("2.0.3", "**Nouveautés :**\n- Spotifast")]));
+        // Stable → stable : tout, une seule fois, sans les préversions en double.
+        assert_eq!(get("2.0.2", "2.0.3"), own(&[("2.0.3", list[2].notes.as_str())]));
+        // Rien de neuf ; version d'avant inconnue : seulement la version installée.
+        assert!(get("2.0.3-dev4", "2.0.3").is_empty());
+        assert_eq!(get("", "2.0.2"), own(&[("2.0.2", "- Notes")]));
+        // Tableaux et lignes en retrait restent entiers.
+        let n = "- Un :\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\n*Fin*\n\n- Deux\n  suite";
+        assert_eq!(fresh(n, &mut Default::default()), n);
     }
 
     #[test]

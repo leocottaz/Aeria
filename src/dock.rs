@@ -487,6 +487,10 @@ impl Dock {
                     Some(a) => crate::relay::invite(&self.feed, a, "téléphone"),
                     None => self.sync_news(crate::relay::Event::Invite(Err("accès à la synchro introuvable".into()))),
                 },
+                Cmd::SyncDevices(remove) => match crate::relay::Account::load(self.ui.m.keys_dir()) {
+                    Some(a) => crate::relay::devices(&self.feed, a, remove),
+                    None => self.sync_news(crate::relay::Event::Devices(Err("accès à la synchro introuvable".into()))),
+                },
                 Cmd::SyncStop => {
                     self.relay = None;
                     crate::relay::Account::forget(self.ui.m.keys_dir());
@@ -522,7 +526,12 @@ impl Dock {
                     self.ui.synced();
                 }
             }
-            Event::Online(on) => s.online = Some(on),
+            Event::Online(on) => {
+                s.online = Some(on);
+                if on {
+                    s.devices_at = 0.0;
+                }
+            }
             Event::Refused => {
                 s.refused = true;
                 self.relay = None;
@@ -533,6 +542,7 @@ impl Dock {
                     s.error = Some("Impossible d'enregistrer l'accès à la synchro".into());
                     return;
                 }
+                (s.refused, s.devices, s.devices_at) = (false, None, 0.0);
                 self.ui.m.sync_start(!new);
                 self.relay_start();
             }
@@ -540,7 +550,14 @@ impl Dock {
                 s.busy = false;
                 s.error = Some(e);
             }
-            Event::Invite(Ok(link)) => s.show_link(&link),
+            Event::Invite(Ok(link)) => {
+                s.show_link(&link);
+                s.devices_at = 0.0;
+            }
+            // Réponses arrivées après « Désactiver » : elles ne concernent plus personne.
+            Event::Devices(_) | Event::Removed(_) if !self.ui.m.sync_on() => {}
+            Event::Devices(r) => s.got_devices(r),
+            Event::Removed(r) => s.removed(r),
         }
         self.ui.next = 0.0;
     }

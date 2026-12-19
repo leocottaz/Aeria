@@ -291,6 +291,8 @@ pub enum Cmd {
     SyncJoin { email: String, password: String, new: bool },
     /// lien de jumelage d'un nouvel appareil
     SyncPair,
+    /// liste des appareils du compte, après avoir retiré celui-ci s'il est donné
+    SyncDevices(Option<String>),
     SyncStop,
     Quit,
 }

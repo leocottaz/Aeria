@@ -82,6 +82,5 @@ Code des appareils : `src/sync.rs` (règles, chiffrement), `src/relay.rs` (rése
 ## À faire
 
 - Compacter le journal : il grossit à chaque modification (une note modifiée = la note entière renvoyée).
-- Page « Appareils » : lister et retirer les appareils (`GET`/`DELETE /v1/devices`).
 - Connexion par e-mail sur Android (aujourd'hui : jumelage par QR code depuis un PC).
 - Changer de mot de passe (il faut rechiffrer le journal avec la nouvelle clé).

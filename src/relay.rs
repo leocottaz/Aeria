@@ -88,6 +88,35 @@ impl Account {
     }
 }
 
+/// Un appareil du compte, tel que le serveur le connaît.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Device {
+    pub id: String,
+    pub name: String,
+    /// date d'ajout (ms)
+    pub created: i64,
+    /// cet appareil-ci
+    pub me: bool,
+}
+
+/// Réponse de `GET /v1/devices` ; `None` si elle est illisible. Cet appareil vient en premier.
+fn devices_in(v: &Value) -> Option<Vec<Device>> {
+    let read = |d: &Value| {
+        // L'identifiant repart dans une adresse : rien d'autre que des lettres et des chiffres.
+        let id = d["id"].as_str().filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric()))?;
+        let name = d["name"].as_str().unwrap_or("").trim();
+        Some(Device {
+            id: id.into(),
+            name: if name.is_empty() { "Sans nom".into() } else { name.into() },
+            created: d["created"].as_i64().unwrap_or(0),
+            me: d["self"].as_bool().unwrap_or(false),
+        })
+    };
+    let mut l: Vec<Device> = v["devices"].as_array()?.iter().filter_map(read).collect();
+    l.sort_by_key(|d| !d.me);
+    Some(l)
+}
+
 /// Nouvelles des fils de synchro.
 #[derive(Debug)]
 pub enum Event {
@@ -103,6 +132,10 @@ pub enum Event {
     Joined(Result<Account, String>, bool),
     /// lien de jumelage d'un nouvel appareil
     Invite(Result<String, String>),
+    /// appareils du compte
+    Devices(Result<Vec<Device>, String>),
+    /// appareil retiré (son identifiant)
+    Removed(Result<String, String>),
 }
 
 enum Fail {
@@ -158,6 +191,27 @@ pub fn invite(feed: &Feed, a: Account, name: &str) {
             Err(Fail::Net(e)) => Err(e),
         };
         feed.send(News::Sync(Event::Invite(r)));
+    });
+}
+
+/// Demande la liste des appareils du compte, après avoir retiré `remove` s'il est donné. Fil de fond.
+pub fn devices(feed: &Feed, a: Account, remove: Option<String>) {
+    let feed = feed.clone();
+    std::thread::spawn(move || {
+        let ask = |method: &str, path: &str| call(&a.host, &a.token, method, path, &Value::Null);
+        if let Some(id) = remove {
+            let r = match ask("DELETE", &format!("/v1/devices/{id}")) {
+                Ok(_) => Ok(id),
+                Err(Fail::Refused(_)) => return feed.send(News::Sync(Event::Refused)),
+                Err(Fail::Net(e)) => Err(e),
+            };
+            feed.send(News::Sync(Event::Removed(r)));
+        }
+        feed.send(News::Sync(match ask("GET", "/v1/devices") {
+            Ok(v) => Event::Devices(devices_in(&v).ok_or_else(|| "réponse illisible".into())),
+            Err(Fail::Refused(_)) => Event::Refused,
+            Err(Fail::Net(e)) => Event::Devices(Err(e)),
+        }));
     });
 }
 
@@ -294,6 +348,20 @@ mod tests {
         let v: Value = serde_json::from_slice(&sync::unb64(b64).unwrap()).unwrap();
         assert_eq!((v["h"].as_str(), v["s"].as_str(), v["t"].as_str()), (Some("h.fr"), Some("s1"), Some("t2")));
         assert_eq!(sync::unb64(v["k"].as_str().unwrap()).unwrap(), vec![7; 32]);
+    }
+
+    #[test]
+    fn liste_des_appareils() {
+        let v = json!({"devices": [
+            {"id": "a1", "name": "téléphone", "created": 5, "self": false},
+            {"id": "b2", "name": " ", "created": 7, "self": true},
+            {"id": "../x", "name": "piégé"},
+            {"name": "sans identifiant"},
+        ]});
+        let l = devices_in(&v).unwrap();
+        let seen: Vec<_> = l.iter().map(|d| (d.id.as_str(), d.name.as_str(), d.created, d.me)).collect();
+        assert_eq!(seen, [("b2", "Sans nom", 7, true), ("a1", "téléphone", 5, false)]);
+        assert_eq!(devices_in(&json!({"error": "x"})), None);
     }
 
     #[test]

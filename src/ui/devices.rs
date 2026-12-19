@@ -3,10 +3,17 @@
 
 use super::settings::{FOOT, HINT};
 use super::*;
+use crate::relay::Device;
 
 const BODY: Style = text(12.0, 400);
 /// Côté du QR code, marge blanche comprise.
 const QR: f32 = 196.0;
+/// Hauteur d'un appareil dans la liste.
+const DEVICE: f32 = 46.0;
+/// La liste est redemandée quand la page est dessinée et qu'elle a plus de 30 s.
+const DEVICES_OLD: f64 = 30_000.0;
+/// Temps pour confirmer un retrait.
+const CONFIRM: f64 = 3_000.0;
 
 /// État de la synchro montré par la page.
 #[derive(Default)]
@@ -22,6 +29,15 @@ pub struct SyncView {
     pub qr: Option<(usize, Vec<bool>)>,
     /// adresse du compte connecté
     pub email: String,
+    /// appareils du compte, une fois la liste reçue
+    pub devices: Option<Vec<Device>>,
+    /// heure à partir de laquelle redemander la liste
+    pub devices_at: f64,
+    pub devices_error: Option<String>,
+    /// appareil dont le retrait attend une seconde pression, et jusqu'à quand
+    confirm: Option<(String, f64)>,
+    /// appareil en cours de retrait
+    removing: Option<String>,
 }
 
 impl SyncView {
@@ -34,6 +50,30 @@ impl SyncView {
                 self.error = None;
             }
             None => self.error = Some("QR code impossible à créer".into()),
+        }
+    }
+
+    pub fn got_devices(&mut self, r: Result<Vec<Device>, String>) {
+        // Une liste déjà affichée reste en cas d'échec ; l'erreur d'un retrait reste aussi, jusqu'au prochain.
+        if self.devices.is_none() {
+            self.devices_error = r.as_ref().err().cloned();
+        }
+        if let Ok(l) = r {
+            self.devices = Some(l);
+        }
+    }
+
+    /// Réponse à une demande de retrait.
+    pub fn removed(&mut self, r: Result<String, String>) {
+        self.removing = None;
+        match r {
+            Ok(id) => {
+                self.devices_error = None;
+                if let Some(l) = &mut self.devices {
+                    l.retain(|d| d.id != id);
+                }
+            }
+            Err(e) => self.devices_error = Some(format!("Appareil non retiré : {e}")),
         }
     }
 }
@@ -58,12 +98,14 @@ pub(super) fn draw_qr(cv: &mut Canvas, q: &Rect, n: usize, cells: &[bool]) {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum SyncDo {
     Login,
     Signup,
     Pair,
     HideQr,
+    /// retirer un appareil du compte (son identifiant)
+    Remove(String),
     Stop,
 }
 
@@ -160,6 +202,9 @@ impl Ui {
             y += QR;
         }
         y += FOOT + 6.0;
+        if on && !self.sync.refused {
+            y = self.devices_card(cv, r, y + 12.0);
+        }
         // Appli Android : rouvre l'annonce (fonctions, QR code de téléchargement).
         let say = "Tâches, rappels, notes et assistant sur ton téléphone Android, synchronisés avec ce PC.";
         let l = cv.layout(say, &BODY, r.w - 31.6, true);
@@ -174,6 +219,74 @@ impl Ui {
         let gw = cv.width("Découvrir et installer", &text(13.0, 400)) + 32.0;
         self.ghost(cv, Act::PhoneOpen, "Découvrir et installer", &Rect::new(c.x, ly, gw, 34.0));
         y + 12.0 + h - r.y
+    }
+
+    /// Carte « Appareils connectés » ; renvoie son bord bas.
+    fn devices_card(&mut self, cv: &mut Canvas, r: &Rect, top: f32) -> f32 {
+        if self.now >= self.sync.devices_at {
+            self.sync.devices_at = self.now + DEVICES_OLD;
+            self.cmds.push(Cmd::SyncDevices(None));
+        }
+        let s = &self.sync;
+        let list = s.devices.clone().unwrap_or_default();
+        let (error, removing) = (s.devices_error.clone(), s.removing.clone());
+        let confirm = s.confirm.clone().filter(|c| self.now < c.1);
+        let others = list.iter().any(|d| !d.me);
+        let note = match (&s.devices, others) {
+            (None, _) if error.is_some() => "",
+            (None, _) => "Chargement…",
+            (_, true) => "Un appareil retiré ne reçoit plus rien, mais il garde ce qu'il a déjà.",
+            (_, false) => "Aucun autre appareil pour l'instant.",
+        };
+        let w = r.w - 31.6;
+        let l = if note.is_empty() { None } else { cv.layout(note, &HINT, w, true) };
+        let lh = l.as_ref().map_or(0.0, |l| l.h + 8.0);
+        let err_h = if error.is_some() { 22.0 } else { 0.0 };
+        let h = 42.4 + DEVICE * list.len() as f32 + lh + err_h + FOOT;
+        let c = self.section(cv, Rect::new(r.x, top, r.w, h), "Appareils connectés");
+        let mut y = top + 42.4;
+        for (i, d) in list.iter().enumerate() {
+            if i > 0 {
+                cv.rule(c.x, y, c.w, self.t.stroke);
+            }
+            let mut right = c.right();
+            if d.me {
+                let tag = "Cet appareil";
+                let tw = cv.width(tag, &HINT);
+                cv.text(tag, &HINT, right - tw, y + (DEVICE - HINT.line) / 2.0, tw + 2.0, self.t.fg3);
+                right -= tw;
+            } else {
+                let label = if removing.as_ref() == Some(&d.id) {
+                    "Un instant…"
+                } else if confirm.as_ref().is_some_and(|c| c.0 == d.id) {
+                    "Confirmer ?"
+                } else {
+                    "Retirer"
+                };
+                let bw = cv.width(label, &text(13.0, 400)) + 22.0;
+                let b = Rect::new(right - bw, y + (DEVICE - 30.0) / 2.0, bw, 30.0);
+                self.ghost(cv, Act::Sync(SyncDo::Remove(d.id.clone())), label, &b);
+                right = b.x;
+            }
+            let room = right - c.x - 10.0;
+            cv.text(&d.name, &text(12.5, 400), c.x, y + 6.0, room, self.t.fg);
+            if d.created > 0 {
+                let when = format!("Ajouté le {}", crate::clock::fmt_day(d.created));
+                cv.text(&when, &HINT, c.x, y + 24.0, room, self.t.fg3);
+            }
+            y += DEVICE;
+        }
+        if let Some(e) = error {
+            cv.text(&e, &HINT, c.x, y + 4.0, c.w, Color::hex(0xff7b8a));
+            y += err_h;
+        }
+        if let Some(l) = &l {
+            cv.draw(l, c.x, y + 4.0, self.t.fg3);
+        }
+        if let Some((_, until)) = confirm {
+            self.soon(until - self.now);
+        }
+        top + h
     }
 
     pub(super) fn sync_do(&mut self, d: SyncDo) {
@@ -210,10 +323,94 @@ impl Ui {
                 self.cmds.push(Cmd::SyncPair);
             }
             SyncDo::HideQr => self.sync.qr = None,
+            SyncDo::Remove(id) => {
+                let s = &mut self.sync;
+                if s.removing.is_some() {
+                    return;
+                }
+                if !s.confirm.as_ref().is_some_and(|c| c.0 == id && self.now < c.1) {
+                    s.confirm = Some((id, self.now + CONFIRM));
+                    return;
+                }
+                (s.confirm, s.devices_error, s.removing) = (None, None, Some(id.clone()));
+                self.cmds.push(Cmd::SyncDevices(Some(id)));
+            }
             SyncDo::Stop => {
                 self.sync = SyncView::default();
                 self.cmds.push(Cmd::SyncStop);
             }
         }
+    }
+}
+
+/// Captures : compte connecté, avec des appareils inventés.
+#[cfg(any(test, feature = "shot"))]
+impl Ui {
+    /// `sure` : un retrait attend d'être confirmé.
+    pub fn devices_demo(&mut self, sure: bool) {
+        self.m.sync_start(false);
+        let d = |id: &str, name: &str, days: i64, me| Device { id: id.into(), name: name.into(), created: 1_797_000_000_000 - days * 86_400_000, me };
+        self.sync = SyncView { online: Some(true), email: "camille@exemple.fr".into(), ..Default::default() };
+        self.sync.got_devices(Ok(vec![d("a1", "PC-BUREAU", 5, true), d("b2", "PC-PORTABLE", 3, false), d("c3", "téléphone", 0, false)]));
+        if sure {
+            self.sync.confirm = Some(("b2".into(), f64::MAX));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gfx::{Px, Surface};
+    use crate::store::Store;
+
+    #[test]
+    fn retrait_en_deux_pressions() {
+        let dir = std::env::temp_dir().join(format!("aeria-page-appareils-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut ui = Ui::new(Model::load(Store::at(dir.clone())));
+        ui.open_tab(Tab::Settings);
+        ui.set_state(State::Panel, 0.0);
+        ui.change_setting(Act::Page(super::super::settings::first_page("devices")));
+        ui.devices_demo(false);
+        let (mut cv, s) = (Canvas::new(1.0).unwrap(), Surface::new(1000, 900).unwrap());
+        let mut draw = |ui: &mut Ui, now: f64| {
+            cv.begin(&s, &Px { left: 0, top: 0, right: 1000, bottom: 900 }).unwrap();
+            ui.draw(&mut cv, 0.0, 0.0, now);
+            cv.end().unwrap();
+        };
+        let asked = |ui: &mut Ui| -> Vec<Option<String>> {
+            std::mem::take(&mut ui.cmds).into_iter().filter_map(|c| if let Cmd::SyncDevices(r) = c { Some(r) } else { None }).collect()
+        };
+
+        // La page demande la liste, puis seulement quand elle a vieilli.
+        draw(&mut ui, 1e5);
+        draw(&mut ui, 1e5 + 100.0);
+        assert_eq!(asked(&mut ui), [None]);
+        draw(&mut ui, 1e5 + DEVICES_OLD);
+        assert_eq!(asked(&mut ui), [None]);
+
+        // Pas de bouton pour cet appareil-ci ; les autres en ont un.
+        let has = |ui: &Ui, id: &str| ui.hits.iter().any(|h| h.act == Act::Sync(SyncDo::Remove(id.into())));
+        assert!(!has(&ui, "a1") && has(&ui, "b2") && has(&ui, "c3"));
+
+        // Une pression ne retire rien ; trop tard ou sur un autre appareil, il faut recommencer.
+        let start = ui.now;
+        ui.sync_do(SyncDo::Remove("b2".into()));
+        ui.now = start + CONFIRM;
+        ui.sync_do(SyncDo::Remove("b2".into()));
+        ui.sync_do(SyncDo::Remove("c3".into()));
+        assert_eq!(asked(&mut ui), []);
+        ui.sync_do(SyncDo::Remove("c3".into()));
+        assert_eq!(asked(&mut ui), [Some("c3".to_string())]);
+
+        // Échec : l'appareil et l'erreur restent, même après la liste ; succès : il disparaît.
+        ui.sync.removed(Err("serveur injoignable".into()));
+        let l = ui.sync.devices.clone().unwrap();
+        ui.sync.got_devices(Ok(l));
+        assert_eq!((ui.sync.devices.as_ref().unwrap().len(), ui.sync.devices_error.is_some()), (3, true));
+        ui.sync.removed(Ok("c3".into()));
+        assert_eq!((ui.sync.devices.as_ref().unwrap().len(), ui.sync.devices_error.is_some()), (2, false));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

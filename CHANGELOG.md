@@ -9,8 +9,12 @@ Les versions 1.4.0 et précédentes (version C++) : voir les
 [releases GitHub](https://github.com/leocottaz/Aeria/releases).
 
 ## 2.1.0
+**Nouveautés :**
+- Réglages › Appareils montre les appareils connectés à ton compte et permet d'en retirer un (téléphone perdu, ancien PC).
+
 **Ajustements :**
 - L'écran des modes est plus simple : une liste courte, puis une page par mode qui ne montre que ce que tu as réglé.
+- L'écran des nouveautés n'affiche que ce qui a changé depuis la version que tu avais avant.
 
 **Bugs résolus :**
 - Dans un mode, le bouton « Ajouter » n'ajoutait pas l'appli dont on avait écrit le nom.

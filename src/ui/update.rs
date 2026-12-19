@@ -101,12 +101,7 @@ impl Ui {
         // Nouveautés depuis la version précédente (une seule fois par version).
         if let Some(seen) = self.update.notes_since.take() {
             self.m.save_key(LAST_SEEN, &v.into());
-            let groups: Vec<_> = list
-                .iter()
-                .filter(|r| !updater::is_newer(&r.tag, v) && !r.notes.is_empty())
-                .filter(|r| if seen.is_empty() { r.version == v } else { updater::is_newer(&r.tag, &seen) })
-                .map(|r| (r.version.clone(), r.notes.clone()))
-                .collect();
+            let groups = updater::whats_new(&list, &seen, v);
             if !groups.is_empty() {
                 self.update.whats_new = groups;
                 self.update.wn_scroll = 0.0;

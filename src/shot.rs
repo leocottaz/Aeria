@@ -55,6 +55,8 @@ pub fn run(dir: &str) {
         ("phone-2", State::Panel, Tab::Today, vec![]),
         ("phone-3", State::Panel, Tab::Today, vec![]),
         ("set-devices", State::Panel, Tab::Settings, vec![Act::PhoneClose, Act::Page(6)]),
+        ("set-devices-on", State::Panel, Tab::Settings, vec![Act::Page(6)]),
+        ("set-devices-sure", State::Panel, Tab::Settings, vec![]),
         ("listen", State::Listen, Tab::Today, vec![]),
         ("listen-said", State::Listen, Tab::Today, vec![]),
         ("listen-answer", State::Listen, Tab::Today, vec![]),
@@ -97,6 +99,11 @@ pub fn run(dir: &str) {
                 ui.act(Act::WhatsNewClose);
                 ui.act(Act::UpdLater);
                 ui.phone_demo(name.as_bytes()[6] as usize - b'0' as usize);
+            }
+            "set-devices-on" => ui.devices_demo(false),
+            "set-devices-sure" => {
+                ui.devices_demo(true);
+                ui.wheel(-3.0);
             }
             "listen" => {
                 ui.pill_reset();
