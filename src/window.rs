@@ -145,6 +145,18 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
 }
 
 
+extern "system" fn band_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+}
+
+/// Emporte `paths` avec la souris ; `tick` fait vivre le dock pendant ce temps. Vrai : déposés quelque part.
+pub fn drag_out(owner: isize, paths: &[std::path::PathBuf], tick: &mut dyn FnMut()) -> bool {
+    unsafe {
+        let _ = ReleaseCapture();
+    }
+    crate::drop::drag_out(HWND(owner as _), paths, tick)
+}
+
 fn point() -> POINT {
     let mut p = POINT::default();
     unsafe {
@@ -160,6 +172,8 @@ fn px(r: RECT) -> Px {
 /// La fenêtre, vue du dock.
 pub struct Host {
     hwnd: HWND,
+    /// bande invisible au bord haut : elle reçoit un fichier glissé quand le dock est caché
+    band: HWND,
     tray: Option<Tray>,
     closed: bool,
 }
@@ -183,10 +197,23 @@ impl Host {
             let ex = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED;
             let hwnd = CreateWindowExW(ex, class(), w!("Aeria"), WS_POPUP, 0, 0, 1, 1, None, None, Some(instance), None)
                 .map_err(|e| e.to_string())?;
+            // Opacité 1 sur 255 : à 0, Windows ne lui donnerait pas le glisser.
+            let band_class = WNDCLASSEXW {
+                cbSize: size_of::<WNDCLASSEXW>() as u32,
+                lpfnWndProc: Some(band_proc),
+                hInstance: instance,
+                lpszClassName: w!("AeriaNativeBand"),
+                ..Default::default()
+            };
+            RegisterClassExW(&band_class);
+            let ex = ex | WS_EX_NOACTIVATE;
+            let band = CreateWindowExW(ex, band_class.lpszClassName, w!(""), WS_POPUP, 0, 0, 1, 1, None, None, Some(instance), None)
+                .map_err(|e| e.to_string())?;
+            let _ = SetLayeredWindowAttributes(band, COLORREF(0), 1, LWA_ALPHA);
             TASKBAR.set(RegisterWindowMessageW(w!("TaskbarCreated")));
             // Échoue sans gravité si une autre copie d'Aeria (ancienne version) tient déjà le raccourci.
             let _ = RegisterHotKey(Some(hwnd), 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_SPACE.0 as u32);
-            Ok(Host { hwnd, tray: Some(Tray::new(hwnd, icon)), closed: false })
+            Ok(Host { hwnd, band, tray: Some(Tray::new(hwnd, icon)), closed: false })
         }
     }
 
@@ -204,7 +231,19 @@ impl Host {
     }
 
     pub fn accept_drops(&self, feed: &Feed) {
-        crate::drop::accept(self.hwnd, feed);
+        crate::drop::accept(self.hwnd, self.band, feed);
+    }
+
+    /// Pose la bande de réception à cet endroit, ou la retire.
+    pub fn band(&self, at: Option<Px>) {
+        unsafe {
+            if let Some(r) = at {
+                let (w, h) = (r.right - r.left, r.bottom - r.top);
+                let _ = SetWindowPos(self.band, Some(HWND_TOPMOST), r.left, r.top, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            } else {
+                let _ = ShowWindow(self.band, SW_HIDE);
+            }
+        }
     }
 
     pub fn mouse(&self) -> (i32, i32) {
@@ -372,9 +411,10 @@ impl Host {
         if std::mem::replace(&mut self.closed, true) {
             return;
         }
-        crate::drop::stop(self.hwnd);
+        crate::drop::stop(self.hwnd, self.band);
         self.tray = None;
         unsafe {
+            let _ = DestroyWindow(self.band);
             let _ = DestroyWindow(self.hwnd);
         }
     }

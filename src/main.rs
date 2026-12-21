@@ -11,6 +11,7 @@ mod clock;
 mod dock;
 #[cfg(windows)]
 mod drop;
+mod shelf;
 mod sha256;
 mod updater;
 mod voice;

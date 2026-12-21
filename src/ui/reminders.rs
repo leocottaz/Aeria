@@ -83,8 +83,9 @@ impl Ui {
             }
         }
         let pending = fired && !done;
+        let editing = self.draft.editing.as_ref().is_some_and(|e| e.0 == id);
         let row = Act::Row(id.clone());
-        let hover = self.is_hover(&row) || pending;
+        let hover = self.is_hover(&row) || pending || editing;
         let hv = self.on(key("row", &id), hover, 250.0, Ease::Css);
         let slide = self.on(key("row-x", &id), hover, 350.0, Ease::Smooth);
         self.hit(cv, row, &r, Cursor::Arrow);
@@ -96,7 +97,8 @@ impl Ui {
             cv.shadow(&r, 14.0, &[shadow(0.0, 26.0, -2.0, a.fade(0.8 * glow))]);
         }
         let fill = pending.then(|| linear(r, 90.0, a.fade(0.22), self.t.glass_b));
-        self.glass(cv, &r, 14.0, key("rem", &id), fill, pending.then_some(a.fade(0.55)));
+        let edge = (pending || editing).then_some(a.fade(0.55));
+        self.glass(cv, &r, 14.0, key("rem", &id), fill, edge);
 
         // Anneau : part du temps écoulée depuis la création du rappel.
         let (cx, cy) = (r.x + 28.8, r.cy());
@@ -121,12 +123,16 @@ impl Ui {
         let (green, red) = (Color::hex(0x3ddc84), Color::hex(0xff7b8a));
         let buttons: &[(&'static str, Color)] = match (done, pending) {
             (true, _) => &[("trash", red)],
-            (_, true) => &[("check", green)],
-            _ => &[("trash", red), ("check", green)],
+            (_, true) => &[("check", green), ("pen", a)],
+            _ => &[("trash", red), ("check", green), ("pen", a)],
         };
         for &(icon, tint) in buttons {
             let b = Rect::new(right - 30.0 + dx, cy - 15.0, 30.0, 30.0);
-            let act = if icon == "trash" { Act::RemDel(id.clone()) } else { Act::RemDone(id.clone()) };
+            let act = match icon {
+                "trash" => Act::RemDel(id.clone()),
+                "pen" => Act::RemEdit(id.clone()),
+                _ => Act::RemDone(id.clone()),
+            };
             let h = self.hover(&act);
             self.icon_button_in(cv, act, &b, icon, 0.0, tint.mix(h, self.t.fg2).fade(hv), h * hv);
             right -= 32.0;
@@ -193,14 +199,23 @@ impl Ui {
         }
 
         let st = text(13.0, 600);
-        let bw = cv.width("Ajouter", &st) + 49.0;
+        let editing = self.draft.editing.is_some();
+        let (icon, label) = if editing { ("check", "Enregistrer") } else { ("plus", "Ajouter") };
+        let bw = cv.width(label, &st) + 49.0;
         let b = Rect::new(c.right() - 11.8 - bw, y, bw, 32.0);
-        self.primary(cv, Act::RemAdd, "plus", "Ajouter", &b, &st);
+        self.primary(cv, Act::RemAdd, icon, label, &b, &st);
+        let mut end = b.x;
+        if editing {
+            // Abandonner la modification (comme Échap).
+            let x = Rect::new(b.x - 4.0 - 32.0, y, 32.0, 32.0);
+            self.icon_button(cv, Act::RemCancel, &x, "x", 0.0);
+            end = x.x;
+        }
 
         if let Some(due) = self.draft.due {
             let t = format!("→ {} · {}", fmt_when(due, self.wall), fmt_in(due - self.wall));
             let dx = sel.right() + 8.0;
-            cv.text(&t, &text(12.0, 600), dx, y + 7.3, b.x - 8.0 - dx, self.lead_color());
+            cv.text(&t, &text(12.0, 600), dx, y + 7.3, end - 8.0 - dx, self.lead_color());
         }
     }
 
@@ -316,11 +331,33 @@ impl Ui {
         self.set_focus(Some(REM));
     }
 
+    /// Charge un rappel dans la saisie : texte, date et répétition se modifient comme à l'ajout.
+    pub(super) fn edit_reminder(&mut self, id: &str) {
+        let Some(r) = self.m.reminders.iter().find(|r| r.s("id") == id) else { return };
+        let (text, due) = (r.s("text").to_string(), r.i("due"));
+        let repeat = REPEATS.iter().position(|p| p.0 == r.s("repeat")).unwrap_or(0);
+        let mut draft = Draft { due: Some(due), repeat, editing: Some((id.to_string(), text.clone())), ..Draft::default() };
+        draft.when.set(due);
+        self.draft = draft;
+        self.fields[REM].set_text(&text);
+        self.popup = None;
+        self.set_focus(Some(REM));
+    }
+
+    pub(super) fn cancel_reminder_edit(&mut self) {
+        self.fields[REM].clear();
+        self.draft = Draft::default();
+        self.popup = None;
+        self.set_focus(None);
+    }
+
     pub(super) fn submit_reminder(&mut self) {
         let typed = self.fields[REM].text();
         let parsed = parse_when(&typed, self.wall);
+        // Texte inchangé à la modification : gardé tel quel (« Sport demain » ne perd pas son « demain »).
+        let kept = self.draft.editing.as_ref().is_some_and(|e| e.1 == typed);
         let label = match &parsed {
-            Some((_, t)) if !t.is_empty() => t.clone(),
+            Some((_, t)) if !t.is_empty() && !kept => t.clone(),
             _ => typed.trim().to_string(),
         };
         if label.is_empty() {
@@ -331,9 +368,17 @@ impl Ui {
             self.set_focus(Some(WHEN));
             return self.draft.when.go(0);
         };
-        let id = self.m.add_reminder(&label, due, REPEATS[self.draft.repeat].0);
-        self.marks.insert(key("pop", &id), self.now);
-        self.say(&format!("Rappel {}", fmt_when(due, self.wall)));
+        let repeat = REPEATS[self.draft.repeat].0;
+        match self.draft.editing.take() {
+            Some((id, _)) if self.m.update_reminder(&id, &label, due, repeat) => {
+                self.say(&format!("Rappel modifié · {}", fmt_when(due, self.wall)));
+            }
+            _ => {
+                let id = self.m.add_reminder(&label, due, repeat);
+                self.marks.insert(key("pop", &id), self.now);
+                self.say(&format!("Rappel {}", fmt_when(due, self.wall)));
+            }
+        }
         self.fields[REM].clear();
         self.draft = Draft::default();
         if self.focus == Some(WHEN) {

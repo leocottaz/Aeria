@@ -38,8 +38,12 @@ pub enum News {
     Picked(String),
     /// des fichiers survolent le dock (vrai) ou s'en vont (faux)
     Dropping(bool),
-    /// des fichiers viennent d'être déposés ; leur lecture suit
-    Dropped,
+    /// où ils en sont (px, dans la fenêtre du dock)
+    DragAt(i32, i32),
+    /// fichiers déposés, et où
+    Dropped(Vec<std::path::PathBuf>, (i32, i32)),
+    /// fichiers gardés sur l'étagère
+    Kept(Vec<serde_json::Map<String, Value>>),
     /// une appli surveillée vient de s'ouvrir
     AppStarted(String),
     /// état de la commande vocale

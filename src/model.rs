@@ -352,6 +352,8 @@ pub struct Model {
     pub notes: Vec<Map<String, Value>>,
     /// dossiers de notes (un seul niveau) : id, nom, date de création
     pub folders: Vec<Map<String, Value>>,
+    /// fichiers de l'étagère : id, chemin, dossier ou non, taille (propre à cet ordinateur)
+    pub shelf: Vec<Map<String, Value>>,
     /// conversation du téléphone : questions et réponses (synchronisée)
     pub phone_chat: Vec<Map<String, Value>>,
     /// change à chaque modification des notes ou des dossiers
@@ -385,6 +387,7 @@ impl Model {
             alerts: Vec::new(),
             notes,
             folders: list(store.load("noteFolders")),
+            shelf: list(store.load("shelf")),
             phone_chat: list(store.load("phoneChat")),
             notes_rev: 0,
             ledger: RefCell::new(match store.load("sync") {
@@ -709,6 +712,26 @@ impl Model {
         v
     }
     /// Ajoute une tâche et renvoie son id ; `None` si le texte est vide.
+    /// Pose des fichiers sur l'étagère ; renvoie les nouveaux (ni déjà là, ni au-delà de la limite).
+    pub fn shelf_add(&mut self, items: Vec<Map<String, Value>>) -> Vec<String> {
+        let mut new = Vec::new();
+        for f in items {
+            if self.shelf.len() < crate::shelf::MAX && !self.shelf.iter().any(|o| o.s("path") == f.s("path")) {
+                new.push(f.s("id").to_string());
+                self.shelf.push(f);
+            }
+        }
+        self.save_shelf();
+        new
+    }
+    pub fn shelf_remove(&mut self, ids: &[String]) {
+        self.shelf.retain(|f| !ids.iter().any(|i| i == f.s("id")));
+        self.save_shelf();
+    }
+    fn save_shelf(&self) {
+        self.save_key("shelf", &Value::Array(self.shelf.iter().cloned().map(Value::Object).collect()));
+    }
+
     pub fn add_todo(&mut self, text: &str) -> Option<String> {
         let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
         if text.is_empty() {
@@ -790,6 +813,21 @@ impl Model {
         self.reminders.extend(list(Some(Value::Array(vec![v]))));
         self.save("reminders");
         id
+    }
+    /// Modifie un rappel : texte, échéance, répétition. Il repart de zéro (ne sonne plus, anneau plein).
+    /// Faux s'il n'existe plus (supprimé entre-temps, par exemple sur un autre appareil).
+    pub fn update_reminder(&mut self, id: &str, text: &str, due: i64, repeat: &str) -> bool {
+        let Some(r) = self.reminders.iter_mut().find(|r| r.s("id") == id) else { return false };
+        r.insert("text".into(), json!(text));
+        r.insert("due".into(), json!(due));
+        r.insert("repeat".into(), json!(repeat));
+        r.insert("created".into(), json!(now_ms()));
+        r.insert("firedAt".into(), Value::Null);
+        r.insert("done".into(), json!(false));
+        r.remove("doneAt");
+        self.alerts.retain(|a| a.id != id);
+        self.save("reminders");
+        true
     }
     pub fn delete_reminder(&mut self, id: &str) {
         self.reminders.retain(|r| r.s("id") != id);
@@ -1021,6 +1059,21 @@ mod tests {
         assert!(m.pending().is_empty() && m.alerts.is_empty());
         assert_eq!(m.upcoming().len(), 1);
         assert_eq!(m.reminders[0].i("extra"), 1, "champ inconnu conservé");
+    }
+
+    #[test]
+    fn rappel_modifie() {
+        let mut m = model("rem3");
+        let now = now_ms();
+        m.reminders = list(Some(json!([{"id": "x", "text": "Appeler", "due": now - 5, "repeat": "none", "firedAt": null, "done": false, "extra": 1}])));
+        assert!(m.check(now));
+        let later = now + 3_600_000;
+        assert!(m.update_reminder("x", "Appeler Paul", later, "daily"));
+        assert!(m.pending().is_empty() && m.alerts.is_empty(), "ne sonne plus");
+        let r = &m.reminders[0];
+        assert_eq!((r.s("text"), r.i("due"), r.s("repeat"), r.i("extra")), ("Appeler Paul", later, "daily", 1));
+        assert_eq!(list(m.store.load("reminders"))[0].i("due"), later, "enregistré");
+        assert!(!m.update_reminder("absent", "a", later, "none"));
     }
 
     #[test]

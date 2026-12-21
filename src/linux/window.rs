@@ -398,12 +398,15 @@ fn drop_feed(n: News) {
     });
 }
 
-extern "C" fn on_drag_motion(w: Obj, ctx: Obj, _: c_int, _: c_int, time: u32, _: gpointer) -> gboolean {
+extern "C" fn on_drag_motion(w: Obj, ctx: Obj, x: c_int, y: c_int, time: u32, _: gpointer) -> gboolean {
     unsafe {
         let files = !gtk_drag_dest_find_target(w, ctx, null_mut()).is_null();
         gdk_drag_status(ctx, if files { GDK_ACTION_COPY } else { 0 }, time);
         if files && !DRAGGING.replace(true) {
             drop_feed(News::Dropping(true));
+        }
+        if files {
+            drop_feed(News::DragAt(x, y));
         }
     }
     1
@@ -426,7 +429,7 @@ extern "C" fn on_drag_drop(w: Obj, ctx: Obj, _: c_int, _: c_int, time: u32, _: g
     1
 }
 
-extern "C" fn on_drag_data(_: Obj, ctx: Obj, _: c_int, _: c_int, data: Obj, _: c_uint, time: u32, _: gpointer) {
+extern "C" fn on_drag_data(_: Obj, ctx: Obj, x: c_int, y: c_int, data: Obj, _: c_uint, time: u32, _: gpointer) {
     on_drag_leave(null_mut(), null_mut(), 0, null_mut());
     let mut list = Vec::new();
     unsafe {
@@ -446,13 +449,13 @@ extern "C" fn on_drag_data(_: Obj, ctx: Obj, _: c_int, _: c_int, data: Obj, _: c
         gtk_drag_finish(ctx, gb(!list.is_empty()), 0, time);
     }
     if !list.is_empty() {
-        drop_feed(News::Dropped);
-        DROP_FEED.with_borrow(|f| {
-            if let Some(feed) = f.clone() {
-                std::thread::spawn(move || feed.send(News::Files(crate::pc::read_files(&list))));
-            }
-        });
+        drop_feed(News::Dropped(list, (x, y)));
     }
+}
+
+/// Emporter des fichiers hors du dock : Windows seulement pour l'instant (voir `shelf::ON`).
+pub fn drag_out(_: isize, _: &[std::path::PathBuf], _: &mut dyn FnMut()) -> bool {
+    false
 }
 
 /// La fenêtre, vue du dock.
@@ -562,6 +565,9 @@ impl Host {
     pub fn owner(&self) -> isize {
         self.win as isize
     }
+
+    /// Bande qui reçoit un glisser quand le dock est caché : Windows seulement pour l'instant.
+    pub fn band(&self, _: Option<Px>) {}
 
     pub fn accept_drops(&self, feed: &Feed) {
         DROP_FEED.set(Some(feed.clone()));

@@ -10,9 +10,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Clés reprises de la version C++ ou d'un build de développement (seulement ce que cette version sait utiliser).
-const KEYS: [&str; 12] = [
+const KEYS: [&str; 13] = [
     "settings", "reminders", "todos", "timer", "notes", "convo", "found", "noteprops", "freeModels", "modes", "activeMode",
-    "noteFolders",
+    "noteFolders", "shelf",
 ];
 const KEEP_DAYS: usize = 7;
 

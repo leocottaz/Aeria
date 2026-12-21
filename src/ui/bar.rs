@@ -383,7 +383,7 @@ impl Ui {
         cv.border(r, 14.0, 1.0, self.t.stroke);
         // Les écrans ouverts depuis Aujourd'hui gardent son bouton allumé.
         let home = match self.tab {
-            Tab::Reminders | Tab::Todo | Tab::Music | Tab::Timer => Tab::Today,
+            Tab::Reminders | Tab::Todo | Tab::Music | Tab::Timer | Tab::Shelf => Tab::Today,
             t => t,
         };
         let items = [(Tab::Today, "sun"), (Tab::Notes, "note"), (Tab::Settings, "sliders")];

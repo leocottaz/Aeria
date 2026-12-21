@@ -30,17 +30,19 @@ impl Ui {
             let h1 = ui.reminders_card(cv, r.x, r.y, w);
             let h2 = ui.todos_card(cv, r.x, r.y + h1 + 10.0, w);
             let left = h1 + 10.0 + h2;
-            if two {
-                left.max(ui.timer_card(cv, r.x + w + 10.0, r.y, r.w - 10.0 - w))
-            } else {
-                left + 10.0 + ui.timer_card(cv, r.x, r.y + left + 10.0, w)
+            // Minuteur et étagère : à droite, ou en dessous.
+            let (x, y, w) = if two { (r.x + w + 10.0, r.y, r.w - 10.0 - w) } else { (r.x, r.y + left + 10.0, w) };
+            let mut h = ui.timer_card(cv, x, y, w);
+            if crate::shelf::ON {
+                h += 10.0 + ui.shelf_card(cv, x, y + h + 10.0, w);
             }
+            if two { left.max(h) } else { left + 10.0 + h }
         });
     }
 
     /// Cadre d'une carte : fond, titre, compteur.
     #[allow(clippy::too_many_arguments)]
-    fn card(&mut self, cv: &mut Canvas, tab: Tab, r: &Rect, icon: &'static str, title: &str, count: usize, lit: bool) {
+    pub(super) fn card(&mut self, cv: &mut Canvas, tab: Tab, r: &Rect, icon: &'static str, title: &str, count: usize, lit: bool) {
         let act = Act::Card(tab);
         let h = self.hover(&act);
         self.hit(cv, act, r, Cursor::Hand);
@@ -72,7 +74,7 @@ impl Ui {
         }
     }
 
-    fn more(&mut self, cv: &mut Canvas, tab: Tab, n: usize, x: f32, y: f32) {
+    pub(super) fn more(&mut self, cv: &mut Canvas, tab: Tab, n: usize, x: f32, y: f32) {
         let t = format!("+ {n} autre{}", if n > 1 { "s" } else { "" });
         let act = Act::Open(tab);
         let h = self.hover(&act);

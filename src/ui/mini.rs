@@ -153,7 +153,8 @@ impl Ui {
             return self.cmds.push(Cmd::OpenApp(app));
         }
         let shown = self.notice.as_ref().map(|n| n.tab).or(self.lyric().map(|_| Tab::Music));
-        self.open_tab(self.alert_tab().or(shown).unwrap_or(Tab::Timer));
+        let rest = if self.pill_timer().is_none() && self.pill_shelf() > 0 { Tab::Shelf } else { Tab::Timer };
+        self.open_tab(self.alert_tab().or(shown).unwrap_or(rest));
     }
 
     // -------------------------------------------------------------- mesures
@@ -162,6 +163,11 @@ impl Ui {
         let s = self.m.timer.state();
         (self.m.settings.timer_pill && matches!(s, TimerState::Running | TimerState::Paused))
             .then(|| (self.m.timer.card(self.wall).0, s == TimerState::Paused))
+    }
+
+    /// Nombre de fichiers en attente sur l'étagère.
+    fn pill_shelf(&self) -> usize {
+        if crate::shelf::ON { self.m.shelf.len() } else { 0 }
     }
 
     /// La notification passe devant les paroles.
@@ -174,7 +180,7 @@ impl Ui {
 
     /// Le mini-dock a-t-il quelque chose à montrer ?
     pub fn wants_mini(&self) -> bool {
-        self.notice.is_some() || self.m.alert_count() > 0 || self.pill_timer().is_some() || self.lyric().is_some()
+        self.notice.is_some() || self.m.alert_count() > 0 || self.pill_timer().is_some() || self.pill_shelf() > 0 || self.lyric().is_some()
     }
 
     /// Taille du mini-dock.
@@ -198,6 +204,12 @@ impl Ui {
             let zeros: String = t.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect();
             28.0 + cv.width(&zeros, &PILL_TIME)
         });
+        // Fichiers de l'étagère, après le minuteur.
+        let files = match self.pill_shelf() {
+            0 => 0.0,
+            n => 28.0 + cv.width(&n.to_string(), &PILL_TIME),
+        };
+        let time = time + files + if time > 0.0 && files > 0.0 { 10.0 } else { 0.0 };
         self.mini_w = if let Some(l) = self.pill_line() {
             let before = if chip > 0.0 { chip + 8.0 } else { 0.0 } + if time > 0.0 { time + 10.0 } else { 0.0 };
             // Par pas de 8 : la fenêtre change moins souvent de taille.
@@ -250,6 +262,11 @@ impl Ui {
             cv.icon("timer", &Rect::new(x + 4.0, r.cy() - 7.5, 15.0, 15.0), ic, 2.0, false);
             let w = cv.text(&t, &PILL_TIME, x + 24.0, r.cy() - 6.75, 200.0, c);
             x += 38.0 + w;
+        }
+        let files = self.pill_shelf();
+        if files > 0 {
+            cv.icon("inbox", &Rect::new(x + 4.0, r.cy() - 7.5, 15.0, 15.0), self.t.accent, 2.0, false);
+            x += 38.0 + cv.text(&files.to_string(), &PILL_TIME, x + 24.0, r.cy() - 6.75, 60.0, self.t.fg);
         }
         let line = self.pill_line();
         if line.as_ref() != self.pill.line.as_ref().map(|l| &l.0) {

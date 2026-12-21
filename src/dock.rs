@@ -9,6 +9,7 @@ use crate::feed::{Feed, News};
 use crate::gfx::{Canvas, Px, Surface};
 use crate::lyrics::Finder;
 use crate::media::Player;
+use crate::model::Rec;
 use crate::pc;
 use crate::platform;
 use crate::screen;
@@ -118,6 +119,12 @@ pub struct Dock {
     frame: Frame,
     anim: Option<Anim>,
     drag: Option<Drag>,
+    /// endroit où le bouton gauche a été enfoncé
+    press: Option<(i32, i32)>,
+    /// bande de réception posée au bord haut
+    band: bool,
+    /// dernière image dessinée pendant qu'un fichier quitte le dock
+    out_frame: f64,
     fine_timer: bool,
     progress_start: f64,
     outside_since: Option<f64>,
@@ -163,6 +170,9 @@ impl Dock {
             frame: Frame { cx: 0.0, top: 0.0, w: 1.0, h: 1.0 },
             anim: None,
             drag: None,
+            press: None,
+            band: false,
+            out_frame: 0.0,
             fine_timer: false,
             progress_start: 0.0,
             outside_since: None,
@@ -377,15 +387,23 @@ impl Dock {
                 News::Claude(found, version) => self.ui.chat_news(now, |c, _| c.claude_found(found, version)),
                 News::Files(list) => self.ui.add_files(now, list),
                 News::Dropping(on) => {
-                    self.ui.dropping = on;
+                    self.ui.set_dropping(on, now);
                     if on && self.ui.state != State::Panel {
                         self.open_panel();
                     }
                 }
-                News::Dropped => {
-                    self.ui.open_tab(Tab::Chat);
+                News::DragAt(x, y) => self.ui.mouse_move(x as f32 / self.scale, y as f32 / self.scale),
+                News::Dropped(list, (x, y)) => {
+                    let ask = self.ui.drop_asks((x as f32 / self.scale, y as f32 / self.scale));
+                    self.ui.open_tab(if ask { Tab::Chat } else { Tab::Shelf });
                     self.open_panel();
+                    // Lire les fichiers peut prendre un moment : pas sur le fil de la fenêtre.
+                    let feed = self.feed.clone();
+                    std::thread::spawn(move || {
+                        feed.send(if ask { News::Files(pc::read_files(&list)) } else { News::Kept(crate::shelf::read(&list)) });
+                    });
                 }
+                News::Kept(items) => self.ui.kept(items, now),
                 News::Picked(path) => self.ui.picked(now, path),
                 News::AppStarted(app) => self.ui.app_started(now, &app),
                 News::Voice(m) => self.ui.voice_news(now, m),
@@ -480,6 +498,7 @@ impl Dock {
                     let player = self.player.clone();
                     pc::run_steps(steps, self.ui.music_playing(), move |d| player.send(d));
                 }
+                Cmd::DragOut(ids) => self.drag_out(ids),
                 Cmd::Attach => pc::pick_files(&self.feed, self.host.owner()),
                 Cmd::Pick => pc::pick(&self.feed, self.host.owner()),
                 Cmd::SyncJoin { email, password, new } => crate::relay::join(&self.feed, crate::relay::HOST.into(), email, password, new),
@@ -565,6 +584,65 @@ impl Dock {
         self.ui.next = 0.0;
     }
 
+    // -------------------------------------------------------------- étagère
+
+    /// Des fichiers de l'étagère partent avec la souris ; rend la main quand ils sont déposés (ou pas).
+    fn drag_out(&mut self, ids: Vec<String>) {
+        let (mut found, mut paths) = (Vec::new(), Vec::new());
+        for f in self.ui.m.shelf.iter().filter(|f| ids.iter().any(|i| i == f.s("id"))) {
+            let path = std::path::PathBuf::from(f.s("path"));
+            if path.exists() {
+                found.push(f.s("id").to_string());
+                paths.push(path);
+            }
+        }
+        if paths.is_empty() {
+            return self.ui.shelf_missing();
+        }
+        let dropped = crate::window::drag_out(self.host.owner(), &paths, &mut || self.drag_tick());
+        let now = self.now();
+        self.outside_since = None;
+        self.ui.mouse_leave();
+        self.ui.dragged_out(&found, dropped, now);
+    }
+
+    /// Pendant ce temps, la boucle du dock est arrêtée : il se range dès que la souris l'a quitté, pour ne pas
+    /// cacher l'endroit où déposer.
+    fn drag_tick(&mut self) {
+        let (now, p) = (self.now(), self.host.mouse());
+        if self.ui.state.open() && !self.ui.pinned {
+            if self.visible(self.ui.state).contains(p.0, p.1, self.px(12.0) as i32) {
+                self.outside_since = None;
+            } else if now - *self.outside_since.get_or_insert(now) >= 120.0 {
+                self.set_state(self.rest_state(), false);
+            }
+        }
+        let shown = self.ui.state != State::Hidden || self.anim.is_some();
+        if shown && (self.anim.is_some() || now >= self.ui.next) && now >= self.out_frame + 15.0 {
+            self.out_frame = now;
+            self.step(now);
+            if self.ui.state != State::Hidden || self.anim.is_some() {
+                self.render();
+            }
+        }
+    }
+
+    /// Un fichier peut-être tenu à la souris monte vers le bord haut : une bande l'y attend, le dock étant caché.
+    /// Un glisser parti du haut de l'écran (onglet, barre de titre) n'est pas un fichier.
+    fn place_band(&mut self, p: (i32, i32), near: bool) {
+        let from = self.screen.top + self.px(48.0) as i32;
+        let held = self.press.is_some_and(|s| s.1 > from);
+        let want = crate::shelf::ON && held && near && p.1 < from && !self.ui.state.open();
+        if want == self.band {
+            return;
+        }
+        self.band = want;
+        let half = self.px(self.ui.m.settings.width) as i32 / 2;
+        let (cx, top) = (self.center_x(self.ui.m.settings.width) as i32, self.screen.top);
+        let r = Px { left: cx - half, top, right: cx + half, bottom: top + self.px(8.0) as i32 };
+        self.host.band(want.then_some(r));
+    }
+
     // -------------------------------------------------------------- souris
 
     /// Toutes les 30 ms : bord haut de l'écran, survol, repli automatique.
@@ -593,6 +671,11 @@ impl Dock {
         let half = self.px(cfg.width) as i32 / 2;
         let fullscreen = self.fullscreen_app();
         let pressed = self.host.pressed(false);
+        self.press = if pressed { self.press.or(Some(p)) } else { None };
+        let near = (cx - half..=cx + half).contains(&p.0)
+            && (!fullscreen || cfg.fullscreen_reveal)
+            && !self.host.any_monitor_at(p.0, m.top - 1);
+        self.place_band(p, near);
         // Un vrai bord : pas d'autre écran juste au-dessus (sinon la souris ne fait que passer).
         let at_top = (m.top - 2..=m.top + 1).contains(&p.1)
             && (cx - half..=cx + half).contains(&p.0)

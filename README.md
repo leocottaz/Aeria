@@ -163,7 +163,8 @@ confirmation la première fois). Toutes les APK doivent être signées par la m�
 | `src/when.rs` | dates et durées en français (« demain à 14h », « 1h20 ») |
 | `src/platform.rs` | presse-papiers, son, icône, lancement au démarrage |
 | `src/engine.rs`, `src/chat/`, `src/ui/chat.rs` | conversation : moteurs, outils, affichage |
-| `src/modes.rs`, `src/drop.rs` | Modes ; fichiers glissés-déposés |
+| `src/modes.rs` | Modes |
+| `src/shelf.rs`, `src/ui/shelf.rs`, `src/drop.rs` | étagère à fichiers ; glisser-déposer vers le dock et hors du dock |
 | `src/voice.rs`, `src/ui/listen.rs`, `native/whisper_shim.cpp` | micro, mot de réveil, Whisper ; page Voix et pilule |
 | `src/updater.rs`, `src/ui/update.rs` | Releases GitHub, téléchargement vérifié, bannière et nouveautés |
 | `src/sync.rs`, `src/relay.rs` | synchro : règles et chiffrement ; client du serveur relais |

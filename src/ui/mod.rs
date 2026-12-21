@@ -17,6 +17,7 @@ mod music;
 mod notes;
 mod reminders;
 mod settings;
+mod shelf;
 mod tasks;
 mod timer;
 mod today;
@@ -71,11 +72,12 @@ pub enum Tab {
     Timer,
     Settings,
     Chat,
+    Shelf,
 }
 
 /// Les sept premiers répondent à Ctrl+1…7.
-const TABS: [Tab; 8] =
-    [Tab::Today, Tab::Reminders, Tab::Todo, Tab::Music, Tab::Notes, Tab::Timer, Tab::Settings, Tab::Chat];
+const TABS: [Tab; 9] =
+    [Tab::Today, Tab::Reminders, Tab::Todo, Tab::Music, Tab::Notes, Tab::Timer, Tab::Settings, Tab::Chat, Tab::Shelf];
 
 /// Tout ce qu'on peut survoler ou cliquer.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -99,6 +101,11 @@ pub enum Act {
     VoiceDownload,
     VoiceDelete,
     PillClose,
+    /// fichier de l'étagère : cliqué il s'ouvre, glissé il part ; l'en retirer ; tous ; vider
+    ShelfItem(String),
+    ShelfDel(String),
+    ShelfAll,
+    ShelfClear,
     Back,
     Open(Tab),
     Focus(usize),
@@ -124,6 +131,9 @@ pub enum Act {
     TimerGo,
     PillOption,
     RemDel(String),
+    /// charge un rappel dans la saisie pour le modifier ; l'abandonner
+    RemEdit(String),
+    RemCancel,
     ClearRems,
     RemAdd,
     /// heure toute faite de la saisie d'un rappel
@@ -287,6 +297,8 @@ pub enum Cmd {
     Pick,
     /// choisir des fichiers à joindre
     Attach,
+    /// emporter ces fichiers de l'étagère avec la souris
+    DragOut(Vec<String>),
     /// créer un compte de synchro (`new`) ou s'y connecter
     SyncJoin { email: String, password: String, new: bool },
     /// lien de jumelage d'un nouvel appareil
@@ -466,6 +478,7 @@ enum Out {
     RemClear,
     Note,
     Folder,
+    Shelf,
 }
 
 /// Saisie d'un rappel.
@@ -478,6 +491,8 @@ struct Draft {
     manual: bool,
     chip: Option<usize>,
     repeat: usize,
+    /// rappel en cours de modification : id et texte d'origine
+    editing: Option<(String, String)>,
 }
 
 pub struct Ui {
@@ -551,6 +566,7 @@ pub struct Ui {
     aeria_h: f32,
     /// des fichiers survolent le dock
     pub dropping: bool,
+    shelf: shelf::Shelf,
     pub voice: listen::VoiceView,
     pub vpill: listen::Pill,
     pub update: update::UpdateView,
@@ -637,6 +653,7 @@ impl Ui {
             stick: true,
             aeria_h: 400.0,
             dropping: false,
+            shelf: shelf::Shelf::default(),
             voice: listen::VoiceView::default(),
             vpill: listen::Pill::default(),
             update: update::UpdateView::default(),
@@ -813,6 +830,7 @@ impl Ui {
         if self.grab.is_some() {
             self.note_grab_move();
         }
+        self.shelf_pull();
         if self.selecting {
             match self.focus {
                 _ if self.slide.is_some() => self.slide_to(x),
@@ -854,6 +872,10 @@ impl Ui {
                 self.selecting = true;
                 self.slide_to(self.mouse.0);
             }
+            Some((Act::ShelfItem(_) | Act::ShelfAll, _)) => {
+                self.set_focus(None);
+                self.shelf_down();
+            }
             Some((Act::TodoText(id), _)) if double => self.edit_todo(id),
             Some((Act::NoteOpen(id), card)) if !double && self.note.is_none() => {
                 self.set_focus(None);
@@ -865,6 +887,7 @@ impl Ui {
         }
     }
     pub fn mouse_up(&mut self) {
+        self.shelf_up();
         self.selecting = false;
         self.slide_end();
         if self.note_drop() {
@@ -964,6 +987,7 @@ impl Ui {
                 self.focus = None;
             }
             (Key::Escape, _) if self.note_escape() => {}
+            (Key::Escape, _) if self.tab == Tab::Reminders && self.draft.editing.is_some() => self.cancel_reminder_edit(),
             (Key::Escape, _) => self.cmds.push(Cmd::Hide),
             (Key::Digit(n), _) if (1..=7).contains(&n) => self.open_tab(TABS[n - 1]),
             (k, Some(NOTE)) => self.note_key(k, shift),
@@ -1061,6 +1085,7 @@ impl Ui {
             Act::Nav(t) if self.state == State::Panel && self.tab == t => self.cmds.push(Cmd::Bar),
             Act::Nav(t) | Act::Open(t) | Act::Card(t) => self.open_tab(t),
             Act::Back => self.open_tab(Tab::Today),
+            Act::ShelfItem(_) | Act::ShelfDel(_) | Act::ShelfAll | Act::ShelfClear => self.shelf_click(a),
             Act::Pin => self.cmds.push(Cmd::Pin(!self.pinned)),
             Act::Pill => self.pill_click(),
             Act::Mic(f) => self.mic(f),
@@ -1085,6 +1110,8 @@ impl Ui {
                 }
             }
             Act::RemAdd => self.submit_reminder(),
+            Act::RemEdit(id) => self.edit_reminder(&id),
+            Act::RemCancel => self.cancel_reminder_edit(),
             Act::Chip(i) => self.chip_time(i),
             Act::Calendar => self.open_calendar(),
             Act::Month(d) => self.month(d),
@@ -1189,6 +1216,7 @@ impl Ui {
                 Out::RemDelete => self.m.delete_reminder(id),
                 Out::RemSnooze => self.m.snooze(id, 10),
                 Out::Note => self.m.delete_note(id),
+                Out::Shelf => self.m.shelf_remove(std::slice::from_ref(id)),
                 Out::Folder => {
                     self.m.delete_folder(id);
                     if self.folder.as_ref() == Some(id) {
@@ -1236,6 +1264,7 @@ impl Ui {
         }
         if !s.open() {
             self.settle(true);
+            self.shelf_up();
             self.set_focus(None);
             self.popup = None;
             self.pressed = None;
@@ -1320,7 +1349,11 @@ impl Ui {
         self.phone_overlay(cv);
         self.draw_popup(cv);
         self.draw_toast(cv);
-        self.drop_hint(cv);
+        if crate::shelf::ON {
+            self.drop_zones(cv);
+        } else {
+            self.drop_hint(cv);
+        }
         cv.restore();
         self.update_hover();
     }
@@ -1381,6 +1414,7 @@ impl Ui {
                 Tab::Settings => self.settings(cv, &area),
                 Tab::Music => self.music(cv, &area),
                 Tab::Chat => self.chat_view(cv, &area),
+                Tab::Shelf => self.shelf_view(cv, &area),
             }
             if !active || !open {
                 self.hits.truncate(keep);

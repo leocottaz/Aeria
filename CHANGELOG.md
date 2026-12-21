@@ -11,6 +11,8 @@ Les versions 1.4.0 et précédentes (version C++) : voir les
 ## 2.1.0
 **Nouveautés :**
 - Réglages › Appareils montre les appareils connectés à ton compte et permet d'en retirer un (téléphone perdu, ancien PC).
+- Nouvelle étagère (Windows) : glisse des fichiers en haut de l'écran, ils restent dans le dock, puis glisse-les où tu veux. Les originaux ne bougent pas.
+- Un rappel se modifie : le crayon recharge son texte, sa date et sa répétition dans la saisie, puis « Enregistrer ».
 
 **Ajustements :**
 - Désactiver la synchro retire aussi ce PC de ton compte : il faut se reconnecter pour y avoir de nouveau accès.

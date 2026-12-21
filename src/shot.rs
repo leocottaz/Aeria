@@ -79,6 +79,11 @@ pub fn run(dir: &str) {
         ("np-look", State::Panel, Tab::Settings, vec![Act::Page(1)]),
         ("np-mini", State::Mini, Tab::Today, vec![]),
         ("np-note", State::Mini, Tab::Today, vec![]),
+        ("shelf", State::Panel, Tab::Shelf, vec![]),
+        ("shelf-today", State::Panel, Tab::Today, vec![]),
+        ("shelf-drop", State::Panel, Tab::Today, vec![]),
+        ("shelf-mini", State::Mini, Tab::Today, vec![]),
+        ("shelf-empty", State::Panel, Tab::Shelf, vec![]),
     ];
     let silent = ("music-none", State::Panel, Tab::Music, vec![]);
     for (name, state, tab, acts) in shots.into_iter().chain([silent]).chain(playing) {
@@ -121,6 +126,13 @@ pub fn run(dir: &str) {
                 ui.set_state(State::Mini, now);
                 ui.got_note(appnotifs::demo_note(), now);
             }
+            "shelf" => ui.shelf_demo(),
+            "shelf-drop" => {
+                ui.set_state(state, now);
+                ui.set_dropping(true, now);
+            }
+            "shelf-mini" => ui.set_dropping(false, now),
+            "shelf-empty" => ui.m.shelf.clear(),
             _ => {}
         }
         ui.measure_mini(&mut cv);
