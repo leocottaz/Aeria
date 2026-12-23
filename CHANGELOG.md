@@ -14,6 +14,7 @@ Les versions 1.4.0 et précédentes (version C++) : voir les
 - Nouvelle étagère (Windows) : glisse des fichiers en haut de l'écran, ils restent dans le dock, puis glisse-les où tu veux. Les originaux ne bougent pas.
 - Un rappel se modifie : le crayon recharge son texte, sa date et sa répétition dans la saisie, puis « Enregistrer ».
 - Envoyer un fichier au téléphone : glisse-le sur Aeria et dépose-le sur « Envoyer au téléphone » (synchro activée, 100 Mo au plus). Il passe chiffré par le serveur et arrive dans Téléchargements/Aeria ; l'appli Android doit être à jour.
+- Et dans l'autre sens : sur le téléphone, « Partager » puis « Envoyer au PC ». Le fichier arrive dans Téléchargements/Aeria, et sur l'étagère sous Windows.
 
 **Ajustements :**
 - Désactiver la synchro retire aussi ce PC de ton compte : il faut se reconnecter pour y avoir de nouveau accès.

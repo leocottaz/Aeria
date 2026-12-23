@@ -358,6 +358,8 @@ pub struct Model {
     pub phone_chat: Vec<Map<String, Value>>,
     /// fichiers envoyés, que le téléphone n'a pas encore pris (synchronisée)
     pub phone_files: Vec<Map<String, Value>>,
+    /// fichiers partagés sur le téléphone, à prendre (synchronisée)
+    pub pc_files: Vec<Map<String, Value>>,
     /// change à chaque modification des notes ou des dossiers
     pub notes_rev: u64,
     /// registre de la synchro avec les autres appareils ; `None` tant qu'elle n'est pas activée
@@ -392,6 +394,7 @@ impl Model {
             shelf: list(store.load("shelf")),
             phone_chat: list(store.load("phoneChat")),
             phone_files: list(store.load("phoneFiles")),
+            pc_files: list(store.load("pcFiles")),
             notes_rev: 0,
             ledger: RefCell::new(match store.load("sync") {
                 v @ Some(Value::Object(_)) => Some(Ledger::read(v)),
@@ -435,6 +438,7 @@ impl Model {
             "modes" => objects(&self.modes),
             "phoneChat" => objects(&self.phone_chat),
             "phoneFiles" => objects(&self.phone_files),
+            "pcFiles" => objects(&self.pc_files),
             "activeMode" => self.active.as_ref().map_or(Value::Null, |(id, t)| json!({"id": id, "since": t})),
             _ => Value::Object(self.raw_settings.clone()),
         }
@@ -538,6 +542,7 @@ impl Model {
                     "modes" => sync::apply_list(&mut self.modes, c),
                     "phoneChat" => sync::apply_list(&mut self.phone_chat, c),
                     "phoneFiles" => sync::apply_list(&mut self.phone_files, c),
+                    "pcFiles" => sync::apply_list(&mut self.pc_files, c),
                     "settings" => sync::apply_setting(&mut self.raw_settings, c),
                     _ => continue,
                 }
@@ -577,6 +582,12 @@ impl Model {
         self.phone_files.retain(|f| f.i("created") > old);
         self.phone_files.push(f);
         self.save("phoneFiles");
+    }
+
+    /// Fichier du téléphone rangé ici (ou perdu) : plus aucun appareil n'a à le prendre.
+    pub fn pc_file_done(&mut self, id: &str) {
+        self.pc_files.retain(|f| f.s("id") != id);
+        self.save("pcFiles");
     }
 
     pub fn save_modes(&self) {

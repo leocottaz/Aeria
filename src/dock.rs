@@ -109,6 +109,8 @@ pub struct Dock {
     engine: Engine,
     /// fils de la synchro, quand elle est activée
     relay: Option<crate::relay::Relay>,
+    /// fichiers du téléphone en train d'arriver (identifiants)
+    getting: Vec<String>,
     /// questions du téléphone, répondues par Claude Code
     remote: crate::remote::Remote,
     monitor: isize,
@@ -157,6 +159,7 @@ impl Dock {
             app_tick: false,
             engine: Engine::new(feed.clone(), ui.m.keys_dir()),
             relay: None,
+            getting: Vec::new(),
             remote: Default::default(),
             feed,
             news,
@@ -550,6 +553,18 @@ impl Dock {
         self.relay = Some(r);
     }
 
+    /// Va chercher les fichiers partagés sur le téléphone, sauf ceux qui arrivent déjà.
+    fn get_files(&mut self) {
+        let new: Vec<_> = self.ui.m.pc_files.iter().filter(|f| !self.getting.iter().any(|g| g == f.s("id"))).cloned().collect();
+        if new.is_empty() {
+            return;
+        }
+        let Some(a) = crate::relay::Account::load(self.ui.m.keys_dir()) else { return };
+        let Some(dir) = platform::downloads() else { return eprintln!("Dossier Téléchargements introuvable") };
+        self.getting.extend(new.iter().map(|f| f.s("id").to_string()));
+        crate::relay::get_files(&self.feed, a, dir.join("Aeria"), new);
+    }
+
     fn sync_news(&mut self, e: crate::relay::Event) {
         use crate::relay::Event;
         let now = self.now();
@@ -562,11 +577,13 @@ impl Dock {
                 if self.ui.m.absorb(&c, last) {
                     self.ui.synced();
                 }
+                self.get_files();
             }
             Event::Online(on) => {
                 s.online = Some(on);
                 if on {
                     s.devices_at = 0.0;
+                    self.get_files();
                 }
             }
             Event::Refused => {
@@ -595,6 +612,18 @@ impl Dock {
             Event::Removed(r) => s.removed(r),
             Event::Sending(name, pct) => self.ui.phone_sending(&name, pct, now),
             Event::FileSent(r) => self.ui.phone_sent(r, now),
+            Event::FileGot(id, r) => {
+                self.getting.retain(|g| *g != id);
+                if let Some(path) = self.ui.phone_got(&id, r, now) {
+                    // L'original est dans Téléchargements ; l'étagère le garde à portée de main.
+                    if crate::shelf::ON {
+                        let kept = crate::shelf::read(&[path]);
+                        self.ui.m.shelf_add(kept);
+                        self.refresh_mini();
+                    }
+                }
+            }
+            Event::FileLater(id) => self.getting.retain(|g| *g != id),
         }
         self.ui.next = 0.0;
     }

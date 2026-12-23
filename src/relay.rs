@@ -147,6 +147,10 @@ pub enum Event {
     Sending(String, u8),
     /// fichier déposé sur le serveur (à annoncer au téléphone), ou pourquoi il ne l'est pas
     FileSent(Result<Map<String, Value>, String>),
+    /// fichier du téléphone (son identifiant) : où il est rangé, ou pourquoi il est perdu
+    FileGot(String, Result<PathBuf, String>),
+    /// ce fichier du téléphone n'a pas pu être pris pour l'instant ; il reste sur le serveur
+    FileLater(String),
 }
 
 enum Fail {
@@ -331,6 +335,132 @@ fn send_file(
     Ok(v.as_object().cloned().unwrap_or_default())
 }
 
+/// Récupère les fichiers partagés sur le téléphone (annonces de la liste `pcFiles`) et les range dans `dir`. Fil de fond.
+pub fn get_files(feed: &Feed, a: Account, dir: PathBuf, items: Vec<Map<String, Value>>) {
+    let feed = feed.clone();
+    std::thread::spawn(move || {
+        for f in items {
+            let id = f.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
+            let mut pauses = [5, 30, 120].into_iter();
+            let e = loop {
+                let get = &mut |path: &str| {
+                    let r = http::get(&a.host, path, &format!("Authorization: Bearer {}", a.token), 120_000).map_err(|e| Get::Later(e.to_string()))?;
+                    match r.status {
+                        200 => Ok(r.body),
+                        404 => Err(Get::Lost("il n'est plus sur le serveur".into())),
+                        s => Err(Get::Later(format!("erreur {s}"))),
+                    }
+                };
+                match get_file(&a, &f, &dir, get) {
+                    Ok(p) => break Event::FileGot(id.clone(), Ok(p)),
+                    Err(Get::Lost(e)) => break Event::FileGot(id.clone(), Err(e)),
+                    Err(Get::Later(e)) => {
+                        eprintln!("Fichier du téléphone en attente : {e}");
+                        match pauses.next() {
+                            Some(s) => std::thread::sleep(Duration::from_secs(s)),
+                            None => break Event::FileLater(id.clone()),
+                        }
+                    }
+                }
+            };
+            let done = matches!(e, Event::FileGot(..));
+            feed.send(News::Sync(e));
+            if done && valid_file_id(&id) {
+                let _ = call(&a.host, &a.token, "DELETE", &format!("/v1/files/{id}"), &Value::Null);
+            }
+        }
+    });
+}
+
+/// Pourquoi un fichier n'est pas là : perdu pour de bon, ou à redemander plus tard.
+#[derive(Debug)]
+enum Get {
+    Lost(String),
+    Later(String),
+}
+
+/// Il repart dans une adresse : de l'hexadécimal seulement.
+fn valid_file_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Nom utilisable sous Windows comme sous Linux, sans chemin.
+fn safe_name(name: &str) -> String {
+    let last = name.rsplit(['/', '\\']).next().unwrap_or("");
+    let n: String = last.chars().map(|c| if c.is_control() || "<>:\"|?*".contains(c) { '_' } else { c }).collect();
+    let n = n.trim().trim_end_matches(['.', ' ']);
+    // 255 octets au plus sous Linux : on garde la fin, donc l'extension.
+    let mut from = n.len().saturating_sub(180);
+    while !n.is_char_boundary(from) {
+        from += 1;
+    }
+    let n = &n[from..];
+    let stem = n.split('.').next().unwrap_or("").trim().to_uppercase();
+    let port = |p: &str| stem.strip_prefix(p).is_some_and(|d| d.chars().count() == 1 && d.chars().all(|c| "123456789¹²³".contains(c)));
+    match n {
+        "" => "fichier".into(),
+        _ if ["CON", "PRN", "AUX", "NUL"].contains(&stem.as_str()) || port("COM") || port("LPT") => format!("_{n}"),
+        _ => n.into(),
+    }
+}
+
+/// Crée un fichier de ce nom, ou « nom (2).ext »… s'il est pris : rien n'est jamais remplacé.
+fn create_new(dir: &Path, name: &str) -> std::io::Result<(PathBuf, std::fs::File)> {
+    let (stem, ext) = match name.rfind('.') {
+        Some(i) if i > 0 => name.split_at(i),
+        _ => (name, ""),
+    };
+    let mut n = 1;
+    loop {
+        let p = dir.join(if n == 1 { name.to_string() } else { format!("{stem} ({n}){ext}") });
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&p) {
+            Ok(f) => return Ok((p, f)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 1000 => n += 1,
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// `get` rend le contenu d'une adresse du serveur. Le fichier n'apparaît sous son nom que complet.
+fn get_file(a: &Account, f: &Map<String, Value>, dir: &Path, get: &mut dyn FnMut(&str) -> Result<Vec<u8>, Get>) -> Result<PathBuf, Get> {
+    use std::io::Write;
+    let s = |k: &str| f.get(k).and_then(Value::as_str).unwrap_or_default();
+    let n = |k: &str| f.get(k).and_then(Value::as_u64).unwrap_or(0);
+    let (id, parts) = (s("id"), n("parts"));
+    if !valid_file_id(id) || !(1..=64).contains(&parts) {
+        return Err(Get::Lost("annonce illisible".into()));
+    }
+    let disk = |e: std::io::Error| Get::Later(format!("écriture impossible : {e}"));
+    std::fs::create_dir_all(dir).map_err(disk)?;
+    let tmp = dir.join(format!("{id}.part"));
+    let r = (|| {
+        let mut out = std::fs::File::create(&tmp).map_err(disk)?;
+        let mut size = 0;
+        for i in 0..parts as usize {
+            let raw = get(&format!("/v1/files/{id}/{i}"))?;
+            let plain = sync::open_raw(&a.key, &part_aad(&a.space, id, i), &raw).ok_or_else(|| Get::Lost("contenu illisible".into()))?;
+            size += plain.len() as u64;
+            out.write_all(&plain).map_err(disk)?;
+        }
+        if size != n("size") {
+            return Err(Get::Lost("fichier incomplet".into()));
+        }
+        drop(out);
+        // La place est réservée (sans rien remplacer), puis le fichier complet la prend.
+        let (path, place) = create_new(dir, &safe_name(s("name"))).map_err(disk)?;
+        drop(place);
+        std::fs::rename(&tmp, &path).map_err(|e| {
+            let _ = std::fs::remove_file(&path);
+            disk(e)
+        })?;
+        Ok(path)
+    })();
+    if r.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    r
+}
+
 /// Fils d'envoi et de réception ; s'arrêtent quand on lâche la valeur.
 pub struct Relay {
     tx: Sender<Vec<Change>>,
@@ -511,6 +641,37 @@ mod tests {
         std::fs::write(&path, "").unwrap();
         assert_eq!(send_file(&a, &path, &mut |_, _| {}, &mut |_, _| Ok(())).unwrap()["parts"], 1);
         assert!(send_file(&a, &dir, &mut |_, _| {}, &mut |_, _| panic!()).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fichier_recu_du_telephone() {
+        let a = Account { host: "h".into(), space: "s1".into(), token: "t".into(), key: [7; 32], dev: "pc".into(), email: String::new() };
+        let dir = std::env::temp_dir().join(format!("aeria-recu-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let f = |name: &str, size: u64| json!({"id": "ab12", "name": name, "size": size, "parts": 2}).as_object().cloned().unwrap();
+        let mut serve = |path: &str| {
+            let n: usize = path.strip_prefix("/v1/files/ab12/").unwrap().parse().unwrap();
+            Ok(sync::seal_raw(&[7; 32], &part_aad("s1", "ab12", n), [&b"bon"[..], b"jour"][n]))
+        };
+        // Le chemin annoncé est ignoré, et un fichier du même nom n'est pas remplacé.
+        let one = get_file(&a, &f("../../Été.txt", 7), &dir, &mut serve).unwrap();
+        let two = get_file(&a, &f("Été.txt", 7), &dir, &mut serve).unwrap();
+        assert_eq!((one, two), (dir.join("Été.txt"), dir.join("Été (2).txt")));
+        assert_eq!(std::fs::read(dir.join("Été (2).txt")).unwrap(), b"bonjour");
+
+        // Tronqué, falsifié ou coupé : rien ne reste sur le disque.
+        assert!(matches!(get_file(&a, &f("x", 9), &dir, &mut serve), Err(Get::Lost(_))));
+        assert!(matches!(get_file(&a, &f("x", 7), &dir, &mut |_| Ok(vec![0; 60])), Err(Get::Lost(_))));
+        assert!(matches!(get_file(&a, &f("x", 7), &dir, &mut |_| Err(Get::Later("coupure".into()))), Err(Get::Later(_))));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        let mut bad = f("x", 7);
+        bad.insert("id".into(), "../x".into());
+        assert!(matches!(get_file(&a, &bad, &dir, &mut |_| panic!()), Err(Get::Lost(_))));
+
+        let names = ["C:\\a\\b?.txt", "..", "con.txt", "COM1", "Command.txt", "a. "].map(safe_name);
+        assert_eq!(names, ["b_.txt", "fichier", "_con.txt", "_COM1", "Command.txt", "a"]);
+        assert!(safe_name(&("é".repeat(300) + ".pdf")).ends_with(".pdf"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

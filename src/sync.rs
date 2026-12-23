@@ -15,7 +15,8 @@ use std::collections::BTreeMap;
 /// Listes synchronisées (clé du store) ; chaque élément a un champ `id`.
 /// `phoneChat` : questions posées sur le téléphone et réponses du PC (voir `remote`).
 /// `phoneFiles` : fichiers déposés sur le relais, que le téléphone vient chercher puis retire de la liste.
-pub const LISTS: [&str; 7] = ["todos", "reminders", "notes", "noteFolders", "modes", "phoneChat", "phoneFiles"];
+/// `pcFiles` : l'inverse, fichiers partagés sur le téléphone, que le premier PC vient chercher.
+pub const LISTS: [&str; 8] = ["todos", "reminders", "notes", "noteFolders", "modes", "phoneChat", "phoneFiles", "pcFiles"];
 /// Réglages communs à tous les appareils ; les autres (largeur, position…) restent propres à chacun.
 pub const SETTINGS: [&str; 3] = ["theme", "accent", "customInstr"];
 /// Changements par envoi au plus.
@@ -217,14 +218,18 @@ pub fn seal_raw(key: &[u8; 32], aad: &str, plain: &[u8]) -> Vec<u8> {
 
 /// Déchiffre un envoi ; `None` s'il a été modifié ou vient d'une autre clé.
 pub fn open(key: &[u8; 32], space: &str, blob: &str) -> Option<Vec<u8>> {
+    open_raw(key, space, &unb64(blob)?)
+}
+
+/// Comme `open`, sans le base64 (morceaux de fichier).
+pub fn open_raw(key: &[u8; 32], aad: &str, raw: &[u8]) -> Option<Vec<u8>> {
     use chacha20poly1305::aead::{Aead, KeyInit, Payload};
-    let raw = unb64(blob)?;
     if raw.len() < 12 + 16 {
         return None;
     }
     let (nonce, msg) = raw.split_at(12);
     let c = chacha20poly1305::ChaCha20Poly1305::new(key.into());
-    c.decrypt(nonce.into(), Payload { msg, aad: space.as_bytes() }).ok()
+    c.decrypt(nonce.into(), Payload { msg, aad: aad.as_bytes() }).ok()
 }
 
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";

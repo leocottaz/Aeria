@@ -112,6 +112,24 @@ impl Ui {
         self.next = now;
     }
 
+    /// Fichier partagé sur le téléphone, arrivé dans Téléchargements (son chemin est rendu) ou perdu.
+    pub fn phone_got(&mut self, id: &str, r: Result<std::path::PathBuf, String>, now: f64) -> Option<std::path::PathBuf> {
+        self.now = now;
+        let name = self.m.pc_files.iter().find(|f| f.s("id") == id).map_or("Fichier".into(), |f| short(f.s("name")));
+        self.m.pc_file_done(id);
+        let (text, icon) = match &r {
+            Ok(p) => (format!("Reçu du téléphone : {}", short(&names(&p.to_string_lossy()).0)), "phone"),
+            Err(e) => (format!("{name} non reçu : {e}"), "x"),
+        };
+        if self.state.open() {
+            self.say(&text);
+        } else {
+            self.notice(text, icon, if r.is_ok() && crate::shelf::ON { Tab::Shelf } else { Tab::Today }, None);
+        }
+        self.next = now;
+        r.ok()
+    }
+
     /// Fichiers déposés sur l'étagère.
     pub fn kept(&mut self, items: Vec<Map<String, Value>>, now: f64) {
         self.now = now;
@@ -380,6 +398,14 @@ mod tests {
         assert!(ui.m.sync_fresh().is_empty());
         ui.phone_sent(Ok(f.as_object().cloned().unwrap()), now);
         assert!(matches!(&ui.m.sync_fresh()[..], [c] if c.kind == "phoneFiles" && c.id == "f1"));
+
+        // Dans l'autre sens : annoncé par le téléphone, il quitte la liste une fois rangé (ou perdu).
+        let got = |id: &str| crate::sync::Change { kind: "pcFiles".into(), id: id.into(), t: 5, data: Some(serde_json::json!({"id": id, "name": "b.txt"})) };
+        assert!(ui.m.absorb(&[got("p1"), got("p2")], 9));
+        assert_eq!(ui.m.pc_files.len(), 2);
+        assert_eq!(ui.phone_got("p1", Ok(dir.join("b.txt")), now), Some(dir.join("b.txt")));
+        assert_eq!(ui.phone_got("p2", Err("perdu".into()), now), None);
+        assert!(ui.m.pc_files.is_empty() && ui.m.sync_fresh().iter().all(|c| c.kind == "pcFiles" && c.data.is_none()));
         ui.m.sync_stop();
 
         // Gardés une seule fois, et retrouvés au prochain lancement.

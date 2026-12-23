@@ -88,6 +88,26 @@
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
 
+        <!-- Menu Partager : envoyer un ou plusieurs fichiers au PC. -->
+        <activity
+            android:name=".ShareActivity"
+            android:exported="true"
+            android:label="Envoyer au PC"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
+        <service
+            android:name=".SendJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
         <!-- Le service d'assistant : c'est lui qui fait apparaître Aeria
              dans Paramètres › Applis par défaut › Assistant numérique. -->
         <service

@@ -130,3 +130,12 @@ pub fn orb_icon(size: i32) -> Vec<u8> {
     }
     px
 }
+
+/// Dossier Téléchargements de l'utilisateur, tel que le bureau le connaît.
+pub fn downloads() -> Option<std::path::PathBuf> {
+    let home = std::path::PathBuf::from(std::env::var_os("HOME")?);
+    let out = std::process::Command::new("xdg-user-dir").arg("DOWNLOAD").output().ok();
+    let dir = out.map(|o| std::path::PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()));
+    // Sans réglage, `xdg-user-dir` répond le dossier personnel.
+    Some(dir.filter(|d| d.is_absolute() && *d != home).unwrap_or_else(|| home.join("Downloads")))
+}

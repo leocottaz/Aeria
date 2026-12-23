@@ -72,7 +72,7 @@ pas (les données restent sur les appareils, mais celles du serveur ne sont plus
 
 Texte clair : `{"dev": "pc", "changes": [{"k": "todos", "id": "…", "t": 1734…, "d": {…} | null}]}`
 
-- `k` : `todos`, `reminders`, `notes`, `noteFolders`, `modes`, `phoneChat` (questions du téléphone et réponses du PC), `phoneFiles` (fichiers à prendre), ou `settings` (alors `id` = nom du réglage et
+- `k` : `todos`, `reminders`, `notes`, `noteFolders`, `modes`, `phoneChat` (questions du téléphone et réponses du PC), `phoneFiles` et `pcFiles` (fichiers à prendre par le téléphone, par un PC), ou `settings` (alors `id` = nom du réglage et
   `d` = `{"v": valeur}` ; seuls `theme`, `accent` et `customInstr` passent).
 - `t` : heure de la modification (ms). Le plus récent l'emporte, élément par élément ; à égalité, la plus grande
   empreinte. `d: null` = supprimé (pierre tombale, gardée pour qu'un appareil en retard ne fasse pas revenir
@@ -84,6 +84,8 @@ Le PC dépose les morceaux (2 Mio avant chiffrement, 100 Mo par fichier), puis a
 `{"id","name","size","parts","created","from"}`. Un morceau = nonce ‖ ChaCha20-Poly1305, donnée associée
 `<espace>:<id>:<n>`. Le premier téléphone qui le prend le range dans Téléchargements/Aeria, puis le retire de la
 liste et du serveur, qui ne connaît ni son nom ni son contenu.
+
+Dans l'autre sens, le téléphone fait de même avec la liste `pcFiles` ; le premier PC qui le prend le range et l'efface.
 
 La clé de l'espace (32 octets) ne passe jamais par le serveur : chaque PC la recalcule du mot de passe, et elle
 va au téléphone dans le QR code de jumelage (`aeria://pair#<base64url de {"h","s","t","k"}>`).

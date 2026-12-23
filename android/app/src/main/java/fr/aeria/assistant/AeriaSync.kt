@@ -25,7 +25,7 @@ import javax.crypto.spec.SecretKeySpec
  */
 object AeriaSync {
     private const val TAG = "Aeria"
-    val LISTS = listOf("todos", "reminders", "notes", "noteFolders", "modes", "phoneChat", "phoneFiles")
+    val LISTS = listOf("todos", "reminders", "notes", "noteFolders", "modes", "phoneChat", "phoneFiles", "pcFiles")
     private val SETTINGS = listOf("theme", "accent", "customInstr")
 
     const val HOST = "aeria.leocottaz.fr"
@@ -156,6 +156,14 @@ object AeriaSync {
         save(c, kind, a)
     }
 
+    /** Ajoute un élément à une liste, et retire ceux créés avant `old`. */
+    @Synchronized
+    fun add(c: Context, kind: String, item: JSONObject, old: Long) {
+        val a = load(c, kind)
+        for (i in a.length() - 1 downTo 0) if ((a.optJSONObject(i)?.optLong("created") ?: 0) < old) a.remove(i)
+        save(c, kind, a.put(item))
+    }
+
     fun uid(): String {
         val r = SecureRandom().nextInt(0x1000000)
         return java.lang.Long.toHexString(System.currentTimeMillis()) + String.format("%06x", r)
@@ -262,12 +270,14 @@ object AeriaSync {
 
     // ------------------------------------------------------------ chiffrement
 
-    private fun seal(a: Account, plain: ByteArray): String {
+    private fun seal(a: Account, plain: ByteArray): String = Base64.encodeToString(sealRaw(a, a.space, plain), Base64.NO_WRAP)
+
+    private fun sealRaw(a: Account, aad: String, plain: ByteArray): ByteArray {
         val nonce = ByteArray(12).also { SecureRandom().nextBytes(it) }
         val c = Cipher.getInstance("ChaCha20-Poly1305")
         c.init(Cipher.ENCRYPT_MODE, SecretKeySpec(a.key, "ChaCha20"), IvParameterSpec(nonce))
-        c.updateAAD(a.space.toByteArray())
-        return Base64.encodeToString(nonce + c.doFinal(plain), Base64.NO_WRAP)
+        c.updateAAD(aad.toByteArray())
+        return nonce + c.doFinal(plain)
     }
 
     private fun open(a: Account, blob: String): ByteArray? = openRaw(a, a.space, Base64.decode(blob, Base64.DEFAULT))
@@ -322,6 +332,24 @@ object AeriaSync {
         if (code != 200) throw java.io.IOException("erreur $code")
         val raw = con.inputStream.use { it.readBytes() }
         return openRaw(a, PhoneFiles.aad(a.space, id, n), raw) ?: throw PhoneFiles.Lost("contenu illisible")
+    }
+
+    /** Dépose un morceau chiffré d'un fichier pour le PC (voir `ShareToPc`). */
+    fun sendPart(a: Account, id: String, n: Int, plain: ByteArray) {
+        val raw = sealRaw(a, PhoneFiles.aad(a.space, id, n), plain)
+        val con = URL("https://${a.host}/v1/files/$id/$n").openConnection() as HttpURLConnection
+        con.requestMethod = "POST"
+        con.connectTimeout = 15_000
+        con.readTimeout = 60_000
+        con.doOutput = true
+        con.setFixedLengthStreamingMode(raw.size)
+        con.setRequestProperty("Authorization", "Bearer ${a.token}")
+        con.setRequestProperty("Content-Type", "application/octet-stream")
+        con.outputStream.use { it.write(raw) }
+        val code = con.responseCode
+        if (code == 401 || code == 403) throw ShareToPc.Refused("ce téléphone n'a plus accès au compte")
+        if (code != 200) throw java.io.IOException("erreur $code")
+        con.inputStream.use { it.readBytes() }
     }
 
     /** Efface un fichier du relais. */
