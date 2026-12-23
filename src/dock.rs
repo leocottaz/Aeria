@@ -13,7 +13,7 @@ use crate::model::Rec;
 use crate::pc;
 use crate::platform;
 use crate::screen;
-use crate::ui::{Cmd, Cursor, Key, State, Tab, Ui, VoiceDo, BAR_H, INSET, MINI_H, PAD};
+use crate::ui::{Cmd, Cursor, DropTo, Key, State, Tab, Ui, VoiceDo, BAR_H, INSET, MINI_H, PAD};
 use crate::window::Host;
 use std::cell::RefCell;
 use std::sync::mpsc::Receiver;
@@ -394,9 +394,21 @@ impl Dock {
                 }
                 News::DragAt(x, y) => self.ui.mouse_move(x as f32 / self.scale, y as f32 / self.scale),
                 News::Dropped(list, (x, y)) => {
-                    let ask = self.ui.drop_asks((x as f32 / self.scale, y as f32 / self.scale));
-                    self.ui.open_tab(if ask { Tab::Chat } else { Tab::Shelf });
+                    let to = self.ui.drop_to((x as f32 / self.scale, y as f32 / self.scale));
+                    match to {
+                        DropTo::Keep => self.ui.open_tab(Tab::Shelf),
+                        DropTo::Ask => self.ui.open_tab(Tab::Chat),
+                        DropTo::Phone => {}
+                    }
                     self.open_panel();
+                    if to == DropTo::Phone {
+                        match crate::relay::Account::load(self.ui.m.keys_dir()) {
+                            Some(a) => crate::relay::send_files(&self.feed, a, list),
+                            None => self.sync_news(crate::relay::Event::FileSent(Err("Accès à la synchro introuvable".into()))),
+                        }
+                        continue;
+                    }
+                    let ask = to == DropTo::Ask;
                     // Lire les fichiers peut prendre un moment : pas sur le fil de la fenêtre.
                     let feed = self.feed.clone();
                     std::thread::spawn(move || {
@@ -540,6 +552,7 @@ impl Dock {
 
     fn sync_news(&mut self, e: crate::relay::Event) {
         use crate::relay::Event;
+        let now = self.now();
         let s = &mut self.ui.sync;
         match e {
             // Réponses arrivées après « Désactiver » : elles ne concernent plus personne.
@@ -580,6 +593,8 @@ impl Dock {
             }
             Event::Devices(r) => s.got_devices(r),
             Event::Removed(r) => s.removed(r),
+            Event::Sending(name, pct) => self.ui.phone_sending(&name, pct, now),
+            Event::FileSent(r) => self.ui.phone_sent(r, now),
         }
         self.ui.next = 0.0;
     }

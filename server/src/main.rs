@@ -39,6 +39,11 @@ const MAX_DEVICES: usize = 16;
 const SIGNUPS_PER_HOUR: usize = 3;
 /// Essais de connexion ratés pour une adresse e-mail, par quart d'heure, au plus.
 const FAILS_PER_QUARTER: usize = 10;
+/// Fichiers envoyés au téléphone : morceaux par fichier, place par espace et en tout, durée de garde.
+const MAX_PARTS: usize = 64;
+const MAX_FILES: u64 = 300 << 20;
+const MAX_ALL_FILES: u64 = 5 << 30;
+const KEEP_FILES: Duration = Duration::from_secs(7 * 86_400);
 const HOUR: i64 = 3_600_000;
 const QUARTER: i64 = 900_000;
 
@@ -146,13 +151,33 @@ pub struct Req {
 pub struct Reply {
     status: u16,
     body: Value,
+    /// morceau de fichier, rendu tel quel à la place de `body`
+    raw: Option<Vec<u8>>,
 }
 
 fn reply(status: u16, body: Value) -> Reply {
-    Reply { status, body }
+    Reply { status, body, raw: None }
 }
 fn error(status: u16, msg: &str) -> Reply {
     reply(status, json!({"error": msg}))
+}
+
+/// Taille des fichiers d'un dossier.
+fn folder_size(dir: &Path) -> u64 {
+    fs::read_dir(dir).into_iter().flatten().flatten().filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum()
+}
+
+/// Retire les morceaux de fichier que personne n'est venu chercher.
+fn purge_files(root: &Path, keep: Duration) {
+    for space in fs::read_dir(root).into_iter().flatten().flatten() {
+        for f in fs::read_dir(space.path()).into_iter().flatten().flatten() {
+            let age = f.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+            if age.is_some_and(|a| a >= keep) {
+                let _ = fs::remove_file(f.path());
+            }
+        }
+        let _ = fs::remove_dir(space.path()); // seulement s'il est vide
+    }
 }
 
 /// Ce que demande une requête : une réponse tout de suite, ou une attente de nouveaux blocs.
@@ -345,12 +370,64 @@ impl State {
                 self.devices.retain(|_, d| d.space != space);
                 self.spaces.remove(&space);
                 let _ = fs::remove_file(self.dir.join(format!("{space}.log")));
+                let _ = fs::remove_dir_all(self.dir.join("files").join(&space));
             }
             _ => return error(404, "inconnu"),
         }
         match self.save_accounts().and_then(|_| self.save_devices()) {
             Ok(_) => reply(200, json!({"ok": true})),
             Err(_) => error(500, "enregistrement impossible"),
+        }
+    }
+
+    /// Fichiers envoyés au téléphone : `/v1/files/<id>/<n>` (un morceau chiffré) et `/v1/files/<id>` (à effacer).
+    fn files(&self, method: &str, rest: &str, space: &str, body: &[u8]) -> Reply {
+        let root = self.dir.join("files");
+        let dir = root.join(space);
+        let (id, part) = rest.split_once('/').map_or((rest, None), |(i, n)| (i, Some(n)));
+        if !valid_id(id) {
+            return error(400, "fichier invalide");
+        }
+        let part = match part.map(str::parse::<usize>) {
+            None => None,
+            Some(Ok(n)) if n < MAX_PARTS => Some(n),
+            _ => return error(400, "morceau invalide"),
+        };
+        match (method, part) {
+            ("POST", Some(_)) if body.is_empty() => error(400, "morceau vide"),
+            ("POST", Some(n)) => {
+                let new = body.len() as u64;
+                if folder_size(&dir) + new > MAX_FILES {
+                    return error(507, "trop de fichiers attendent déjà le téléphone");
+                }
+                let all: u64 = fs::read_dir(&root).into_iter().flatten().flatten().map(|d| folder_size(&d.path())).sum();
+                if all + new > MAX_ALL_FILES {
+                    return error(507, "le serveur est plein, réessaie plus tard");
+                }
+                let tmp = dir.join(format!("{id}.{n}.tmp"));
+                let done = fs::create_dir_all(&dir)
+                    .and_then(|_| fs::write(&tmp, body))
+                    .and_then(|_| fs::rename(&tmp, dir.join(format!("{id}.{n}"))));
+                match done {
+                    Ok(_) => reply(200, json!({"ok": true})),
+                    Err(_) => {
+                        let _ = fs::remove_file(tmp);
+                        error(500, "enregistrement impossible")
+                    }
+                }
+            }
+            ("GET", Some(n)) => match fs::read(dir.join(format!("{id}.{n}"))) {
+                Ok(b) => Reply { status: 200, body: Value::Null, raw: Some(b) },
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => error(404, "fichier absent"),
+                Err(_) => error(500, "lecture impossible"),
+            },
+            ("DELETE", None) => {
+                for n in 0..MAX_PARTS {
+                    let _ = fs::remove_file(dir.join(format!("{id}.{n}")));
+                }
+                reply(200, json!({"ok": true}))
+            }
+            _ => error(404, "inconnu"),
         }
     }
 
@@ -372,6 +449,9 @@ impl State {
             _ => {}
         }
         let Some(me) = self.device(token) else { return now(error(401, "jeton inconnu")) };
+        if let Some(rest) = path.strip_prefix("/v1/files/") {
+            return now(self.files(method, rest, &me.space, &r.body));
+        }
         match (method, path) {
             ("POST", "/v1/devices") => now(match self.add_device(&me.space, body["name"].as_str().unwrap_or("")) {
                 Ok(t) => reply(200, json!({"token": t})),
@@ -507,7 +587,10 @@ fn read_request(s: &mut TcpStream) -> Result<Req, u16> {
 }
 
 fn write_reply(s: &mut TcpStream, r: &Reply) {
-    let body = r.body.to_string() + "\n";
+    let (kind, body) = match &r.raw {
+        Some(b) => ("application/octet-stream", b.clone()),
+        None => ("application/json", (r.body.to_string() + "\n").into_bytes()),
+    };
     let reason = match r.status {
         200 => "OK",
         400 => "Bad Request",
@@ -519,11 +602,11 @@ fn write_reply(s: &mut TcpStream, r: &Reply) {
         _ => "Error",
     };
     let head = format!(
-        "HTTP/1.1 {} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {} {reason}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
         r.status,
         body.len()
     );
-    let _ = s.write_all(head.as_bytes()).and_then(|_| s.write_all(body.as_bytes()));
+    let _ = s.write_all(head.as_bytes()).and_then(|_| s.write_all(&body));
 }
 
 fn serve(mut s: TcpStream, shared: Shared) {
@@ -691,6 +774,11 @@ fn main() {
         state.devices.len()
     );
     let shared: Shared = Arc::new((Mutex::new(state), Condvar::new()));
+    let files = dir.join("files");
+    std::thread::spawn(move || loop {
+        purge_files(&files, KEEP_FILES);
+        std::thread::sleep(Duration::from_secs(3600));
+    });
     let listener = TcpListener::bind(&addr).expect("adresse d'écoute indisponible");
     for s in listener.incoming().flatten() {
         let shared = shared.clone();
@@ -789,6 +877,43 @@ mod tests {
         go(&mut s, "POST", "/v1/changes", a["token"].as_str().unwrap(), json!({"blob": "secret"}));
         assert!(s.changes(b["space"].as_str().unwrap(), 0).is_none());
         assert_eq!(go(&mut s, "GET", "/v1/devices", "", Value::Null).status, 401);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn fichiers_du_telephone() {
+        let (mut s, dir) = state();
+        let a = signup(&mut s, "a@x.fr", A).body["token"].as_str().unwrap().to_string();
+        let b = signup(&mut s, "b@x.fr", A).body["token"].as_str().unwrap().to_string();
+        let raw = |s: &mut State, method: &str, target: &str, token: &str, body: &[u8]| {
+            let mut r = req(method, target, token, Value::Null);
+            r.body = body.to_vec();
+            match s.route(&r) {
+                Route::Now(r) => r,
+                Route::Wait { .. } => unreachable!(),
+            }
+        };
+        let bytes = [0u8, 255, 10, 13];
+        assert_eq!(raw(&mut s, "POST", "/v1/files/ab12/0", &a, &bytes).status, 200);
+        assert_eq!(raw(&mut s, "POST", "/v1/files/ab12/1", &a, b"suite").status, 200);
+        assert_eq!(raw(&mut s, "GET", "/v1/files/ab12/0", &a, b"").raw.unwrap(), bytes);
+        // Un autre compte, ou personne, n'y a pas accès.
+        assert_eq!(raw(&mut s, "GET", "/v1/files/ab12/0", &b, b"").status, 404);
+        assert_eq!(raw(&mut s, "GET", "/v1/files/ab12/0", "", b"").status, 401);
+        for bad in ["../x/0", "ab12/64", "ab12/-1", "ab12/../0", "/0"] {
+            assert_eq!(raw(&mut s, "POST", &format!("/v1/files/{bad}"), &a, b"x").status, 400, "{bad}");
+        }
+        // Le dossier des fichiers ne passe pas pour un journal au redémarrage.
+        assert_eq!(State::open(&dir, 50).spaces.len(), 0);
+        assert_eq!(raw(&mut s, "DELETE", "/v1/files/ab12", &a, b"").status, 200);
+        assert_eq!(raw(&mut s, "GET", "/v1/files/ab12/1", &a, b"").status, 404);
+
+        // Jamais réclamé : effacé après le délai, pas avant.
+        raw(&mut s, "POST", "/v1/files/cd/0", &a, b"x");
+        purge_files(&dir.join("files"), KEEP_FILES);
+        assert_eq!(raw(&mut s, "GET", "/v1/files/cd/0", &a, b"").status, 200);
+        purge_files(&dir.join("files"), Duration::ZERO);
+        assert_eq!(raw(&mut s, "GET", "/v1/files/cd/0", &a, b"").status, 404);
         let _ = fs::remove_dir_all(dir);
     }
 

@@ -25,7 +25,7 @@ import javax.crypto.spec.SecretKeySpec
  */
 object AeriaSync {
     private const val TAG = "Aeria"
-    val LISTS = listOf("todos", "reminders", "notes", "noteFolders", "modes", "phoneChat")
+    val LISTS = listOf("todos", "reminders", "notes", "noteFolders", "modes", "phoneChat", "phoneFiles")
     private val SETTINGS = listOf("theme", "accent", "customInstr")
 
     const val HOST = "aeria.leocottaz.fr"
@@ -94,7 +94,7 @@ object AeriaSync {
                 e.message ?: "serveur injoignable"
             }
             main.post { done(err) }
-            if (err == null) { exchange(app, 0); notifyChange() }
+            if (err == null) { exchange(app, 0); notifyChange(); filesSoon(app) }
         }
     }
 
@@ -146,6 +146,14 @@ object AeriaSync {
         val l = ledger(c)
         if (l.diff(kind, v, System.currentTimeMillis(), auto) > 0) write(c, "sync", l.json())
         syncSoon(c)
+    }
+
+    /** Retire un élément d'une liste, sans perdre ce qu'un autre fil vient d'y changer. */
+    @Synchronized
+    fun remove(c: Context, kind: String, id: String) {
+        val a = load(c, kind)
+        for (i in a.length() - 1 downTo 0) if (a.optJSONObject(i)?.optString("id") == id) a.remove(i)
+        save(c, kind, a)
     }
 
     fun uid(): String {
@@ -262,11 +270,12 @@ object AeriaSync {
         return Base64.encodeToString(nonce + c.doFinal(plain), Base64.NO_WRAP)
     }
 
-    private fun open(a: Account, blob: String): ByteArray? = try {
-        val raw = Base64.decode(blob, Base64.DEFAULT)
+    private fun open(a: Account, blob: String): ByteArray? = openRaw(a, a.space, Base64.decode(blob, Base64.DEFAULT))
+
+    private fun openRaw(a: Account, aad: String, raw: ByteArray): ByteArray? = try {
         val c = Cipher.getInstance("ChaCha20-Poly1305")
         c.init(Cipher.DECRYPT_MODE, SecretKeySpec(a.key, "ChaCha20"), IvParameterSpec(raw.copyOfRange(0, 12)))
-        c.updateAAD(a.space.toByteArray())
+        c.updateAAD(aad.toByteArray())
         c.doFinal(raw, 12, raw.size - 12)
     } catch (e: Exception) {
         Log.w(TAG, "bloc illisible", e)
@@ -300,6 +309,28 @@ object AeriaSync {
             throw java.io.IOException(msg)
         }
         return JSONObject(con.inputStream.bufferedReader().readText())
+    }
+
+    /** Un morceau déchiffré d'un fichier envoyé par le PC (voir `PhoneFiles`). */
+    fun filePart(a: Account, id: String, n: Int): ByteArray {
+        val con = URL("https://${a.host}/v1/files/$id/$n").openConnection() as HttpURLConnection
+        con.connectTimeout = 15_000
+        con.readTimeout = 60_000
+        con.setRequestProperty("Authorization", "Bearer ${a.token}")
+        val code = con.responseCode
+        if (code == 404) throw PhoneFiles.Lost("il n'est plus sur le serveur")
+        if (code != 200) throw java.io.IOException("erreur $code")
+        val raw = con.inputStream.use { it.readBytes() }
+        return openRaw(a, PhoneFiles.aad(a.space, id, n), raw) ?: throw PhoneFiles.Lost("contenu illisible")
+    }
+
+    /** Efface un fichier du relais. */
+    fun dropFile(a: Account, id: String) { call(a, "DELETE", "/v1/files/$id", null) }
+
+    private val filer = Executors.newSingleThreadExecutor()
+    /** Fichiers en attente : pris à part, pour ne pas retarder la synchro. */
+    private fun filesSoon(c: Context) {
+        if (load(c, "phoneFiles").length() > 0) filer.execute { PhoneFiles.fetch(c) }
     }
 
     /** État pour l'écran : vrai = à jour, faux = hors ligne, null = pas jumelé ou accès refusé. */
@@ -394,6 +425,8 @@ object AeriaSync {
         if (account(app) == null) return false
         val changed = exchange(app, 0)
         if (changed) notifyChange()
+        // Ici on attend la fin : la tâche de fond s'arrête juste après.
+        PhoneFiles.fetch(app)
         return changed
     }
 
@@ -401,7 +434,7 @@ object AeriaSync {
     fun syncSoon(c: Context) {
         val app = c.applicationContext
         if (account(app) == null) return
-        worker.execute { exchange(app, 0); notifyChange() }
+        worker.execute { exchange(app, 0); notifyChange(); filesSoon(app) }
     }
 
     /** Tant que l'écran est visible : requêtes longues, les changements du PC arrivent aussitôt. */
@@ -414,6 +447,7 @@ object AeriaSync {
                 val before = online
                 val changed = exchange(app, 25)
                 if (changed || before != online) notifyChange()
+                filesSoon(app)
                 if (online == false) { Thread.sleep(pause); pause = minOf(pause * 2, 60_000) } else pause = 2_000
             }
         }.start()

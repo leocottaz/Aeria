@@ -234,7 +234,7 @@ impl Ui {
         let h = self.hover(&Act::Pin);
         let turn = self.tr(key("pin", 0), if self.pinned { 45.0 } else { 0.0 }, 450.0, Ease::Spring);
         let lit = self.on(key("pin-c", 0), self.pinned, 200.0, Ease::Css);
-        let c = self.t.accent.mix(lit, self.t.fg.mix(h, self.t.fg2));
+        let c = self.t.ink().mix(lit, self.t.fg.mix(h, self.t.fg2));
         self.icon_button_in(cv, Act::Pin, &pin, "pin", turn, c, h);
         self.fx_end(cv, e);
 
@@ -330,7 +330,7 @@ impl Ui {
             cv.shadow(&r.inset(1.0), 17.0, &[inset(1.0, 3.0, Color::rgba(0, 0, 0, 0.14 * (1.0 - f)))]);
         }
         cv.border(r, 18.0, 1.0, a.fade(0.65).mix(f, self.t.stroke_hi.mix(h, self.t.stroke)));
-        cv.icon("sparkles", &Rect::new(r.x + 13.0, r.y, 16.0, r.h), a, 2.0, false);
+        cv.icon("sparkles", &Rect::new(r.x + 13.0, r.y, 16.0, r.h), self.t.ink(), 2.0, false);
 
         let mut right = r.right() - 9.0;
         if self.full_w() > 640.0 && self.music.track.is_none() {

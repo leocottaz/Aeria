@@ -23,7 +23,7 @@ impl Ui {
         }
         let c = Rect::new(a.x, y, a.w, 44.0);
         self.glass(cv, &c, 14.0, key("composer", 0), None, None);
-        cv.icon("plus", &Rect::new(c.x + 13.0, c.y, 17.0, c.h), self.t.accent, 2.0, false);
+        cv.icon("plus", &Rect::new(c.x + 13.0, c.y, 17.0, c.h), self.t.ink(), 2.0, false);
         self.input(cv, NEW, &Rect::new(c.x + 39.0, c.y + 1.0, c.w - 52.0, 42.0), &text(13.5, 400));
         y += 52.0;
 

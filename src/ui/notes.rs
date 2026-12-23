@@ -391,7 +391,7 @@ impl Ui {
         let t = &self.t;
         let tile = Rect::new(r.x + 12.0, r.cy() - 16.0, 32.0, 32.0);
         cv.fill(&tile, 10.0, t.accent.fade(0.16 + 0.08 * edge.max(aim)));
-        cv.icon("folder", &Rect::centered(tile.cx(), tile.cy(), 17.0, 17.0), t.accent, 2.0, false);
+        cv.icon("folder", &Rect::centered(tile.cx(), tile.cy(), 17.0, 17.0), t.ink(), 2.0, false);
         let (x, w) = (tile.right() + 11.0, r.right() - tile.right() - 11.0 - 40.0);
         let title = display(13.5, 650, 17.6).spaced(-0.1);
         let shown = if name.is_empty() { ("Sans nom", t.fg3) } else { (name.as_str(), t.fg) };
@@ -870,7 +870,7 @@ impl Ui {
             Kind::Ol => {
                 let (t, st) = (format!("{number}."), text(14.5, 400).line(23.2));
                 let w = cv.width(&t, &st);
-                cv.text(&t, &st, r.x + 20.0 - w, r.y, w + 2.0, accent);
+                cv.text(&t, &st, r.x + 20.0 - w, r.y, w + 2.0, self.t.ink());
             }
             Kind::Quote => {
                 let c = Color::hex(THEMES[theme].2).mix(0.7, accent);

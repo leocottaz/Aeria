@@ -3,6 +3,7 @@
 
 use crate::gfx::{Canvas, Surface};
 use crate::ui::{Act, State, Tab, Ui, BAR_H, INSET};
+use crate::model::Rec;
 use crate::{appnotifs, lyrics, media, model::Model, store::Store};
 use std::time::Instant;
 
@@ -19,11 +20,13 @@ pub fn run(dir: &str) {
     let note = |a: Act| if first.is_some() { vec![a] } else { vec![] };
     let folder: Vec<Act> = ui.m.folders_sorted().first().map(|&i| ui.m.folders[i]["id"].as_str().unwrap_or("").to_string())
         .map(|f| vec![Act::NoteBack, Act::FolderOpen(f)]).unwrap_or_default();
+    let rem: Vec<Act> = ui.m.upcoming().first().map(|&i| vec![Act::RemEdit(ui.m.reminders[i].s("id").to_string())]).unwrap_or_default();
     let shots = [
         ("bar", State::Bar, Tab::Today, vec![]),
         ("today", State::Panel, Tab::Today, vec![]),
         ("todo", State::Panel, Tab::Todo, vec![]),
         ("reminders", State::Panel, Tab::Reminders, vec![]),
+        ("reminders-edit", State::Panel, Tab::Reminders, rem),
         ("timer", State::Panel, Tab::Timer, vec![]),
         ("set-look", State::Panel, Tab::Settings, vec![Act::Page(1)]),
         ("set-open", State::Panel, Tab::Settings, vec![Act::Page(2)]),
@@ -67,6 +70,7 @@ pub fn run(dir: &str) {
     let h = ((INSET + BAR_H + panel_h + 10.0) * SCALE).round() as i32;
     let s = Surface::new(w, h).expect("bitmap");
     let mut now = 100_000.0;
+    let width = ui.m.settings.width;
     // Les mêmes écrans avec une musique, des paroles et une notification inventées.
     let playing = [
         ("np-bar", State::Bar, Tab::Today, vec![]),
@@ -77,11 +81,15 @@ pub fn run(dir: &str) {
         ("np-loading", State::Panel, Tab::Music, vec![Act::LyricsOpen]),
         ("np-missing", State::Panel, Tab::Music, vec![]),
         ("np-look", State::Panel, Tab::Settings, vec![Act::Page(1)]),
+        ("np-modes", State::Panel, Tab::Settings, vec![Act::Page(5)]),
+        ("np-modes-hover", State::Panel, Tab::Settings, vec![]),
         ("np-mini", State::Mini, Tab::Today, vec![]),
         ("np-note", State::Mini, Tab::Today, vec![]),
         ("shelf", State::Panel, Tab::Shelf, vec![]),
         ("shelf-today", State::Panel, Tab::Today, vec![]),
         ("shelf-drop", State::Panel, Tab::Today, vec![]),
+        ("shelf-drop-phone", State::Panel, Tab::Today, vec![]),
+        ("shelf-drop-narrow", State::Panel, Tab::Today, vec![]),
         ("shelf-mini", State::Mini, Tab::Today, vec![]),
         ("shelf-empty", State::Panel, Tab::Shelf, vec![]),
     ];
@@ -95,7 +103,7 @@ pub fn run(dir: &str) {
             }
             "set-aeria" => ui.chat_news(now, |c, _| c.claude_found(true, "2.4.1 (Claude Code)".into())),
             "set-voice" => ui.voice_news(now, crate::voice::Msg { state: "downloading", pct: Some(42), model: "small", ..Default::default() }),
-            "set-mode" | "set-mode-step" | "set-mode-menu" | "set-mode-end" | "set-mode-new" => ui.mode_demo(name),
+            "set-mode" | "set-mode-step" | "set-mode-menu" | "set-mode-end" | "set-mode-new" | "np-modes-hover" => ui.mode_demo(name),
             "upd-banner" => ui.update_demo(None, false),
             "upd-busy" => ui.update_demo(Some(crate::updater::Step::Downloading(42)), false),
             "upd-notes" => ui.update_demo(None, true),
@@ -131,7 +139,12 @@ pub fn run(dir: &str) {
                 ui.set_state(state, now);
                 ui.set_dropping(true, now);
             }
-            "shelf-mini" => ui.set_dropping(false, now),
+            "shelf-drop-phone" => ui.devices_demo(false),
+            "shelf-drop-narrow" => ui.m.set("width", 480),
+            "shelf-mini" => {
+                ui.m.set("width", width);
+                ui.set_dropping(false, now);
+            }
             "shelf-empty" => ui.m.shelf.clear(),
             _ => {}
         }

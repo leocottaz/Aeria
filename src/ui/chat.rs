@@ -993,7 +993,7 @@ impl Ui {
         cv.fill(r, 12.0, t.glass_b);
         cv.border(r, 12.0, 1.0, if err { Color::rgba(255, 90, 110, 0.45) } else { t.stroke });
         let iy = if top { r.y + 11.0 } else { r.cy() - 8.5 };
-        cv.icon(icon, &Rect::new(r.x + 13.0, iy, 17.0, 17.0), if err { BAD } else { t.accent }, 2.0, false);
+        cv.icon(icon, &Rect::new(r.x + 13.0, iy, 17.0, 17.0), if err { BAD } else { t.ink() }, 2.0, false);
     }
 
     fn ok_mark(&mut self, cv: &mut Canvas, r: &Rect) {

@@ -258,14 +258,14 @@ impl Ui {
             x = c.right() + 8.0;
         }
         if let Some((t, paused)) = self.pill_timer() {
-            let (c, ic) = if paused { (self.t.fg2, self.t.fg2) } else { (self.t.fg, self.t.accent) };
+            let (c, ic) = if paused { (self.t.fg2, self.t.fg2) } else { (self.t.fg, self.t.ink()) };
             cv.icon("timer", &Rect::new(x + 4.0, r.cy() - 7.5, 15.0, 15.0), ic, 2.0, false);
             let w = cv.text(&t, &PILL_TIME, x + 24.0, r.cy() - 6.75, 200.0, c);
             x += 38.0 + w;
         }
         let files = self.pill_shelf();
         if files > 0 {
-            cv.icon("inbox", &Rect::new(x + 4.0, r.cy() - 7.5, 15.0, 15.0), self.t.accent, 2.0, false);
+            cv.icon("inbox", &Rect::new(x + 4.0, r.cy() - 7.5, 15.0, 15.0), self.t.ink(), 2.0, false);
             x += 38.0 + cv.text(&files.to_string(), &PILL_TIME, x + 24.0, r.cy() - 6.75, 60.0, self.t.fg);
         }
         let line = self.pill_line();

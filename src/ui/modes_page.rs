@@ -157,7 +157,7 @@ impl Ui {
             let room = run.x - 10.0 - c.x;
             let name = m.s("name").trim();
             cv.text(if name.is_empty() { "Mode" } else { name }, &text(13.0, 600), c.x, y + 8.0, room, self.t.fg);
-            let (s, col) = if running { (format!("En cours · {}", summary(m)), self.t.accent) } else { (summary(m), self.t.fg3) };
+            let (s, col) = if running { (format!("En cours · {}", summary(m)), self.t.ink()) } else { (summary(m), self.t.fg3) };
             cv.text(&s, &HINT, c.x, y + 28.0, room, col);
             y += ITEM;
         }
@@ -279,7 +279,7 @@ impl Ui {
         self.button(cv, act, &r);
         cv.rule(x, y, w, self.t.stroke);
         cv.fill(&Rect::new(x - 8.0, y + 2.0, w + 16.0, ROW - 4.0), 10.0, self.t.hover.fade(h));
-        let a = self.t.accent;
+        let a = self.t.ink();
         cv.icon("plus", &Rect::new(x + 2.0, r.cy() - 7.5, 15.0, 15.0), a, 2.0, false);
         cv.text(label, &BODY, x + 28.0, r.cy() - BODY.line / 2.0, w - 28.0, a);
         y + ROW
@@ -666,6 +666,12 @@ impl Ui {
     /// Étapes des captures hors écran.
     #[cfg(feature = "shot")]
     pub fn mode_demo(&mut self, name: &str) {
+        if name == "np-modes-hover" {
+            if let Some(r) = self.hits.iter().find(|h| h.act == Act::ModeAdd).map(|h| h.rect) {
+                self.mouse_move(r.cx(), r.cy());
+            }
+            return;
+        }
         let Some(id) = self.m.modes.first().map(|m| m.s("id").to_string()) else { return };
         match name {
             "set-mode" => self.mode_act(&id, Md::Open),

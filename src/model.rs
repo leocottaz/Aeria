@@ -356,6 +356,8 @@ pub struct Model {
     pub shelf: Vec<Map<String, Value>>,
     /// conversation du téléphone : questions et réponses (synchronisée)
     pub phone_chat: Vec<Map<String, Value>>,
+    /// fichiers envoyés, que le téléphone n'a pas encore pris (synchronisée)
+    pub phone_files: Vec<Map<String, Value>>,
     /// change à chaque modification des notes ou des dossiers
     pub notes_rev: u64,
     /// registre de la synchro avec les autres appareils ; `None` tant qu'elle n'est pas activée
@@ -389,6 +391,7 @@ impl Model {
             folders: list(store.load("noteFolders")),
             shelf: list(store.load("shelf")),
             phone_chat: list(store.load("phoneChat")),
+            phone_files: list(store.load("phoneFiles")),
             notes_rev: 0,
             ledger: RefCell::new(match store.load("sync") {
                 v @ Some(Value::Object(_)) => Some(Ledger::read(v)),
@@ -431,6 +434,7 @@ impl Model {
             "timer" => self.timer.json(),
             "modes" => objects(&self.modes),
             "phoneChat" => objects(&self.phone_chat),
+            "phoneFiles" => objects(&self.phone_files),
             "activeMode" => self.active.as_ref().map_or(Value::Null, |(id, t)| json!({"id": id, "since": t})),
             _ => Value::Object(self.raw_settings.clone()),
         }
@@ -533,6 +537,7 @@ impl Model {
                     "noteFolders" => sync::apply_list(&mut self.folders, c),
                     "modes" => sync::apply_list(&mut self.modes, c),
                     "phoneChat" => sync::apply_list(&mut self.phone_chat, c),
+                    "phoneFiles" => sync::apply_list(&mut self.phone_files, c),
                     "settings" => sync::apply_setting(&mut self.raw_settings, c),
                     _ => continue,
                 }
@@ -564,6 +569,14 @@ impl Model {
 
     pub fn save_phone_chat(&self) {
         self.save("phoneChat");
+    }
+
+    /// Annonce au téléphone un fichier déposé sur le relais ; oublie ceux que le relais n'a plus.
+    pub fn phone_file_add(&mut self, f: Map<String, Value>) {
+        let old = now_ms() - crate::relay::KEEP_FILES;
+        self.phone_files.retain(|f| f.i("created") > old);
+        self.phone_files.push(f);
+        self.save("phoneFiles");
     }
 
     pub fn save_modes(&self) {

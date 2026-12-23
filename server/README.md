@@ -44,10 +44,14 @@ Les requêtes d'un appareil portent `Authorization: Bearer <jeton>` ; corps et r
 | `DELETE /v1/devices/<id>` | appareil | retire un appareil (téléphone perdu) |
 | `POST /v1/changes` `{"blob"}` | appareil | `{"seq"}` : bloc ajouté au journal |
 | `GET /v1/changes?since=N&wait=S` | appareil | `{"items": [{"seq","dev","blob"}], "last"}` ; attend jusqu'à `S` s (30 au plus) s'il n'y a rien après `N` |
+| `POST /v1/files/<id>/<n>` (octets) | appareil | `{"ok"}` : morceau `n` (0 à 63) d'un fichier pour le téléphone |
+| `GET /v1/files/<id>/<n>` | appareil | les octets du morceau |
+| `DELETE /v1/files/<id>` | appareil | efface le fichier |
 | `GET /v1/health` | aucun | `{"ok": true}` |
 
 Le serveur ne garde que l'empreinte SHA-256 des jetons. Limites : 8 Mio par requête, 4 Mio par réponse
-(la suite vient à la requête suivante), 256 Mio par espace, 16 appareils par espace, 3 comptes créés par heure
+(la suite vient à la requête suivante), 256 Mio par espace, 16 appareils par espace, 300 Mio de fichiers en attente
+par espace (5 Gio en tout, gardés 7 jours), 3 comptes créés par heure
 et par adresse IP, 10 connexions ratées par quart d'heure et par compte.
 
 ### Mot de passe
@@ -68,11 +72,18 @@ pas (les données restent sur les appareils, mais celles du serveur ne sont plus
 
 Texte clair : `{"dev": "pc", "changes": [{"k": "todos", "id": "…", "t": 1734…, "d": {…} | null}]}`
 
-- `k` : `todos`, `reminders`, `notes`, `noteFolders`, `modes`, `phoneChat` (questions du téléphone et réponses du PC), ou `settings` (alors `id` = nom du réglage et
+- `k` : `todos`, `reminders`, `notes`, `noteFolders`, `modes`, `phoneChat` (questions du téléphone et réponses du PC), `phoneFiles` (fichiers à prendre), ou `settings` (alors `id` = nom du réglage et
   `d` = `{"v": valeur}` ; seuls `theme`, `accent` et `customInstr` passent).
 - `t` : heure de la modification (ms). Le plus récent l'emporte, élément par élément ; à égalité, la plus grande
   empreinte. `d: null` = supprimé (pierre tombale, gardée pour qu'un appareil en retard ne fasse pas revenir
   l'élément).
+
+### Fichiers envoyés au téléphone
+
+Le PC dépose les morceaux (2 Mio avant chiffrement, 100 Mo par fichier), puis ajoute à `phoneFiles`
+`{"id","name","size","parts","created","from"}`. Un morceau = nonce ‖ ChaCha20-Poly1305, donnée associée
+`<espace>:<id>:<n>`. Le premier téléphone qui le prend le range dans Téléchargements/Aeria, puis le retire de la
+liste et du serveur, qui ne connaît ni son nom ni son contenu.
 
 La clé de l'espace (32 octets) ne passe jamais par le serveur : chaque PC la recalcule du mot de passe, et elle
 va au téléphone dans le QR code de jumelage (`aeria://pair#<base64url de {"h","s","t","k"}>`).

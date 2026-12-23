@@ -192,7 +192,7 @@ impl Ui {
         }
         let f = Rect::new(ix, top + 6.0, iw, 34.0);
         cv.fill(&f, 11.0, self.t.field);
-        cv.icon("plus", &Rect::new(f.x + 10.0, f.y, 14.0, f.h), self.t.accent, 2.0, false);
+        cv.icon("plus", &Rect::new(f.x + 10.0, f.y, 14.0, f.h), self.t.ink(), 2.0, false);
         self.input(cv, ADD, &Rect::new(f.x + 32.0, f.y, f.w - 42.0, f.h), &text(13.0, 400));
         h
     }

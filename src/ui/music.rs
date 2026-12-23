@@ -802,6 +802,30 @@ mod tests {
         assert_eq!(line_at(&[], 10), None);
     }
 
+    /// Accent des réglages ou teinte d'une pochette : en texte, il se lit sur le verre, survolé ou non.
+    #[test]
+    fn accent_lisible_en_texte() {
+        let mut dyes: Vec<_> = crate::model::ACCENTS.iter().map(|a| (Color::hex(a.1), None)).collect();
+        for px in [[200u8, 40, 80, 255], [40, 40, 220, 255], [40, 200, 40, 255], [10, 10, 10, 255], [250, 250, 250, 255]] {
+            let art = Art::new(Image::new(40, 40, px.repeat(1600)));
+            dyes.push((art.accent, Some(art.tint)));
+        }
+        for theme in ["dark", "light"] {
+            let v = serde_json::json!({"theme": theme});
+            let s = crate::model::Settings::read(v.as_object().unwrap());
+            for (accent, tint) in &dyes {
+                let mut t = Theme::new(&s);
+                t.accent = *accent;
+                t.fill = tint.map_or(t.fill, |c| c.mix(0.16, t.fill));
+                let rest = t.glass_a.over(Color { a: 1.0, ..t.fill });
+                for back in [rest, t.hover.over(rest)] {
+                    let k = t.ink().contrast(back);
+                    assert!(k >= 4.5, "{theme} {accent:?} : {k}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn durees() {
         assert_eq!((clock(0), clock(61_999), clock(-5)), ("0:00".into(), "1:01".into(), "0:00".into()));

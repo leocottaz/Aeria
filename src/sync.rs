@@ -14,7 +14,8 @@ use std::collections::BTreeMap;
 
 /// Listes synchronisées (clé du store) ; chaque élément a un champ `id`.
 /// `phoneChat` : questions posées sur le téléphone et réponses du PC (voir `remote`).
-pub const LISTS: [&str; 6] = ["todos", "reminders", "notes", "noteFolders", "modes", "phoneChat"];
+/// `phoneFiles` : fichiers déposés sur le relais, que le téléphone vient chercher puis retire de la liste.
+pub const LISTS: [&str; 7] = ["todos", "reminders", "notes", "noteFolders", "modes", "phoneChat", "phoneFiles"];
 /// Réglages communs à tous les appareils ; les autres (largeur, position…) restent propres à chacun.
 pub const SETTINGS: [&str; 3] = ["theme", "accent", "customInstr"];
 /// Changements par envoi au plus.
@@ -201,12 +202,17 @@ pub fn random<const N: usize>() -> [u8; N] {
 /// Chiffre un envoi : base64(nonce de 12 octets ‖ texte chiffré ‖ étiquette). L'espace sert de donnée associée :
 /// un envoi recopié d'un autre espace ne se déchiffre pas.
 pub fn seal(key: &[u8; 32], space: &str, plain: &[u8]) -> String {
+    b64(&seal_raw(key, space, plain))
+}
+
+/// Comme `seal`, sans le base64 (morceaux de fichier).
+pub fn seal_raw(key: &[u8; 32], aad: &str, plain: &[u8]) -> Vec<u8> {
     use chacha20poly1305::aead::{Aead, KeyInit, Payload};
     let nonce = random::<12>();
     let c = chacha20poly1305::ChaCha20Poly1305::new(key.into());
     let mut out = nonce.to_vec();
-    out.extend(c.encrypt(&nonce.into(), Payload { msg: plain, aad: space.as_bytes() }).expect("chiffrement"));
-    b64(&out)
+    out.extend(c.encrypt(&nonce.into(), Payload { msg: plain, aad: aad.as_bytes() }).expect("chiffrement"));
+    out
 }
 
 /// Déchiffre un envoi ; `None` s'il a été modifié ou vient d'une autre clé.

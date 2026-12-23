@@ -43,6 +43,18 @@ impl Color {
         let f = |x: f32| l + (x - l) * p;
         Color { r: f(self.r), g: f(self.g), b: f(self.b), a: self.a }
     }
+    /// Couleur vue quand `self` est peinte sur `back`, opaque.
+    pub fn over(self, back: Color) -> Color {
+        let f = |x: f32, y: f32| y + (x - y) * self.a;
+        Color { r: f(self.r, back.r), g: f(self.g, back.g), b: f(self.b, back.b), a: 1.0 }
+    }
+    /// Contraste WCAG entre deux couleurs opaques, de 1 à 21 (4,5 = texte courant lisible).
+    pub fn contrast(self, other: Color) -> f32 {
+        let f = |x: f32| if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) };
+        let l = |c: Color| 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b) + 0.05;
+        let (a, b) = (l(self), l(other));
+        a.max(b) / a.min(b)
+    }
     /// `color-mix(in srgb, self p%, other)`, en alpha prémultiplié comme en CSS.
     pub fn mix(self, p: f32, other: Color) -> Color {
         let q = 1.0 - p;

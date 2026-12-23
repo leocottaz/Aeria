@@ -1,4 +1,5 @@
-//! Étagère : sa carte dans Aujourd'hui, son écran, et les deux zones de dépôt montrées pendant un glisser.
+//! Étagère : sa carte dans Aujourd'hui, son écran, et les zones de dépôt montrées pendant un glisser (étagère,
+//! téléphone, conversation).
 
 use super::*;
 use crate::shelf::{icon, names, size};
@@ -13,19 +14,39 @@ const ROW: f32 = 50.0;
 /// distance (DIP) à partir de laquelle un clic maintenu devient un glisser
 const PULL: f32 = 5.0;
 
+/// Où vont des fichiers déposés.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DropTo {
+    /// sur l'étagère
+    Keep,
+    /// au téléphone, par la synchro
+    Phone,
+    /// dans la conversation
+    Ask,
+}
+
 /// État de l'étagère à l'écran.
 #[derive(Default)]
 pub(super) struct Shelf {
     /// endroit où un fichier de l'étagère vient d'être saisi
     grab: Option<(f32, f32)>,
-    /// zones « Garder » et « Demander », telles que dessinées (coordonnées de la fenêtre)
-    zones: Option<[Rect; 2]>,
+    /// zones de dépôt, telles que dessinées (coordonnées de la fenêtre)
+    zones: Vec<(DropTo, Rect)>,
     /// sans zone visée, le dépôt va à la conversation (elle était déjà ouverte)
     ask: bool,
 }
 
 fn count(n: usize) -> String {
     format!("{n} fichier{}", if n > 1 { "s" } else { "" })
+}
+
+/// Nom de fichier raccourci au milieu, pour tenir dans un message.
+fn short(name: &str) -> String {
+    let c: Vec<char> = name.chars().collect();
+    if c.len() <= 32 {
+        return name.into();
+    }
+    c[..19].iter().chain(&['…']).chain(&c[c.len() - 12..]).collect()
 }
 
 impl Ui {
@@ -37,20 +58,58 @@ impl Ui {
         if on {
             // Un panneau qui vient de s'ouvrir pour ce glisser ne dit rien de ce que veut l'utilisateur.
             self.shelf.ask = self.state == State::Panel && self.tab == Tab::Chat && now - self.entered > 1500.0;
-            self.shelf.zones = None;
+            self.shelf.zones.clear();
         }
         self.dropping = on;
         self.next = now;
     }
 
-    /// Un dépôt à cet endroit va-t-il à la conversation (vrai) ou sur l'étagère ?
-    pub fn drop_asks(&self, (x, y): (f32, f32)) -> bool {
-        match self.shelf.zones {
-            _ if !crate::shelf::ON => true,
-            Some([keep, _]) if keep.contains(x, y) => false,
-            Some([_, ask]) if ask.contains(x, y) => true,
-            _ => self.shelf.ask,
+    /// Destinations proposées, de gauche à droite. Le téléphone passe par la synchro : sans compte, il n'y est pas.
+    pub(super) fn drop_choices(&self) -> Vec<DropTo> {
+        let all = [(DropTo::Keep, crate::shelf::ON), (DropTo::Phone, self.m.sync_on()), (DropTo::Ask, true)];
+        all.into_iter().filter(|c| c.1).map(|c| c.0).collect()
+    }
+
+    /// Où va un dépôt à cet endroit ? Hors des zones, jamais au téléphone : rien ne sort du PC sans l'avoir visé.
+    pub fn drop_to(&self, (x, y): (f32, f32)) -> DropTo {
+        match self.shelf.zones.iter().find(|z| z.1.contains(x, y)) {
+            Some(z) => z.0,
+            None if self.shelf.ask || !crate::shelf::ON => DropTo::Ask,
+            None => DropTo::Keep,
         }
+    }
+
+    /// Un fichier part vers le téléphone.
+    pub fn phone_sending(&mut self, name: &str, pct: u8, now: f64) {
+        self.now = now;
+        let text = if pct == 0 { format!("Envoi de {}…", short(name)) } else { format!("Envoi de {} · {pct} %", short(name)) };
+        match &mut self.toast {
+            // Déjà affiché : il reste en place au lieu de réapparaître à chaque pas.
+            Some(t) if pct > 0 => *t = (text, now - 1.0),
+            _ => self.say(&text),
+        }
+        self.next = now;
+    }
+
+    /// Fichier déposé sur le serveur : on l'annonce au téléphone. Sinon, on dit pourquoi, même dock rangé.
+    pub fn phone_sent(&mut self, r: Result<Map<String, Value>, String>, now: f64) {
+        self.now = now;
+        let (text, icon) = match r {
+            // Synchro coupée pendant l'envoi : plus personne à prévenir.
+            Ok(_) if !self.m.sync_on() => ("Fichier non envoyé : synchro désactivée".to_string(), "x"),
+            Ok(f) => {
+                let name = short(f.s("name"));
+                self.m.phone_file_add(f);
+                (format!("{name} envoyé au téléphone"), "phone")
+            }
+            Err(e) => (e, "x"),
+        };
+        if self.state.open() {
+            self.say(&text);
+        } else {
+            self.notice(text, icon, Tab::Today, None);
+        }
+        self.next = now;
     }
 
     /// Fichiers déposés sur l'étagère.
@@ -152,7 +211,7 @@ impl Ui {
         let ico = Rect::new(r.x + if tall { 9.0 } else { 4.0 }, r.cy() - side / 2.0, side, side);
         cv.fill(&ico, 9.0, self.t.field);
         let mark = Rect::centered(ico.cx(), ico.cy(), side / 2.0, side / 2.0);
-        cv.icon(icon(f.s("path"), f.b("dir")), &mark, self.t.accent, 2.0, false);
+        cv.icon(icon(f.s("path"), f.b("dir")), &mark, self.t.ink(), 2.0, false);
         let x = ico.right() + 10.0;
         let cross = Rect::new(r.right() - 34.0, r.cy() - 14.0, 28.0, 28.0);
         let w = cross.x - 8.0 - x;
@@ -217,7 +276,7 @@ impl Ui {
         });
     }
 
-    /// Les deux zones de dépôt, par-dessus le panneau tant que des fichiers le survolent.
+    /// Les zones de dépôt, par-dessus le panneau tant que des fichiers le survolent.
     pub(super) fn drop_zones(&mut self, cv: &mut Canvas) {
         let on = self.dropping && self.state == State::Panel;
         let op = self.on(key("zones-op", 0), on, 200.0, Ease::Css);
@@ -226,27 +285,35 @@ impl Ui {
         }
         let s = &self.m.settings;
         let p = Rect::new(PAD + 8.0, INSET + BAR_H + 6.0, s.width - 16.0, s.panel_h - 14.0);
-        let w = (p.w - 10.0) / 2.0;
-        let zones = [Rect::new(p.x, p.y, w, p.h), Rect::new(p.x + w + 10.0, p.y, w, p.h)];
+        let choices = self.drop_choices();
+        let n = choices.len() as f32;
+        let w = (p.w - 10.0 * (n - 1.0)) / n;
+        let zones: Vec<(DropTo, Rect)> =
+            choices.iter().enumerate().map(|(i, c)| (*c, Rect::new(p.x + i as f32 * (w + 10.0), p.y, w, p.h))).collect();
         if on {
-            self.shelf.zones = Some(zones.map(|z| cv.to_view(&z)));
+            self.shelf.zones = zones.iter().map(|(c, z)| (*c, cv.to_view(z))).collect();
         }
-        let asks = self.drop_asks(self.mouse);
+        let to = self.drop_to(self.mouse);
         let g = self.fx(cv, &p, op, 1.0, 0.0, 0.0);
         let (a, base) = (self.t.accent, Color { a: 1.0, ..self.t.fill });
         cv.fill(&p.inset(-4.0), 20.0, base);
-        let labels = [
-            ("inbox", "Garder sur l'étagère", "Pour le ressortir ailleurs"),
-            ("sparkles", "Demander à Aeria", "Pour en parler dans le chat"),
-        ];
-        for (i, (z, (icon, title, sub))) in zones.iter().zip(labels).enumerate() {
-            let lit = self.on(key("zone", i), asks == (i == 1), 200.0, Ease::Css);
+        // Dock étroit à trois zones : les sous-titres ne tiennent plus.
+        let roomy = w >= 190.0;
+        for (c, z) in &zones {
+            let (icon, title, brief, sub) = match c {
+                DropTo::Keep => ("inbox", "Garder sur l'étagère", "Garder", "Pour le ressortir ailleurs"),
+                DropTo::Phone => ("phone", "Envoyer au téléphone", "Téléphone", "Dans ses téléchargements"),
+                DropTo::Ask => ("sparkles", "Demander à Aeria", "Demander", "Pour en parler dans le chat"),
+            };
+            let lit = self.on(key("zone", *c as usize), to == *c, 200.0, Ease::Css);
             cv.fill(z, 18.0, a.fade(lerp(0.05, 0.24, lit)));
             cv.border(z, 18.0, lerp(1.0, 2.0, lit), a.mix(lit, self.t.stroke_hi));
             let k = lerp(30.0, 36.0, lit);
             cv.icon(icon, &Rect::centered(z.cx(), z.cy() - 30.0, k, k), a, 1.8, false);
-            cv.text_in(title, &text(15.0, 650), &Rect::new(z.x, z.cy() + 2.0, z.w, 22.0), self.t.fg);
-            cv.text_in(sub, &text(12.5, 400), &Rect::new(z.x, z.cy() + 26.0, z.w, 18.0), self.t.fg2);
+            cv.text_in(if roomy { title } else { brief }, &text(15.0, 650), &Rect::new(z.x, z.cy() + 2.0, z.w, 22.0), self.t.fg);
+            if roomy {
+                cv.text_in(sub, &text(12.5, 400), &Rect::new(z.x, z.cy() + 26.0, z.w, 18.0), self.t.fg2);
+            }
         }
         self.fx_end(cv, g);
     }
@@ -295,9 +362,25 @@ mod tests {
         // Deux zones ; ailleurs, le dépôt va à l'étagère.
         ui.set_dropping(true, now);
         draw(&mut ui, &mut cv, &s, &mut now);
-        let [keep, ask] = ui.shelf.zones.unwrap();
-        assert!(!ui.drop_asks((keep.cx(), keep.cy())) && ui.drop_asks((ask.cx(), ask.cy())) && !ui.drop_asks((400.0, 2.0)));
+        let seen = |ui: &Ui| ui.shelf.zones.iter().map(|z| (z.0, ui.drop_to((z.1.cx(), z.1.cy())))).collect::<Vec<_>>();
+        assert_eq!(seen(&ui), [(DropTo::Keep, DropTo::Keep), (DropTo::Ask, DropTo::Ask)]);
+        assert_eq!(ui.drop_to((400.0, 2.0)), DropTo::Keep);
         ui.set_dropping(false, now);
+
+        // Synchro activée : le téléphone s'ajoute, au milieu. Envoyé, le fichier est annoncé par la synchro.
+        ui.m.sync_start(false);
+        ui.m.sync_fresh();
+        ui.set_dropping(true, now);
+        draw(&mut ui, &mut cv, &s, &mut now);
+        assert_eq!(seen(&ui).iter().map(|z| z.1).collect::<Vec<_>>(), [DropTo::Keep, DropTo::Phone, DropTo::Ask]);
+        assert_eq!(ui.drop_to((400.0, 2.0)), DropTo::Keep);
+        ui.set_dropping(false, now);
+        let f = serde_json::json!({"id": "f1", "name": "a.txt", "created": crate::clock::now_ms()});
+        ui.phone_sent(Err("panne".into()), now);
+        assert!(ui.m.sync_fresh().is_empty());
+        ui.phone_sent(Ok(f.as_object().cloned().unwrap()), now);
+        assert!(matches!(&ui.m.sync_fresh()[..], [c] if c.kind == "phoneFiles" && c.id == "f1"));
+        ui.m.sync_stop();
 
         // Gardés une seule fois, et retrouvés au prochain lancement.
         let files: Vec<_> = ["a.txt", "b.txt"].map(|n| dir.join(n)).to_vec();

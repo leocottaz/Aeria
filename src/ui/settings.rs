@@ -64,7 +64,7 @@ impl Ui {
             cv.fill(&r, 10.0, t.accent.fade(0.16).mix(sel, t.hover.fade(h)));
             let c = t.fg.mix(h.max(sel), t.fg2);
             let x = if narrow { r.cx() - 7.5 } else { r.x + 10.0 };
-            cv.icon(icon, &Rect::new(x, r.cy() - 7.5, 15.0, 15.0), t.accent.mix(sel, c), 2.0, false);
+            cv.icon(icon, &Rect::new(x, r.cy() - 7.5, 15.0, 15.0), t.ink().mix(sel, c), 2.0, false);
             if !narrow {
                 cv.text(label, &text(12.5, if on { 600 } else { 400 }), r.x + 34.0, r.cy() - 9.06, 100.0, c);
             }

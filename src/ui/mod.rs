@@ -33,6 +33,7 @@ use crate::model::{Model, Rec, TimerState};
 use crate::note::Tool;
 pub use field::Field;
 use moment::Moment;
+pub use shelf::DropTo;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -428,6 +429,15 @@ impl Theme {
                 dark,
             }
         }
+    }
+
+    /// Accent pour un texte ou une icône posés sur le verre : éclairci (thème sombre) ou foncé (thème clair) juste
+    /// assez pour rester lisible, même survolé. `accent` seul est fait pour les fonds, sous du texte blanc ; celui
+    /// d'une pochette est presque invisible en texte.
+    pub(crate) fn ink(&self) -> Color {
+        let back = self.hover.over(self.glass_a.over(Color { a: 1.0, ..self.fill }));
+        let end = if self.dark { Color::WHITE } else { Color::rgba(16, 16, 28, 1.0) };
+        (0..20).map(|i| self.accent.mix(1.0 - i as f32 * 0.05, end)).find(|c| c.contrast(back) >= 4.5).unwrap_or(end)
     }
 }
 
@@ -1349,7 +1359,7 @@ impl Ui {
         self.phone_overlay(cv);
         self.draw_popup(cv);
         self.draw_toast(cv);
-        if crate::shelf::ON {
+        if self.drop_choices().len() > 1 {
             self.drop_zones(cv);
         } else {
             self.drop_hint(cv);
@@ -1445,7 +1455,7 @@ impl Ui {
         cv.save();
         cv.translate(0.0, -6.0 * p);
         cv.rotate_at(-4.0 * p, r.cx(), r.cy());
-        cv.icon(icon, &r, self.t.accent, 2.0, false);
+        cv.icon(icon, &r, self.t.ink(), 2.0, false);
         cv.restore();
         let (fg, fg2) = (self.t.fg, self.t.fg2);
         cv.text_in(title, &text(14.0, 700), &Rect::new(a.x, r.bottom() + 10.0, a.w, 20.3), fg);

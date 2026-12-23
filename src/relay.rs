@@ -6,8 +6,9 @@ use crate::feed::{Feed, News};
 use crate::http::{self, End};
 use crate::stop::Stop;
 use crate::sync::{self, Change};
-use serde_json::{json, Value};
-use std::path::Path;
+use serde_json::{json, Map, Value};
+use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::Arc;
@@ -17,6 +18,12 @@ use std::time::Duration;
 pub const HOST: &str = "aeria.leocottaz.fr";
 /// Taille d'un envoi au plus (avant chiffrement).
 const MAX_SEND: usize = 1 << 20;
+/// Fichier envoyé au téléphone : taille au plus, et taille d'un morceau (avant chiffrement ; 64 morceaux au plus
+/// côté serveur).
+pub const MAX_FILE: u64 = 100_000_000;
+const PART: usize = 2 << 20;
+/// Le serveur efface au bout de 7 jours un fichier que personne n'est venu chercher (ms).
+pub const KEEP_FILES: i64 = 7 * 86_400_000;
 /// Tours de PBKDF2 sur le mot de passe. Changer ce nombre (ou les préfixes de `derive`) rend les comptes
 /// existants inaccessibles ; Android fait le même calcul (`AeriaSync.kt`).
 const ROUNDS: u32 = 200_000;
@@ -136,6 +143,10 @@ pub enum Event {
     Devices(Result<Vec<Device>, String>),
     /// appareil retiré (son identifiant)
     Removed(Result<String, String>),
+    /// fichier en route vers le téléphone : son nom, et où en est l'envoi (0-100)
+    Sending(String, u8),
+    /// fichier déposé sur le serveur (à annoncer au téléphone), ou pourquoi il ne l'est pas
+    FileSent(Result<Map<String, Value>, String>),
 }
 
 enum Fail {
@@ -146,10 +157,14 @@ enum Fail {
 
 /// Requête JSON au serveur.
 fn call(host: &str, token: &str, method: &str, path: &str, body: &Value) -> Result<Value, Fail> {
-    let headers = format!("Authorization: Bearer {token}\r\nContent-Type: application/json\r\n");
     let body = if body.is_null() { String::new() } else { body.to_string() };
+    call_raw(host, token, method, path, "application/json", body.as_bytes())
+}
+
+fn call_raw(host: &str, token: &str, method: &str, path: &str, kind: &str, body: &[u8]) -> Result<Value, Fail> {
+    let headers = format!("Authorization: Bearer {token}\r\nContent-Type: {kind}\r\n");
     let mut text = String::new();
-    match http::stream(host, method, path, &headers, body.as_bytes(), &Stop::default(), |l| text += &l) {
+    match http::stream(host, method, path, &headers, body, &Stop::default(), |l| text += &l) {
         End::Done => serde_json::from_str(&text).map_err(|_| Fail::Net("réponse illisible".into())),
         End::Status(s, b) => {
             let v: Value = serde_json::from_str(&b).unwrap_or_default();
@@ -236,6 +251,84 @@ pub fn leave(a: Account) {
             std::thread::sleep(Duration::from_secs(pause));
         }
     });
+}
+
+/// Dépose des fichiers sur le serveur pour le téléphone, l'un après l'autre, chiffrés par morceaux. Fil de fond.
+pub fn send_files(feed: &Feed, a: Account, paths: Vec<PathBuf>) {
+    let feed = feed.clone();
+    std::thread::spawn(move || {
+        for p in paths {
+            let r = send_file(&a, &p, &mut |name, pct| feed.send(News::Sync(Event::Sending(name.into(), pct))), &mut |path, body| {
+                let (method, kind) = if body.is_empty() { ("DELETE", "application/json") } else { ("POST", "application/octet-stream") };
+                call_raw(&a.host, &a.token, method, path, kind, body).map(|_| ())
+            });
+            feed.send(News::Sync(Event::FileSent(r)));
+        }
+    });
+}
+
+/// Donnée associée d'un morceau : il ne se déchiffre qu'à sa place, dans son fichier (même calcul sur Android).
+fn part_aad(space: &str, id: &str, n: usize) -> String {
+    format!("{space}:{id}:{n}")
+}
+
+/// `put` envoie un morceau à cette adresse ; sans contenu, il efface le fichier. Renvoie l'annonce pour le téléphone.
+fn send_file(
+    a: &Account, path: &Path, step: &mut dyn FnMut(&str, u8), put: &mut dyn FnMut(&str, &[u8]) -> Result<(), Fail>,
+) -> Result<Map<String, Value>, String> {
+    let name = crate::shelf::names(&path.to_string_lossy()).0;
+    let unreadable = |_| format!("{name} : fichier illisible");
+    let meta = std::fs::metadata(path).map_err(unreadable)?;
+    if meta.is_dir() {
+        return Err(format!("{name} : un dossier ne s'envoie pas, compresse-le d'abord"));
+    }
+    if meta.len() > MAX_FILE {
+        return Err(format!("{name} : trop gros ({} au plus)", crate::shelf::size(MAX_FILE as i64)));
+    }
+    step(&name, 0);
+    let mut file = std::fs::File::open(path).map_err(unreadable)?;
+    let id: String = sync::random::<16>().iter().map(|b| format!("{b:02x}")).collect();
+    let (mut n, mut size) = (0, 0u64);
+    let mut run = || -> Result<(), String> {
+        loop {
+            let mut part = Vec::new();
+            file.by_ref().take(PART as u64).read_to_end(&mut part).map_err(unreadable)?;
+            // Un fichier vide a quand même un morceau.
+            if part.is_empty() && n > 0 {
+                return Ok(());
+            }
+            size += part.len() as u64;
+            if size > MAX_FILE {
+                return Err(format!("{name} : le fichier grossit pendant l'envoi"));
+            }
+            let blob = sync::seal_raw(&a.key, &part_aad(&a.space, &id, n), &part);
+            let mut pauses = [2, 10].into_iter();
+            loop {
+                match put(&format!("/v1/files/{id}/{n}"), &blob) {
+                    Ok(()) => break,
+                    Err(Fail::Refused(_)) => return Err("Ce PC n'a plus accès au compte".into()),
+                    // Un relais d'avant cette fonction ne connaît pas l'adresse.
+                    Err(Fail::Net(e)) if e == "inconnu" => return Err("Le serveur ne prend pas encore les fichiers".into()),
+                    Err(Fail::Net(e)) => match pauses.next() {
+                        Some(s) if !cfg!(test) => std::thread::sleep(Duration::from_secs(s)),
+                        Some(_) => {}
+                        None => return Err(format!("{name} non envoyé : {e}")),
+                    },
+                }
+            }
+            n += 1;
+            step(&name, (size * 100 / meta.len().max(1)).min(100) as u8);
+            if part.len() < PART {
+                return Ok(());
+            }
+        }
+    };
+    if let Err(e) = run() {
+        let _ = put(&format!("/v1/files/{id}"), &[]);
+        return Err(e);
+    }
+    let v = json!({"id": id, "name": name, "size": size, "parts": n, "created": crate::clock::now_ms(), "from": a.dev});
+    Ok(v.as_object().cloned().unwrap_or_default())
 }
 
 /// Fils d'envoi et de réception ; s'arrêtent quand on lâche la valeur.
@@ -374,6 +467,51 @@ mod tests {
         let v: Value = serde_json::from_slice(&sync::unb64(b64).unwrap()).unwrap();
         assert_eq!((v["h"].as_str(), v["s"].as_str(), v["t"].as_str()), (Some("h.fr"), Some("s1"), Some("t2")));
         assert_eq!(sync::unb64(v["k"].as_str().unwrap()).unwrap(), vec![7; 32]);
+    }
+
+    #[test]
+    fn fichier_envoye_par_morceaux() {
+        let a = Account { host: "h".into(), space: "s1".into(), token: "t".into(), key: [7; 32], dev: "pc".into(), email: String::new() };
+        let dir = std::env::temp_dir().join(format!("aeria-envoi-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("Été.bin");
+        let data: Vec<u8> = (0..PART + 5).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&path, &data).unwrap();
+
+        // Une coupure passagère ne fait pas perdre le fichier.
+        let (mut got, mut fails, mut last) = (Vec::new(), 1, 0);
+        let f = send_file(&a, &path, &mut |_, p| last = p, &mut |to, body| {
+            if to.ends_with("/1") && fails > 0 {
+                fails -= 1;
+                return Err(Fail::Net("coupure".into()));
+            }
+            got.push((to.to_string(), body.to_vec()));
+            Ok(())
+        });
+        let f = f.unwrap();
+        let id = f["id"].as_str().unwrap();
+        assert_eq!((f["name"].as_str(), f["size"].as_u64(), f["parts"].as_u64(), last), (Some("Été.bin"), Some(data.len() as u64), Some(2), 100));
+        let mut back = Vec::new();
+        for (n, (to, blob)) in got.iter().enumerate() {
+            assert_eq!(*to, format!("/v1/files/{id}/{n}"));
+            back.extend(sync::open(&a.key, &part_aad("s1", id, n), &sync::b64(blob)).unwrap());
+            assert!(sync::open(&a.key, &part_aad("s1", id, n + 1), &sync::b64(blob)).is_none(), "à sa place seulement");
+        }
+        assert!(back == data);
+
+        // Panne durable : ce qui était parti est effacé du serveur, rien n'est annoncé.
+        let mut deleted = false;
+        let r = send_file(&a, &path, &mut |_, _| {}, &mut |_, body| {
+            deleted |= body.is_empty();
+            Err(Fail::Net("panne".into()))
+        });
+        assert!(r.unwrap_err().contains("panne") && deleted);
+
+        // Vide : un morceau quand même. Dossier : refusé.
+        std::fs::write(&path, "").unwrap();
+        assert_eq!(send_file(&a, &path, &mut |_, _| {}, &mut |_, _| Ok(())).unwrap()["parts"], 1);
+        assert!(send_file(&a, &dir, &mut |_, _| {}, &mut |_, _| panic!()).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
