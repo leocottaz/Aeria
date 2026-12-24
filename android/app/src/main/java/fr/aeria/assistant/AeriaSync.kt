@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.util.Base64
 import android.util.Log
 import org.json.JSONArray
@@ -70,6 +71,7 @@ object AeriaSync {
             for (k in LISTS) l.diff(k, load(c, k), if (early) 1 else System.currentTimeMillis())
             write(c, "sync", l.json())
         }
+        LinkService.kick()
     }
 
     /**
@@ -296,11 +298,13 @@ object AeriaSync {
 
     private class Refused(msg: String) : Exception(msg)
 
-    private fun call(a: Account, method: String, path: String, body: JSONObject?, waitS: Int = 0): JSONObject =
-        request(a.host, a.token, method, path, body, waitS)
+    private fun call(a: Account, method: String, path: String, body: JSONObject?, waitS: Int = 0, line: Line? = null): JSONObject =
+        request(a.host, a.token, method, path, body, waitS, line)
 
-    private fun request(host: String, token: String, method: String, path: String, body: JSONObject?, waitS: Int): JSONObject {
+    private fun request(host: String, token: String, method: String, path: String, body: JSONObject?, waitS: Int,
+                        line: Line? = null): JSONObject {
         val con = URL("https://$host$path").openConnection() as HttpURLConnection
+        line?.opened(con)
         con.requestMethod = method
         con.connectTimeout = 15_000
         con.readTimeout = (waitS + 20) * 1000
@@ -311,6 +315,7 @@ object AeriaSync {
             con.outputStream.use { it.write(body.toString().toByteArray()) }
         }
         val code = con.responseCode
+        line?.replied()
         if (code != 200) {
             val msg = try {
                 JSONObject(con.errorStream.bufferedReader().readText()).optString("error")
@@ -358,8 +363,15 @@ object AeriaSync {
     private val filer = Executors.newSingleThreadExecutor()
     /** Fichiers en attente : pris à part, pour ne pas retarder la synchro. */
     private fun filesSoon(c: Context) {
-        if (load(c, PhoneLinks.LIST).length() > 0) filer.execute { PhoneLinks.show(c) }
-        if (load(c, "phoneFiles").length() > 0) filer.execute { PhoneFiles.fetch(c) }
+        if (load(c, PhoneLinks.LIST).length() > 0) aside(c) { PhoneLinks.show(c) }
+        if (load(c, "phoneFiles").length() > 0) aside(c) { PhoneFiles.fetch(c) }
+    }
+
+    /** À part, en gardant le téléphone éveillé jusqu'au bout (dix minutes au plus). */
+    private fun aside(c: Context, f: () -> Unit) {
+        val wake = c.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "aeria:fichiers")
+        wake.acquire(600_000)
+        filer.execute { try { f() } finally { if (wake.isHeld) wake.release() } }
     }
 
     /** État pour l'écran : vrai = à jour, faux = hors ligne, null = pas jumelé ou accès refusé. */
@@ -367,8 +379,11 @@ object AeriaSync {
         private set
 
     /** Envoie ce qui attend, puis reçoit les changements (attente de `waitS` s au plus s'il n'y en a pas). */
-    private fun exchange(c: Context, waitS: Int): Boolean {
+    private fun exchange(c: Context, waitS: Int, line: Line? = null): Boolean {
+        line?.failed = false
         val a = account(c) ?: return false
+        // Compte changé pendant l'attente : la réponse concerne l'ancien.
+        fun stale() = account(c)?.token != a.token
         try {
             while (true) {
                 val batch = synchronized(this) { ledger(c).outbox.take(200) }
@@ -386,7 +401,8 @@ object AeriaSync {
             var wait = waitS
             while (more) {
                 val seen = synchronized(this) { ledger(c).seen }
-                val r = call(a, "GET", "/v1/changes?since=$seen&wait=$wait", null, wait)
+                val r = call(a, "GET", "/v1/changes?since=$seen&wait=$wait", null, wait, line)
+                if (stale()) return false
                 // Changements reçus : on prend la suite sans attendre, puis l'écran est prévenu aussitôt
                 // (sinon une nouvelle requête longue le retarderait jusqu'à 25 s).
                 wait = 0
@@ -398,6 +414,7 @@ object AeriaSync {
             online = true
             return changed
         } catch (_: Refused) {
+            if (stale()) return false
             online = null
             forget(c)
             prefs(c).edit().putBoolean("refused", true).apply()
@@ -405,6 +422,7 @@ object AeriaSync {
         } catch (e: Exception) {
             Log.i(TAG, "synchro : ${e.message}")
             online = false
+            line?.failed = true
             return false
         }
     }
@@ -484,4 +502,12 @@ object AeriaSync {
     }
 
     fun stopLive() { live++ }
+
+    /** Un tour de la réception instantanée (`LinkService`) : attend jusqu'à `waitS` s un changement du PC. */
+    fun listen(c: Context, waitS: Int, line: Line) {
+        val app = c.applicationContext
+        val before = online
+        if (exchange(app, waitS, line) || before != online) notifyChange()
+        filesSoon(app)
+    }
 }

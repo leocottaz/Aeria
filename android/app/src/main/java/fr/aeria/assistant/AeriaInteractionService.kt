@@ -13,6 +13,7 @@ class AeriaInteractionService : VoiceInteractionService() {
         super.onReady()
         running = this
         Log.i("Aeria", "service d'assistant prêt")
+        LinkService.plan(this)
     }
 
     override fun onShutdown() {

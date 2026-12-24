@@ -61,5 +61,6 @@ sur le téléphone fonctionnent **sans connexion** : ta voix et tes questions re
 | Micro | dictée dans le panneau d'assistant |
 | Contacts | trouver un numéro quand tu demandes d'appeler ou d'écrire à quelqu'un, sur le téléphone seulement |
 | Notifications, alarmes exactes | rappels à l'heure |
+| Service au premier plan, batterie sans restriction | garder la connexion au serveur relais pour recevoir tout de suite ce que tu envoies du PC (à couper dans les réglages) |
 | Installer des applis | mises à jour d'Aeria depuis GitHub |
 | Texte de l'écran | seulement quand tu ouvres l'assistant, pour qu'il voie ce que tu regardes |

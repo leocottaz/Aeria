@@ -8,6 +8,11 @@ existe, sinon celle de `## X.Y.Z`.
 Les versions 1.4.0 et précédentes (version C++) : voir les
 [releases GitHub](https://github.com/leocottaz/Aeria/releases).
 
+## 2.3.0
+
+**Nouveautés :**
+- Sur le téléphone, ce que tu envoies du PC (fichiers, liens, numéros, rappels) arrive tout de suite, même appli fermée. Android affiche pour cela une notification permanente, que tu peux masquer ; à couper dans les réglages de l'appli, carte Synchro.
+
 ## 2.2.1
 
 **Nouveautés :**

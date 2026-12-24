@@ -43,7 +43,7 @@ Les requêtes d'un appareil portent `Authorization: Bearer <jeton>` ; corps et r
 | `GET /v1/devices` | appareil | `{"devices": [{"id","name","created","self"}]}` |
 | `DELETE /v1/devices/<id>` | appareil | retire un appareil (téléphone perdu) |
 | `POST /v1/changes` `{"blob"}` | appareil | `{"seq"}` : bloc ajouté au journal |
-| `GET /v1/changes?since=N&wait=S` | appareil | `{"items": [{"seq","dev","blob"}], "last"}` ; attend jusqu'à `S` s (30 au plus) s'il n'y a rien après `N` |
+| `GET /v1/changes?since=N&wait=S` | appareil | `{"items": [{"seq","dev","blob"}], "last"}` ; attend jusqu'à `S` s (300 au plus) s'il n'y a rien après `N` |
 | `POST /v1/files/<id>/<n>` (octets) | appareil | `{"ok"}` : morceau `n` (0 à 63) d'un fichier pour le téléphone |
 | `GET /v1/files/<id>/<n>` | appareil | les octets du morceau |
 | `DELETE /v1/files/<id>` | appareil | efface le fichier |

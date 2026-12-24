@@ -508,14 +508,15 @@ class MainActivity : Activity() {
             startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName")))
         }
         val held = getSystemService(RoleManager::class.java)?.isRoleHeld(RoleManager.ROLE_ASSISTANT) == true
-        if (held && Miui.autostart(this) == false) pill("Démarrage automatique") {
+        val stay = held || LinkService.wanted(this)
+        if (stay && Miui.autostart(this) == false) pill("Démarrage automatique") {
             AlertDialog.Builder(this).setTitle("Démarrage automatique")
-                .setMessage("Sans lui, le téléphone ne peut pas relancer l'assistant après un nettoyage : le panneau s'ouvre mais n'entend plus rien.\n\n" +
+                .setMessage("Sans lui, le téléphone ne peut pas relancer Aeria après un nettoyage : ce que tu envoies du PC n'arrive plus tout de suite, et le panneau d'assistant s'ouvre mais n'entend plus rien.\n\n" +
                     "Active Aeria dans la liste. Astuce : verrouille aussi Aeria dans les applis récentes (appui long › cadenas) pour qu'un balayage ne la ferme pas.")
                 .setPositiveButton("Ouvrir le réglage") { _, _ -> Miui.openAutostart(this) }
                 .setNegativeButton("Plus tard", null).show()
         }
-        if (held && !Miui.batteryFree(this)) pill("Batterie sans restriction") { Miui.askBattery(this) }
+        if (stay && !Miui.batteryFree(this)) pill("Batterie sans restriction") { Miui.askBattery(this) }
         if (AeriaInteractionService.detached(this)) pill("Réactiver l'assistant") {
             AlertDialog.Builder(this).setTitle("Réactiver l'assistant")
                 .setMessage("Android a détaché le service d'assistant d'Aeria (souvent après un arrêt forcé ou une autorisation changée) : " +
@@ -981,6 +982,14 @@ class MainActivity : Activity() {
                         }
                         .setNegativeButton("Annuler", null).show()
                 }))
+            val instant = LinkService.enabled(this)
+            c.addView(Ui.row(this, Ui.button(this, if (instant) "✓ Réception instantanée" else "Réception instantanée") {
+                LinkService.setEnabled(this, !instant); show(); showAlerts()
+            }))
+            c.addView(Ui.text(this, if (instant) "Ce que tu envoies du PC arrive tout de suite, même appli fermée. Android affiche pour cela " +
+                "une notification permanente, que tu peux masquer (appui long dessus)."
+                else "Appli fermée, ce que tu envoies du PC peut mettre 15 minutes ou plus à arriver.", 12f, 2)
+                .apply { layoutParams = Ui.params(this@MainActivity, top = 8f) })
             add(c)
             return
         }

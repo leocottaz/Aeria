@@ -31,8 +31,8 @@ const MAX_BODY: usize = 8 << 20;
 const MAX_REPLY: usize = 4 << 20;
 /// Taille d'un espace au plus.
 const MAX_SPACE: usize = 256 << 20;
-/// Attente d'une requête longue au plus (s).
-const MAX_WAIT: u64 = 30;
+/// Attente d'une requête longue au plus (s) : le téléphone, appli fermée, en demande 240 (`LinkService.kt`).
+const MAX_WAIT: u64 = 300;
 /// Appareils par espace au plus.
 const MAX_DEVICES: usize = 16;
 /// Comptes créés depuis une même adresse IP, par heure, au plus.
@@ -844,6 +844,7 @@ mod tests {
             assert_eq!(go(&mut s, "POST", "/v1/changes", &pc, json!({"blob": blob})).status, 200);
         }
         assert!(matches!(s.route(&req("GET", "/v1/changes?since=0&wait=5", &tel, Value::Null)), Route::Wait { wait: 5, .. }));
+        assert!(matches!(s.route(&req("GET", "/v1/changes?since=0&wait=9999", &tel, Value::Null)), Route::Wait { wait: MAX_WAIT, .. }));
         let r = s.changes(&space, 0).unwrap();
         assert_eq!(r.body["last"], 2);
         assert_eq!(r.body["items"][1]["blob"], "deux");

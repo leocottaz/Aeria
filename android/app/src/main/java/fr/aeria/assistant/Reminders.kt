@@ -184,6 +184,8 @@ class ReminderReceiver : BroadcastReceiver() {
 class SyncJob : JobService() {
     override fun onStartJob(p: JobParameters): Boolean {
         Thread {
+            // Réception instantanée arrêtée par le téléphone, ou connexion morte : on la relance.
+            LinkService.plan(this)
             AeriaSync.syncBlocking(this)
             Reminders.check(this)
             jobFinished(p, false)
@@ -195,6 +197,7 @@ class SyncJob : JobService() {
 
     companion object {
         fun plan(c: Context) {
+            LinkService.plan(c)
             val js = c.getSystemService(JobScheduler::class.java) ?: return
             if (AeriaSync.account(c) == null) { js.cancel(1); return }
             if (js.getPendingJob(1) != null) return
