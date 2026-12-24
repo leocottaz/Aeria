@@ -106,6 +106,23 @@ fn line_at(lines: &[Line], pos: i64) -> Option<usize> {
     lines.partition_point(|l| l.at <= pos + LEAD).checked_sub(1)
 }
 
+/// Morceaux de ligne à dessiner (début, fin, éclairage) : les mots voisins de même teinte vont ensemble, et ce qui
+/// précède le premier instant va avec lui. `end` = fin du texte affiché, parfois coupé avant les derniers mots.
+fn runs(words: &[(i64, usize)], ks: impl Iterator<Item = f32>, end: usize) -> Vec<(usize, usize, f32)> {
+    let mut out: Vec<(usize, usize, f32)> = Vec::new();
+    for (w, k) in words.iter().zip(ks).filter(|(w, _)| w.1 < end) {
+        match out.last_mut() {
+            None => out.push((0, end, k)),
+            Some(p) if p.2 != k => {
+                p.1 = w.1;
+                out.push((w.1, end, k));
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
 impl Ui {
     // -------------------------------------------------------------- nouvelles
 
@@ -227,15 +244,15 @@ impl Ui {
         if dur > 0 { (self.position() as f32 / dur as f32).clamp(0.0, 1.0) } else { 0.0 }
     }
 
-    /// Ligne de paroles du mini-dock : texte, et vrai si c'est un silence.
-    pub(super) fn lyric(&self) -> Option<(String, bool)> {
+    /// Ligne de paroles du mini-dock ; texte vide = silence.
+    pub(super) fn lyric(&self) -> Option<&Line> {
         let s = &self.m.settings;
         let Lyrics::Ready { synced: true, lines } = &self.music.lyrics else { return None };
         if !self.music.playing() || !s.lyrics_open || !s.mini_lyrics {
             return None;
         }
-        let line = line_at(lines, self.position()).map_or("", |i| &lines[i].text);
-        Some(if line.is_empty() { ("♪".into(), true) } else { (line.into(), false) })
+        const SILENCE: &Line = &Line { at: 0, text: String::new(), words: Vec::new() };
+        Some(line_at(lines, self.position()).map_or(SILENCE, |i| &lines[i]))
     }
 
     /// Réveille le dessin à la prochaine ligne : entre deux, rien ne change.
@@ -748,7 +765,8 @@ impl Ui {
                 self.text_glow(cv, &Rect { w: l.w, ..line }, st.line, 22.0, 0.7 * lit);
             }
             if lit > 0.003 && !lines[i].words.is_empty() {
-                self.sung(cv, &l, &line, i, &lines[i], |k| fg.mix(lit * lerp(0.3, 1.0, k), idle).fade(past));
+                let end = lines[i].text.encode_utf16().count();
+                self.sung(cv, &l, (line.x, y), end, &lines[i].words, |k| fg.mix(lit * lerp(0.3, 1.0, k), idle).fade(past));
             } else {
                 cv.draw(&l, line.x, y, c);
             }
@@ -756,37 +774,35 @@ impl Ui {
         }
         self.music.rows = Some(rows);
         self.wake_line();
-        self.wake_word(lines, cur);
     }
 
-    /// Ligne en cours, mot par mot : chacun s'éclaire quand il est chanté. `color` = teinte d'un mot éclairé à `k`.
-    fn sung(&mut self, cv: &mut Canvas, l: &Layout, r: &Rect, i: usize, line: &Line, color: impl Fn(f32) -> Color) {
-        let pos = self.position() + LEAD;
-        // Mots voisins de même teinte : un seul dessin. Ce qui précède le premier instant va avec lui.
-        let mut parts: Vec<(usize, f32)> = Vec::new();
-        for (j, (at, start)) in line.words.iter().enumerate() {
-            let k = self.on(key("word", (i, j)), *at <= pos, 220.0, Ease::Css);
-            if parts.last().is_none_or(|p| p.1 != k) {
-                parts.push((if j == 0 { 0 } else { *start }, k));
-            }
-        }
-        let end = line.text.encode_utf16().count();
-        for (n, (a, k)) in parts.iter().enumerate() {
-            let b = parts.get(n + 1).map_or(end, |p| p.0);
-            for w in l.boxes(*a, b) {
-                cv.clip(&Rect::new(r.x + w.x, r.y + w.y, w.w, w.h));
-                cv.draw(l, r.x, r.y, color(*k));
+    /// Ligne en cours, mot par mot : chacun s'éclaire quand il est chanté, et le dessin se réveille au suivant.
+    /// `words` = instant et place de chacun, `color` = teinte d'un mot éclairé à `k`.
+    pub(super) fn sung(&mut self, cv: &mut Canvas, l: &Layout, (x, y): (f32, f32), end: usize, words: &[(i64, usize)], color: impl Fn(f32) -> Color) {
+        let (pos, fade) = (self.position() + LEAD, self.dur(220.0) as i64);
+        let ks = words.iter().map(|w| match pos - w.0 {
+            t if t < 0 => 0.0,
+            t if t >= fade => 1.0,
+            t => Ease::Css.at(t as f32 / fade as f32),
+        });
+        for (a, b, k) in runs(words, ks, end) {
+            for w in l.boxes(a, b) {
+                // Les lettres dépassent un peu de leur ligne (« g », « p ») : pas de coupe aux bords du texte. Entre
+                // deux lignes ou deux mots, le morceau voisin dessine ce qui dépasse.
+                let over = |edge: bool| if edge { 6.0 } else { 0.0 };
+                let (left, right) = (over(a == 0), over(b == end));
+                let (up, down) = (over(w.y < 0.5), over(w.bottom() > l.h - 0.5));
+                cv.clip(&Rect::new(x + w.x - left, y + w.y - up, w.w + left + right, w.h + up + down));
+                cv.draw(l, x, y, color(k));
                 cv.pop();
             }
         }
-    }
-
-    /// Réveille le dessin au prochain mot de la ligne en cours.
-    fn wake_word(&mut self, lines: &[Line], cur: Option<usize>) {
-        let pos = self.position() + LEAD;
-        let next = cur.and_then(|i| lines[i].words.iter().map(|w| w.0).filter(|t| *t > pos).min());
-        if let Some(t) = next.filter(|_| self.music.playing()) {
-            self.soon((t - pos).max(16) as f64);
+        if self.music.playing() {
+            if words.iter().any(|w| (0..fade).contains(&(pos - w.0))) {
+                self.soon(16.0);
+            } else if let Some(t) = words.iter().map(|w| w.0 - pos).filter(|t| *t > 0).min() {
+                self.soon(t.max(16) as f64);
+            }
         }
     }
 
@@ -831,6 +847,15 @@ impl Ui {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mots_regroupes() {
+        let w = [(0, 2), (0, 5), (0, 9), (0, 14)];
+        assert_eq!(runs(&w, [1.0, 1.0, 0.5, 0.0].into_iter(), 20), [(0, 9, 1.0), (9, 14, 0.5), (14, 20, 0.0)]);
+        // Texte coupé par « … » : les mots qui n'y sont plus ne comptent pas.
+        assert_eq!(runs(&w, [1.0, 1.0, 0.5, 0.0].into_iter(), 9), [(0, 9, 1.0)]);
+        assert!(runs(&[], [].into_iter(), 4).is_empty());
+    }
 
     #[test]
     fn ligne_en_cours() {

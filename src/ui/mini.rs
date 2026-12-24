@@ -25,12 +25,14 @@ pub(super) struct Notice {
     born: f64,
 }
 
-/// Ligne affichée : clé, texte, silence, icône d'une notification.
+/// Ligne affichée : texte, silence, icône d'une notification.
 #[derive(Clone, PartialEq)]
 struct Shown {
     text: String,
     gap: bool,
     icon: Option<&'static str>,
+    /// paroles mot par mot : instant et place de chacun
+    words: Vec<(i64, usize)>,
 }
 
 /// Ce que montrait la dernière image, pour animer les changements.
@@ -173,8 +175,11 @@ impl Ui {
     /// La notification passe devant les paroles.
     fn pill_line(&self) -> Option<Shown> {
         match &self.notice {
-            Some(n) => Some(Shown { text: n.text.clone(), gap: false, icon: Some(n.icon) }),
-            None => self.lyric().map(|(text, gap)| Shown { text, gap, icon: None }),
+            Some(n) => Some(Shown { text: n.text.clone(), gap: false, icon: Some(n.icon), words: vec![] }),
+            None => self.lyric().map(|l| {
+                let gap = l.text.is_empty();
+                Shown { text: if gap { "♪".into() } else { l.text.clone() }, gap, icon: None, words: l.words.clone() }
+            }),
         }
     }
 
@@ -311,7 +316,12 @@ impl Ui {
         let g = self.fx(cv, &Rect::new(room.x, y, room.w, l.h), op, scale, 0.0, dy);
         let lit = Rect::new(room.cx() - l.w / 2.0, y, l.w, l.h);
         self.text_glow(cv, &lit, LINE.line, 16.0, 0.65);
-        cv.draw(&l, room.x, y, if s.gap { self.t.fg3 } else { self.t.fg });
+        let (fg, idle) = (self.t.fg, self.t.fg3);
+        if s.words.is_empty() {
+            cv.draw(&l, room.x, y, if s.gap { idle } else { fg });
+        } else {
+            self.sung(cv, &l, (room.x, y), t.encode_utf16().count(), &s.words, |k| fg.mix(lerp(0.3, 1.0, k), idle));
+        }
         self.fx_end(cv, g);
     }
 
