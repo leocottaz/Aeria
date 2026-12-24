@@ -12,6 +12,7 @@ Les versions 1.4.0 et précédentes (version C++) : voir les
 
 **Nouveautés :**
 - Paroles mot par mot : quand la source le permet, chaque mot s'éclaire au moment où il est chanté.
+- Un rappel qui a sonné reste affiché en haut de l'écran, avec son texte et son heure, au lieu d'une simple cloche : « Fait » ou « +10 min » sans ouvrir le dock. Pareil pour un minuteur terminé.
 
 **Bugs résolus :**
 - Des balises techniques (« {agent:v1} », « <00:16.74> ») s'affichaient au milieu des paroles.

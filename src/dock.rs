@@ -725,7 +725,9 @@ impl Dock {
             && (cx - half..=cx + half).contains(&p.0)
             && !self.host.any_monitor_at(p.0, m.top - 1);
         let tab = self.visible(if state == State::Mini { State::Mini } else { State::Peek });
-        let over_tab = cfg.mode == 1 && !fullscreen && tab.contains(p.0, p.1, self.px(5.0) as i32);
+        // Une alerte a ses boutons : la survoler n'ouvre pas la barre, qui la remplacerait sous la souris.
+        let alert = state == State::Mini && self.ui.pill_has_buttons();
+        let over_tab = cfg.mode == 1 && !fullscreen && !alert && tab.contains(p.0, p.1, self.px(5.0) as i32);
         let mut reveal = (at_top || over_tab) && !pressed && (!fullscreen || cfg.fullscreen_reveal);
         if self.wait_leave {
             self.wait_leave = reveal;

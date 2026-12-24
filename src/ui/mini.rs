@@ -1,6 +1,6 @@
 //! Mini-dock : la pastille qui reste quand le dock est rangé. Elle montre
-//! les rappels qui ont sonné, le minuteur, et une ligne de texte (paroles, ou une notification qui passe devant)
-//! ou la carte d'une notification d'une autre appli.
+//! l'alerte en attente (rappel qui a sonné, minuteur terminé) avec ses boutons, sinon le minuteur et une ligne de
+//! texte (paroles). Une notification passe devant quelques secondes : ligne de texte, ou carte pour une autre appli.
 
 use super::*;
 use crate::appnotifs::{Note, Status};
@@ -11,6 +11,11 @@ const PILL_TIME: Style = display(13.5, 600, 13.5).tabular();
 const LINE: Style = display(13.5, 650, 16.875).spaced(-0.1).centered();
 const NOTE_TITLE: Style = display(13.5, 650, 17.0).spaced(-0.1);
 const NOTE_TEXT: Style = text(12.5, 500).line(16.0);
+const ANSWER: Style = text(12.0, 600);
+/// Alerte : début du texte, marges d'un bouton, écart entre deux boutons.
+const ALERT_X: f32 = 58.0;
+const ANSWER_PAD: f32 = 24.0;
+const ANSWER_GAP: f32 = 6.0;
 
 /// Notification montrée dans la pastille pendant quelques secondes.
 pub(super) struct Notice {
@@ -20,9 +25,20 @@ pub(super) struct Notice {
     tab: Tab,
     /// notification d'une autre appli
     card: Option<Note>,
+    /// le rappel ou le minuteur montré par l'alerte : elle suffit, avec ses boutons
+    alert: bool,
     /// temps d'affichage restant (ms) : il ne s'écoule que lorsque la pastille est visible
     left: f64,
     born: f64,
+}
+
+/// Alerte qui reste affichée jusqu'à la réponse.
+#[derive(Clone, PartialEq, Debug)]
+struct Alarm {
+    /// id du rappel, ou « timer »
+    id: String,
+    title: String,
+    detail: String,
 }
 
 /// Ligne affichée : texte, silence, icône d'une notification.
@@ -67,12 +83,12 @@ impl Ui {
             return;
         }
         let left = (4500.0 + text.chars().count() as f64 * 45.0).clamp(5000.0, 10_000.0);
-        self.notice = Some(Notice { text, icon, tab, card, left, born: self.now });
+        self.notice = Some(Notice { text, icon, tab, card, alert: false, left, born: self.now });
         self.cmds.push(Cmd::Mini);
         self.next = self.now;
     }
 
-    pub(super) fn drop_notice(&mut self) {
+    pub fn drop_notice(&mut self) {
         if self.notice.take().is_some() {
             self.cmds.push(Cmd::Mini);
         }
@@ -85,10 +101,53 @@ impl Ui {
     /// Rappel ou minuteur qui vient de sonner.
     pub(super) fn ring_notice(&mut self) {
         let Some(a) = self.m.alerts.last().cloned() else { return };
+        // Un rappel répété n'attend pas de réponse (déjà reporté à la prochaine fois) : il passe en ligne de texte.
+        let waits = a.id == "timer" || self.m.pending().iter().any(|&i| self.m.reminders[i].s("id") == a.id);
+        let front = self.waiting().is_some_and(|w| (w.id == "timer") == (a.id == "timer"));
         if a.id == "timer" {
             self.notice(a.text, "timer", Tab::Timer, None);
         } else {
             self.notice(format!("Rappel · {}", a.text), "clock", Tab::Reminders, None);
+        }
+        if let Some(n) = &mut self.notice {
+            n.alert = waits && front;
+        }
+    }
+
+    /// Alerte sans réponse : minuteur terminé, sinon le dernier rappel qui a sonné.
+    fn waiting(&self) -> Option<Alarm> {
+        let mut a = if self.m.timer.state() == TimerState::Ringing {
+            Alarm { id: "timer".into(), title: "Minuteur terminé".into(), detail: crate::model::fmt_duration(self.m.timer.duration) }
+        } else {
+            let r = &self.m.reminders[*self.m.pending().first()?];
+            let (due, now) = (r.i("due"), crate::clock::now_ms());
+            let today = crate::clock::day_number(&crate::clock::local(due)) == crate::clock::day_number(&crate::clock::local(now));
+            let when = if today { crate::clock::fmt_time(due) } else { crate::clock::fmt_when(due, now) };
+            Alarm { id: r.s("id").into(), title: r.s("text").into(), detail: format!("Rappel · {when}") }
+        };
+        match self.m.alert_count() {
+            0 | 1 => {}
+            2 => a.detail += " · + 1 autre",
+            n => a.detail += &format!(" · + {} autres", n - 1),
+        }
+        Some(a)
+    }
+
+    /// L'alerte à dessiner, si aucune autre notification ne passe devant.
+    fn alarm(&self) -> Option<Alarm> {
+        if self.notice.as_ref().is_some_and(|n| !n.alert) { None } else { self.waiting() }
+    }
+
+    /// Le mini-dock montre une alerte avec ses boutons.
+    pub fn pill_has_buttons(&self) -> bool {
+        self.alarm().is_some()
+    }
+
+    /// Réponse à l'alerte du mini-dock.
+    pub(super) fn answer_pill(&mut self, id: &str, done: bool) {
+        self.answer_alert(id, done);
+        if self.notice.as_ref().is_some_and(|n| n.alert) {
+            self.drop_notice();
         }
     }
 
@@ -149,6 +208,9 @@ impl Ui {
 
     /// Clic sur la pastille.
     pub(super) fn pill_click(&mut self) {
+        if let Some(a) = self.alarm() {
+            return self.open_tab(if a.id == "timer" { Tab::Timer } else { Tab::Reminders });
+        }
         let app = self.notice.as_ref().and_then(|n| n.card.as_ref()).map(|c| c.aumid.clone()).filter(|a| !a.is_empty());
         if let Some(app) = app {
             self.drop_notice();
@@ -201,7 +263,15 @@ impl Ui {
             (self.mini_w, self.mini_h) = (w, (41.0 + if lines > 0.0 { 2.0 + lines } else { 0.0 }).max(56.0));
             return;
         }
+        if let Some(a) = self.alarm() {
+            let answers: f32 = answers(&a.id).iter().map(|t| cv.width(t, &ANSWER) + ANSWER_PAD + ANSWER_GAP).sum();
+            let text = cv.width(&a.title, &NOTE_TITLE).max(cv.width(&a.detail, &NOTE_TEXT));
+            let w = ALERT_X + text + 14.0 + answers + 12.0;
+            (self.mini_w, self.mini_h) = (((w / 8.0).ceil() * 8.0).clamp(264.0, 480.0), 56.0);
+            return;
+        }
         self.mini_h = MINI_H;
+        // Une notification passe devant l'alerte : il en reste la cloche.
         let n = self.m.alert_count();
         let chip = if n > 0 { 35.0 + cv.width(&n.to_string(), &COUNT) } else { 0.0 };
         // Chiffres mesurés comme des 0 : la largeur ne doit pas bouger à chaque seconde.
@@ -243,9 +313,57 @@ impl Ui {
         let g = self.fx(cv, &r, op, 1.0, 0.0, 0.0);
         if self.notice.as_ref().is_some_and(|n| n.card.is_some()) {
             self.pill_card(cv, &r);
+        } else if let Some(a) = self.alarm() {
+            self.pill_alarm(cv, &r, a);
         } else {
             self.pill_row(cv, &r);
         }
+        self.fx_end(cv, g);
+    }
+
+    /// Alerte : icône, texte et heure, boutons de réponse.
+    fn pill_alarm(&mut self, cv: &mut Canvas, r: &Rect, a: Alarm) {
+        let k = key("alarm-in", &a.id);
+        if !self.marks.contains_key(&k) {
+            self.marks.insert(k, self.now);
+        }
+        let p = Ease::Smooth.at(self.anim(self.mark(k), 0.0, 450.0));
+        let g = self.fx(cv, r, p, lerp(0.97, 1.0, p), 0.0, 12.0 * (1.0 - p));
+        let c = Rect::new(r.x + 12.0, r.cy() - 17.0, 34.0, 34.0);
+        cv.shadow(&c, 17.0, &[shadow(0.0, 12.0, -2.0, RED)]);
+        cv.fill(&c, 17.0, linear(c, 135.0, RED, Color::hex(0xff8a5c)));
+        cv.shadow(&c, 17.0, &[inset(1.0, 0.0, Color::WHITE.fade(0.35))]);
+        let icon = Rect::centered(c.cx(), c.cy(), 18.0, 18.0);
+        if a.id == "timer" {
+            cv.icon("timer", &icon, Color::WHITE, 2.0, false);
+        } else {
+            self.bell(cv, &icon, 2.0, 1100.0, Color::WHITE);
+        }
+        let mut x = r.right() - 12.0;
+        let acts = [Act::PillDone(a.id.clone()), Act::PillSnooze(a.id.clone())];
+        for (i, (t, act)) in answers(&a.id).into_iter().zip(acts).enumerate() {
+            let w = cv.width(t, &ANSWER) + ANSWER_PAD;
+            let b = Rect::new(x - w, r.cy() - 14.0, w, 28.0);
+            let (h, p) = (self.hover(&act), self.press(&act));
+            self.button(cv, act, &b);
+            cv.save();
+            cv.scale_at(p, p, b.cx(), b.cy());
+            let fg = if i == 0 {
+                cv.fill(&b, 14.0, linear(b, 135.0, self.t.accent, self.t.accent2));
+                cv.fill(&b, 14.0, Color::WHITE.fade(0.16 * h));
+                Color::WHITE
+            } else {
+                cv.fill(&b, 14.0, self.t.fg.fade(lerp(0.12, 0.22, h)));
+                self.t.fg
+            };
+            cv.text_in(t, &ANSWER, &b, fg);
+            cv.restore();
+            x = b.x - ANSWER_GAP;
+        }
+        let left = r.x + ALERT_X;
+        let room = (x - 8.0 - left).max(1.0);
+        cv.text(&a.title, &NOTE_TITLE, left, r.cy() - 17.5, room, self.t.fg);
+        cv.text(&a.detail, &NOTE_TEXT, left, r.cy() + 1.5, room, self.t.fg2);
         self.fx_end(cv, g);
     }
 
@@ -354,10 +472,105 @@ impl Ui {
     }
 }
 
+/// Réponses proposées, de droite à gauche.
+fn answers(id: &str) -> [&'static str; 2] {
+    if id == "timer" { ["OK", "+1 min"] } else { ["Fait", "+10 min"] }
+}
+
 pub(super) fn status_text(s: Status) -> &'static str {
     match s {
         Status::Allowed => "Actif : les notifications des autres applis s'affichent dans la pastille.",
         Status::Denied => "Windows refuse l'accès. Autorise-le dans Paramètres › Confidentialité et sécurité › Notifications.",
         Status::Unsupported => "Pas encore pris en charge sur ce système.",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gfx::{Px, Surface};
+    use crate::store::Store;
+    use serde_json::json;
+
+    struct Bench {
+        ui: Ui,
+        cv: Canvas,
+        s: Surface,
+        now: f64,
+    }
+
+    impl Bench {
+        fn draw(&mut self) {
+            for _ in 0..8 {
+                self.now += 200.0;
+                self.ui.measure_mini(&mut self.cv);
+                self.cv.begin(&self.s, &Px { left: 0, top: 0, right: 1000, bottom: 300 }).unwrap();
+                self.ui.draw(&mut self.cv, 0.0, 0.0, self.now);
+                self.cv.end().unwrap();
+            }
+        }
+        /// Vrai clic : position de la souris, appui, relâchement.
+        fn click(&mut self, a: Act) {
+            self.draw();
+            let r = self.ui.hits.iter().find(|h| h.act == a).unwrap_or_else(|| panic!("{a:?} absent")).rect;
+            self.ui.mouse_move(r.cx(), r.cy());
+            self.ui.mouse_down(false);
+            self.ui.mouse_up();
+        }
+        fn title(&self) -> Option<String> {
+            self.ui.alarm().map(|a| a.title)
+        }
+    }
+
+    #[test]
+    fn alerte_reste_et_se_traite_dans_la_pastille() {
+        let dir = std::env::temp_dir().join(format!("aeria-alerte-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ui = Ui::new(Model::load(Store::at(dir.clone())));
+        let mut b = Bench { ui, cv: Canvas::new(1.0).unwrap(), s: Surface::new(1000, 300).unwrap(), now: 1e5 };
+        let wall = crate::clock::now_ms();
+        let rem = |id: &str, text: &str, due: i64, repeat: &str| {
+            json!({"id": id, "text": text, "due": due, "repeat": repeat, "firedAt": null, "done": false}).as_object().unwrap().clone()
+        };
+        b.ui.set_state(State::Mini, b.now);
+        assert!(!b.ui.pill_has_buttons());
+
+        b.ui.m.reminders = vec![rem("a", "Appeler Camille", wall - 5, "none")];
+        assert!(b.ui.tick(b.now));
+        assert_eq!(b.title().as_deref(), Some("Appeler Camille"));
+        // La notification finie, l'alerte reste.
+        b.draw();
+        b.ui.drop_notice();
+        b.draw();
+        assert_eq!(b.title().as_deref(), Some("Appeler Camille"));
+        assert_eq!(b.ui.mini_h, 56.0);
+
+        // Une autre notification passe devant, puis l'alerte revient.
+        b.ui.notice("Mode démarré".into(), "bell", Tab::Today, None);
+        assert!(b.title().is_none());
+        b.ui.drop_notice();
+
+        b.click(Act::PillSnooze("a".into()));
+        assert!(b.title().is_none() && !b.ui.wants_mini());
+        assert_eq!(b.ui.m.upcoming().len(), 1);
+
+        // Deux alertes : « Fait » passe à la suivante.
+        b.ui.m.reminders = vec![rem("b", "Sortir le plat", wall - 5, "none")];
+        b.ui.tick(b.now);
+        b.ui.m.timer_countdown(1000);
+        b.ui.m.check(wall + 60_000);
+        assert_eq!(b.title().as_deref(), Some("Minuteur terminé"));
+        assert!(b.ui.alarm().unwrap().detail.ends_with("+ 1 autre"));
+        b.click(Act::PillDone("timer".into()));
+        assert_eq!(b.title().as_deref(), Some("Sortir le plat"));
+        b.click(Act::PillDone("b".into()));
+        assert!(b.title().is_none() && b.ui.m.pending().is_empty());
+        assert_eq!(b.ui.state, State::Mini, "répondre n'ouvre pas le dock");
+
+        // Un rappel répété passe en ligne de texte, sans rester.
+        b.ui.m.reminders = vec![rem("c", "Boire", wall - 5, "daily")];
+        b.ui.tick(b.now);
+        assert!(b.ui.has_notice() && !b.ui.pill_has_buttons());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -112,6 +112,9 @@ pub enum Act {
     Focus(usize),
     AlertSnooze,
     AlertDone,
+    /// boutons de l'alerte du mini-dock (id du rappel, ou « timer »)
+    PillDone(String),
+    PillSnooze(String),
     Pill,
     RemDone(String),
     RemSnooze(String),
@@ -1058,6 +1061,16 @@ impl Ui {
         }
     }
 
+    /// Rappel fait ou reporté de 10 minutes ; minuteur arrêté ou relancé pour une minute.
+    fn answer_alert(&mut self, id: &str, done: bool) {
+        match (done, id == "timer") {
+            (true, true) => self.m.timer_reset(),
+            (true, false) => self.m.complete(id),
+            (false, true) => self.m.timer_minute(),
+            (false, false) => self.m.snooze(id, 10),
+        }
+    }
+
     fn submit(&mut self, f: usize) {
         if f == ASK {
             self.ask_bar();
@@ -1104,13 +1117,10 @@ impl Ui {
             Act::VoiceDownload | Act::VoiceDelete | Act::PillClose => self.voice_click(a),
             Act::AlertDone | Act::AlertSnooze => {
                 let Some(id) = self.m.alerts.last().map(|a| a.id.clone()) else { return };
-                match (a == Act::AlertDone, id == "timer") {
-                    (true, true) => self.m.timer_reset(),
-                    (true, false) => self.m.complete(&id),
-                    (false, true) => self.m.timer_minute(),
-                    (false, false) => self.m.snooze(&id, 10),
-                }
+                self.answer_alert(&id, a == Act::AlertDone);
             }
+            Act::PillDone(id) => self.answer_pill(&id, true),
+            Act::PillSnooze(id) => self.answer_pill(&id, false),
             Act::RemDone(id) if self.tab == Tab::Reminders => self.leave(id, Out::RemDone),
             Act::RemSnooze(id) if self.tab == Tab::Reminders => self.leave(id, Out::RemSnooze),
             Act::RemDel(id) => self.leave(id, Out::RemDelete),

@@ -71,6 +71,7 @@ pub fn run(dir: &str) {
     let s = Surface::new(w, h).expect("bitmap");
     let mut now = 100_000.0;
     let width = ui.m.settings.width;
+    let mut saved = None;
     // Les mêmes écrans avec une musique, des paroles et une notification inventées.
     let playing = [
         ("np-bar", State::Bar, Tab::Today, vec![]),
@@ -85,6 +86,10 @@ pub fn run(dir: &str) {
         ("np-modes-hover", State::Panel, Tab::Settings, vec![]),
         ("np-mini", State::Mini, Tab::Today, vec![]),
         ("np-note", State::Mini, Tab::Today, vec![]),
+        ("alert", State::Mini, Tab::Today, vec![]),
+        ("alert-long", State::Mini, Tab::Today, vec![]),
+        ("alert-timer", State::Mini, Tab::Today, vec![]),
+        ("alert-none", State::Mini, Tab::Today, vec![]),
         ("shelf", State::Panel, Tab::Shelf, vec![]),
         ("shelf-today", State::Panel, Tab::Today, vec![]),
         ("shelf-drop", State::Panel, Tab::Today, vec![]),
@@ -133,6 +138,23 @@ pub fn run(dir: &str) {
                 ui.m.set("appNotifs", true);
                 ui.set_state(State::Mini, now);
                 ui.got_note(appnotifs::demo_note(), now);
+            }
+            // Alertes inventées, pendant la lecture : elles passent devant les paroles.
+            "alert" | "alert-long" => {
+                ui.drop_notice();
+                let wall = crate::clock::now_ms();
+                let text = if name == "alert" { "Appeler Camille" } else { "Envoyer le dossier d'inscription avant la fermeture du bureau" };
+                let r = serde_json::json!({"id": name, "text": text, "due": wall, "repeat": "none", "firedAt": wall, "done": false});
+                saved.get_or_insert_with(|| std::mem::take(&mut ui.m.reminders));
+                ui.m.reminders.extend(r.as_object().cloned());
+            }
+            "alert-timer" => {
+                ui.m.timer_countdown(1000);
+                ui.m.check(crate::clock::now_ms() + 2000);
+            }
+            "alert-none" => {
+                ui.m.timer_reset();
+                ui.m.reminders = saved.take().unwrap_or_default();
             }
             "shelf" => ui.shelf_demo(),
             "shelf-drop" => {
