@@ -330,7 +330,7 @@ impl Ui {
             }
             Act::ChatSettings => {
                 self.open_tab(Tab::Settings);
-                self.change_setting(Act::Page(0));
+                self.change_setting(Act::Page(settings::first_page("aeria")));
             }
             _ => {}
         }

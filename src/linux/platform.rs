@@ -34,6 +34,18 @@ pub fn clipboard() -> Option<Vec<u16>> {
     }
 }
 
+/// Copie faite dans une autre appli : pas suivi sous Linux (`offer::ON`), jamais appelé.
+pub enum Copy {
+    #[allow(dead_code)]
+    Text(String),
+    #[allow(dead_code)]
+    Busy,
+    Nothing,
+}
+pub fn copied() -> Copy {
+    Copy::Nothing
+}
+
 pub fn set_clipboard(t: &[u16]) {
     let s = cstr(&String::from_utf16_lossy(t));
     unsafe {

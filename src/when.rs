@@ -1,8 +1,9 @@
 //! Dates et durées écrites en français courant : « dans 10 min », « demain à 9h », « ce soir », « 1h20 »…
 //! Reconnaît aussi :
-//! « demain soir », « dans 1h30 », et « Rappeler Paul » qui n'est plus pris pour « Rappel ».
+//! « demain soir », « dans 1h30 », « mardi à 14h », « le 29 décembre », « 29/12/2026 », « de 14h à 16h » (le début),
+//! et « Rappeler Paul » qui n'est plus pris pour « Rappel ».
 
-use crate::clock::{civil, day_number, from_local, local};
+use crate::clock::{civil, day_number, from_local, local, month_days};
 
 /// Texte en cours de lecture : `low` a les mêmes positions que `src`, en minuscules.
 struct Scan {
@@ -125,9 +126,106 @@ fn clock_time(low: &[char], i: usize) -> Option<((u32, u32), usize)> {
     Some(m.map_or(((h, 0), i + 1), |(m, e)| ((h, m), e)))
 }
 
+/// « de 14h à 16h », « 14h-16h » : le début ; sinon une heure seule.
+fn clock_span(low: &[char], i: usize) -> Option<((u32, u32), usize)> {
+    let from = lit(low, i, "de ").and_then(|j| clock_time(low, j).filter(|_| low[j].is_ascii_digit()));
+    let (hm, end) = from.or_else(|| clock_time(low, i))?;
+    let j = spaces(low, end);
+    let to = match low.get(j) {
+        Some('-' | '–') => clock_time(low, spaces(low, j + 1)),
+        Some('à') => clock_time(low, j),
+        _ => None,
+    };
+    Some((hm, to.map_or(end, |t| t.1)))
+}
+
+/// Jour nommé dans le texte.
+#[derive(Clone, Copy)]
+enum Named {
+    /// 0 = lundi
+    Week(i64),
+    /// année (si elle est dite), mois, jour
+    Date(Option<i32>, u32, u32),
+}
+
+const WEEK: [&str; 7] = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"];
+const MONTHS: [&[&str]; 12] = [
+    &["janvier", "janv.", "janv"],
+    &["février", "fevrier", "févr.", "févr"],
+    &["mars"],
+    &["avril", "avr.", "avr"],
+    &["mai"],
+    &["juin"],
+    &["juillet", "juil.", "juil"],
+    &["août", "aout"],
+    &["septembre", "sept.", "sept"],
+    &["octobre", "oct.", "oct"],
+    &["novembre", "nov.", "nov"],
+    &["décembre", "decembre", "déc.", "déc"],
+];
+
+/// « 29 décembre 2026 », « 1er mars », « 29/12 », « 3/1/2027 ».
+fn date(low: &[char], i: usize) -> Option<(Named, usize)> {
+    let (d, mut j) = digits(low, i, 2)?;
+    if low.get(j) == Some(&'/') {
+        // « 1/2 » est plus souvent une moitié qu'une date : deux chiffres partout, ou l'année.
+        let (m, end) = digits(low, j + 1, 2)?;
+        let year = (low.get(end) == Some(&'/')).then(|| digits(low, end + 1, 4)).flatten().filter(|y| y.1 - end == 5);
+        let sure = year.is_some() || (j - i == 2 && end - j == 3);
+        return sure.then(|| (Named::Date(year.map(|y| y.0 as i32), m, d), year.map_or(end, |y| y.1)));
+    }
+    if d == 1 {
+        j = lit(low, j, "er").unwrap_or(j);
+    }
+    let k = spaces(low, j);
+    if k == j {
+        return None;
+    }
+    let (m, end) = MONTHS.iter().enumerate().find_map(|(m, names)| {
+        names.iter().find_map(|n| lit(low, k, n).filter(|&e| after(low, e))).map(|e| (m as u32 + 1, e))
+    })?;
+    let year = digits(low, spaces(low, end), 4).filter(|&(y, e)| y >= 2000 && after(low, e));
+    Some((Named::Date(year.map(|y| y.0 as i32), m, d), year.map_or(end, |y| y.1)))
+}
+
+/// « mardi », « mardi prochain », « le mardi 29 décembre », « du 29/12 ».
+fn named_day(low: &[char], i: usize) -> Option<(Named, usize)> {
+    let i = ["le ", "ce ", "du "].iter().find_map(|p| lit(low, i, p)).unwrap_or(i);
+    let week = WEEK.iter().enumerate().find_map(|(n, w)| lit(low, i, w).filter(|&e| after(low, e)).map(|e| (n as i64, e)));
+    let Some((n, end)) = week else { return date(low, i) };
+    if let Some(d) = date(low, spaces(low, end)) {
+        return Some(d);
+    }
+    Some((Named::Week(n), lit(low, end, " prochain").filter(|&e| after(low, e)).unwrap_or(end)))
+}
+
 /// Échéance (ms) et texte du rappel sans la date ; `None` si aucune date n'est reconnue.
 pub fn parse_when(input: &str, now: i64) -> Option<(i64, String)> {
+    parse(input, now).map(|p| (p.due, p.text))
+}
+
+/// Rendez-vous écrit dans un texte qui n'était pas destiné à Aeria (presse-papiers) : il faut un jour **et** une
+/// heure, à venir, un seul de chaque, et quelque chose à rappeler.
+pub fn parse_meeting(input: &str, now: i64) -> Option<(i64, String)> {
+    let p = parse(input, now)?;
+    let ahead = p.due - now;
+    let mut rest = Scan::new(&p.text);
+    let alone = rest.take(clock_span).is_none() && rest.take(named_day).is_none();
+    let words = p.text.chars().filter(|c| c.is_alphabetic()).count() >= 3;
+    (p.day && p.at && alone && words && ahead > 0 && ahead < 300 * 86_400_000).then_some((p.due, p.text))
+}
+
+struct Parsed {
+    due: i64,
+    text: String,
+    /// le jour et l'heure étaient écrits
+    day: bool,
+    at: bool,
+}
+
+fn parse(input: &str, now: i64) -> Option<Parsed> {
     let mut t = Scan::new(input);
+    let (mut said_day, mut said_at) = (false, false);
     let due = if let Some(ms) = t.take(relative) {
         now + ms
     } else {
@@ -140,31 +238,52 @@ pub fn parse_when(input: &str, now: i64) -> Option<(i64, String)> {
         } else {
             None
         };
-        let at = if let Some(hm) = t.take(clock_time) {
+        let named = if day.is_none() { t.take(named_day) } else { None };
+        let today = day_number(&local(now));
+        let on = |d: i64, (h, m): (u32, u32)| {
+            let (y, mo, d) = civil(d);
+            from_local(y, mo, d, h, m)
+        };
+        let dated = day.is_some() || named.is_some();
+        let at = if let Some(hm) = t.take(clock_span) {
             Some(hm)
-        } else if t.word(&["ce soir"]) || day.is_some() && t.word(&["soir"]) {
+        } else if t.word(&["ce soir"]) || dated && t.word(&["soir"]) {
             Some((19, 0))
-        } else if t.word(&["cet après-midi"]) || day.is_some() && t.word(&["après-midi"]) {
+        } else if t.word(&["cet après-midi"]) || dated && t.word(&["après-midi"]) {
             Some((14, 0))
         } else if t.word(&["ce midi", "à midi", "a midi", "midi"]) {
             Some((12, 0))
-        } else if t.word(&["ce matin", "le matin"]) || day.is_some() && t.word(&["matin"]) {
+        } else if t.word(&["ce matin", "le matin"]) || dated && t.word(&["matin"]) {
             Some((9, 0))
         } else {
             None
         };
-        if day.is_none() && at.is_none() {
+        if !dated && at.is_none() {
             return None;
         }
-        let (h, m) = at.unwrap_or((9, 0));
-        let today = day_number(&local(now));
-        let on = |d: i64| {
-            let (y, mo, d) = civil(d);
-            from_local(y, mo, d, h, m)
-        };
-        match on(today + day.unwrap_or(0))? {
-            due if day.is_none() && due <= now => on(today + 1)?,
-            due => due,
+        (said_day, said_at) = (dated, at.is_some());
+        let hm = at.unwrap_or((9, 0));
+        match named {
+            // Ce jour-là de la semaine, aujourd'hui compris si l'heure n'est pas passée.
+            Some(Named::Week(n)) => {
+                let ahead = (n - week_day(today)).rem_euclid(7);
+                match on(today + ahead, hm)? {
+                    due if due <= now => on(today + ahead + 7, hm)?,
+                    due => due,
+                }
+            }
+            Some(Named::Date(year, m, d)) => {
+                let this = local(now).year;
+                let of = |y: i32| (1..=12).contains(&m).then(|| (1..=month_days(y, m)).contains(&d)).filter(|ok| *ok).and_then(|_| from_local(y, m, d, hm.0, hm.1));
+                match (year, of(year.unwrap_or(this))) {
+                    (None, Some(due)) if due <= now => of(this + 1)?,
+                    (_, due) => due?,
+                }
+            }
+            None => match on(today + day.unwrap_or(0), hm)? {
+                due if day.is_none() && due <= now => on(today + 1, hm)?,
+                due => due,
+            },
         }
     };
     t.strip(&["rappelle-moi", "me rappeler", "n'oublie pas", "rappel :", "rappel:", "rappel "]);
@@ -172,7 +291,13 @@ pub fn parse_when(input: &str, now: i64) -> Option<(i64, String)> {
     let words: String = t.src.iter().collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
     let mut c = words.trim_end_matches([',', '.', ';', ':', ' ']).chars();
     let text = c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect());
-    Some((due, text))
+    Some(Parsed { due, text, day: said_day, at: said_at })
+}
+
+/// Jour de la semaine d'un jour civil, 0 = lundi.
+fn week_day(day: i64) -> i64 {
+    let (y, m, d) = civil(day);
+    from_local(y, m, d, 12, 0).map_or(0, |ms| (local(ms).weekday as i64 + 6).rem_euclid(7))
 }
 
 /// « 7 » (minutes), « 1:30 », « 1:00:00 », « 1h20 », « 90 s », « 2 h 15 min » en ms ; 0 = pas compris.
@@ -254,6 +379,40 @@ mod tests {
         assert_eq!(at("Rappeler Paul demain"), (1, 9, 0, "Rappeler Paul".into()));
         assert_eq!(at("Rappel : d’arroser, demain à midi"), (1, 12, 0, "Arroser".into()));
         assert_eq!(at("dentiste cet après-midi").1, 14);
+    }
+
+    /// Jeudi 24 décembre 2026, 10:00.
+    fn noel() -> i64 {
+        from_local(2026, 12, 24, 10, 0).unwrap()
+    }
+
+    #[test]
+    fn jours_nommes() {
+        let at = |s: &str| parse_when(s, noel()).unwrap_or_else(|| panic!("pas compris : {s}"));
+        let on = |y, m, d, h, min| from_local(y, m, d, h, min).unwrap();
+        assert_eq!(at("Réunion mardi à 14h salle B"), (on(2026, 12, 29, 14, 0), "Réunion salle B".into()));
+        assert_eq!(at("Dentiste jeudi à 18h30"), (on(2026, 12, 24, 18, 30), "Dentiste".into()));
+        assert_eq!(at("Dentiste jeudi à 9h"), (on(2026, 12, 31, 9, 0), "Dentiste".into()));
+        assert_eq!(at("Réunion du mardi 29 décembre de 14h à 16h"), (on(2026, 12, 29, 14, 0), "Réunion".into()));
+        assert_eq!(at("Payer le loyer le 1er janvier"), (on(2027, 1, 1, 9, 0), "Payer le loyer".into()));
+        assert_eq!(at("Contrôle technique 15/03/2027 10h"), (on(2027, 3, 15, 10, 0), "Contrôle technique".into()));
+        assert_eq!(at("Appeler Zoé vendredi prochain matin").0, on(2026, 12, 25, 9, 0));
+        assert_eq!(parse_when("1/2 baguette", noel()), None);
+        assert_eq!(parse_when("le 31/02", noel()), None);
+        assert_eq!(parse_when("un mardis", noel()), None);
+    }
+
+    #[test]
+    fn rendez_vous_copies() {
+        let ok = |s: &str| parse_meeting(s, noel()).map(|p| p.1);
+        assert_eq!(ok("Réunion mardi à 14h salle B").as_deref(), Some("Réunion salle B"));
+        assert_eq!(ok("Dîner demain soir chez Zoé").as_deref(), Some("Dîner chez Zoé"));
+        for no in [
+            "à 14h", "mardi à 14h", "Réunion mardi", "Réunion à 14h", "Match lundi 20h ou mardi 21h",
+            "Réunion du 12/03/2024 à 10h", "Ouvert lundi 9h-12h et 14h-18h", "Livraison dans 2 jours",
+        ] {
+            assert_eq!(ok(no), None, "{no}");
+        }
     }
 
     #[test]

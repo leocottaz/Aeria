@@ -521,7 +521,7 @@ impl Ui {
             }
             Act::PillOpen => {
                 self.open_tab(Tab::Settings);
-                self.change_setting(Act::Page(5));
+                self.change_setting(Act::Page(settings::first_page("modes")));
             }
             Act::PillStop => {
                 if let Some(n) = self.m.stop_mode() {
@@ -904,7 +904,7 @@ mod tests {
         let mut ui = Ui::new(Model::load(Store::at(dir.clone())));
         ui.open_tab(Tab::Settings);
         ui.set_state(State::Panel, 0.0);
-        ui.change_setting(Act::Page(5));
+        ui.change_setting(Act::Page(settings::first_page("modes")));
         let mut p = Page { ui, cv: Canvas::new(1.0).unwrap(), s: Surface::new(1000, 900).unwrap(), now: 1e5 };
 
         p.click(Act::ModeAdd);

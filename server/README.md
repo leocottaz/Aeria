@@ -72,7 +72,7 @@ pas (les données restent sur les appareils, mais celles du serveur ne sont plus
 
 Texte clair : `{"dev": "pc", "changes": [{"k": "todos", "id": "…", "t": 1734…, "d": {…} | null}]}`
 
-- `k` : `todos`, `reminders`, `notes`, `noteFolders`, `modes`, `phoneChat` (questions du téléphone et réponses du PC), `phoneFiles` et `pcFiles` (fichiers à prendre par le téléphone, par un PC), ou `settings` (alors `id` = nom du réglage et
+- `k` : `todos`, `reminders`, `notes`, `noteFolders`, `modes`, `phoneChat` (questions du téléphone et réponses du PC), `phoneFiles` et `pcFiles` (fichiers à prendre par le téléphone, par un PC), `phoneLinks` (liens à montrer sur le téléphone), ou `settings` (alors `id` = nom du réglage et
   `d` = `{"v": valeur}` ; seuls `theme`, `accent` et `customInstr` passent).
 - `t` : heure de la modification (ms). Le plus récent l'emporte, élément par élément ; à égalité, la plus grande
   empreinte. `d: null` = supprimé (pierre tombale, gardée pour qu'un appareil en retard ne fasse pas revenir

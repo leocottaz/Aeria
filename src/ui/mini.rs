@@ -32,13 +32,28 @@ pub(super) struct Notice {
     born: f64,
 }
 
-/// Alerte qui reste affichée jusqu'à la réponse.
+/// Rappel sonné ou minuteur terminé qui attend une réponse.
 #[derive(Clone, PartialEq, Debug)]
 struct Alarm {
     /// id du rappel, ou « timer »
     id: String,
     title: String,
     detail: String,
+}
+
+/// Question posée dans la pastille : alerte ou proposition, avec ses boutons.
+pub(super) struct Ask {
+    /// repère de l'heure d'arrivée, pour l'animation
+    pub key: u64,
+    pub icon: &'static str,
+    pub title: String,
+    pub detail: String,
+    /// rouge pour une alerte, sinon l'accent
+    pub red: bool,
+    /// de droite à gauche
+    pub buttons: Vec<(&'static str, Act)>,
+    /// part du temps restant (trait en bas), si la question s'efface seule
+    pub left: Option<f32>,
 }
 
 /// Ligne affichée : texte, silence, icône d'une notification.
@@ -82,6 +97,7 @@ impl Ui {
         if text.is_empty() || self.state.open() {
             return;
         }
+        self.drop_offer();
         let left = (4500.0 + text.chars().count() as f64 * 45.0).clamp(5000.0, 10_000.0);
         self.notice = Some(Notice { text, icon, tab, card, alert: false, left, born: self.now });
         self.cmds.push(Cmd::Mini);
@@ -133,14 +149,37 @@ impl Ui {
         Some(a)
     }
 
-    /// L'alerte à dessiner, si aucune autre notification ne passe devant.
+    /// L'alerte à dessiner, si aucune autre notification ne passe devant. Selon le réglage, elle reste jusqu'à la
+    /// réponse ou seulement le temps d'une notification.
     fn alarm(&self) -> Option<Alarm> {
-        if self.notice.as_ref().is_some_and(|n| !n.alert) { None } else { self.waiting() }
+        let shown = self.notice.as_ref().map_or(self.m.settings.alert_stay, |n| n.alert);
+        if shown { self.waiting() } else { None }
     }
 
-    /// Le mini-dock montre une alerte avec ses boutons.
-    pub fn pill_has_buttons(&self) -> bool {
+    pub(super) fn alarm_shown(&self) -> bool {
         self.alarm().is_some()
+    }
+
+    /// Le mini-dock montre une alerte ou une proposition avec ses boutons.
+    pub fn pill_has_buttons(&self) -> bool {
+        self.alarm_shown() || self.has_offer()
+    }
+
+    /// Alerte, sinon proposition ; une notification passe devant les deux.
+    fn pill_question(&self) -> Option<Ask> {
+        let Some(a) = self.alarm() else {
+            return if self.notice.is_none() { self.offer_ask() } else { None };
+        };
+        let acts = [Act::PillDone(a.id.clone()), Act::PillSnooze(a.id.clone())];
+        Some(Ask {
+            key: key("alarm-in", &a.id),
+            icon: if a.id == "timer" { "timer" } else { "bell" },
+            buttons: answers(&a.id).into_iter().zip(acts).collect(),
+            title: a.title,
+            detail: a.detail,
+            red: true,
+            left: None,
+        })
     }
 
     /// Réponse à l'alerte du mini-dock.
@@ -211,6 +250,9 @@ impl Ui {
         if let Some(a) = self.alarm() {
             return self.open_tab(if a.id == "timer" { Tab::Timer } else { Tab::Reminders });
         }
+        if self.has_offer() {
+            return self.ignore_offer(); // à côté des boutons : non merci
+        }
         let app = self.notice.as_ref().and_then(|n| n.card.as_ref()).map(|c| c.aumid.clone()).filter(|a| !a.is_empty());
         if let Some(app) = app {
             self.drop_notice();
@@ -247,7 +289,7 @@ impl Ui {
 
     /// Le mini-dock a-t-il quelque chose à montrer ?
     pub fn wants_mini(&self) -> bool {
-        self.notice.is_some() || self.m.alert_count() > 0 || self.pill_timer().is_some() || self.pill_shelf() > 0 || self.lyric().is_some()
+        self.notice.is_some() || self.has_offer() || self.m.alert_count() > 0 || self.pill_timer().is_some() || self.pill_shelf() > 0 || self.lyric().is_some()
     }
 
     /// Taille du mini-dock.
@@ -263,15 +305,15 @@ impl Ui {
             (self.mini_w, self.mini_h) = (w, (41.0 + if lines > 0.0 { 2.0 + lines } else { 0.0 }).max(56.0));
             return;
         }
-        if let Some(a) = self.alarm() {
-            let answers: f32 = answers(&a.id).iter().map(|t| cv.width(t, &ANSWER) + ANSWER_PAD + ANSWER_GAP).sum();
+        if let Some(a) = self.pill_question() {
+            let answers: f32 = a.buttons.iter().map(|(t, _)| cv.width(t, &ANSWER) + ANSWER_PAD + ANSWER_GAP).sum();
             let text = cv.width(&a.title, &NOTE_TITLE).max(cv.width(&a.detail, &NOTE_TEXT));
             let w = ALERT_X + text + 14.0 + answers + 12.0;
-            (self.mini_w, self.mini_h) = (((w / 8.0).ceil() * 8.0).clamp(264.0, 480.0), 56.0);
+            (self.mini_w, self.mini_h) = (((w / 8.0).ceil() * 8.0).clamp(if a.buttons.is_empty() { 200.0 } else { 264.0 }, 480.0), 56.0);
             return;
         }
         self.mini_h = MINI_H;
-        // Une notification passe devant l'alerte : il en reste la cloche.
+        // Une notification passe devant l'alerte, ou elle ne reste pas (réglage) : il en reste la cloche.
         let n = self.m.alert_count();
         let chip = if n > 0 { 35.0 + cv.width(&n.to_string(), &COUNT) } else { 0.0 };
         // Chiffres mesurés comme des 0 : la largeur ne doit pas bouger à chaque seconde.
@@ -313,35 +355,35 @@ impl Ui {
         let g = self.fx(cv, &r, op, 1.0, 0.0, 0.0);
         if self.notice.as_ref().is_some_and(|n| n.card.is_some()) {
             self.pill_card(cv, &r);
-        } else if let Some(a) = self.alarm() {
-            self.pill_alarm(cv, &r, a);
+        } else if let Some(a) = self.pill_question() {
+            self.pill_ask(cv, &r, a);
         } else {
             self.pill_row(cv, &r);
         }
         self.fx_end(cv, g);
     }
 
-    /// Alerte : icône, texte et heure, boutons de réponse.
-    fn pill_alarm(&mut self, cv: &mut Canvas, r: &Rect, a: Alarm) {
-        let k = key("alarm-in", &a.id);
+    /// Alerte ou proposition : icône, texte et détail, boutons de réponse.
+    fn pill_ask(&mut self, cv: &mut Canvas, r: &Rect, a: Ask) {
+        let k = a.key;
         if !self.marks.contains_key(&k) {
             self.marks.insert(k, self.now);
         }
         let p = Ease::Smooth.at(self.anim(self.mark(k), 0.0, 450.0));
         let g = self.fx(cv, r, p, lerp(0.97, 1.0, p), 0.0, 12.0 * (1.0 - p));
         let c = Rect::new(r.x + 12.0, r.cy() - 17.0, 34.0, 34.0);
-        cv.shadow(&c, 17.0, &[shadow(0.0, 12.0, -2.0, RED)]);
-        cv.fill(&c, 17.0, linear(c, 135.0, RED, Color::hex(0xff8a5c)));
+        let (c1, c2) = if a.red { (RED, Color::hex(0xff8a5c)) } else { (self.t.accent, self.t.accent2) };
+        cv.shadow(&c, 17.0, &[shadow(0.0, 12.0, -2.0, c1)]);
+        cv.fill(&c, 17.0, linear(c, 135.0, c1, c2));
         cv.shadow(&c, 17.0, &[inset(1.0, 0.0, Color::WHITE.fade(0.35))]);
         let icon = Rect::centered(c.cx(), c.cy(), 18.0, 18.0);
-        if a.id == "timer" {
-            cv.icon("timer", &icon, Color::WHITE, 2.0, false);
-        } else {
+        if a.red && a.icon == "bell" {
             self.bell(cv, &icon, 2.0, 1100.0, Color::WHITE);
+        } else {
+            cv.icon(a.icon, &icon, Color::WHITE, 2.0, false);
         }
         let mut x = r.right() - 12.0;
-        let acts = [Act::PillDone(a.id.clone()), Act::PillSnooze(a.id.clone())];
-        for (i, (t, act)) in answers(&a.id).into_iter().zip(acts).enumerate() {
+        for (i, (t, act)) in a.buttons.into_iter().enumerate() {
             let w = cv.width(t, &ANSWER) + ANSWER_PAD;
             let b = Rect::new(x - w, r.cy() - 14.0, w, 28.0);
             let (h, p) = (self.hover(&act), self.press(&act));
@@ -364,6 +406,10 @@ impl Ui {
         let room = (x - 8.0 - left).max(1.0);
         cv.text(&a.title, &NOTE_TITLE, left, r.cy() - 17.5, room, self.t.fg);
         cv.text(&a.detail, &NOTE_TEXT, left, r.cy() + 1.5, room, self.t.fg2);
+        if let Some(p) = a.left {
+            let all = Rect::new(r.x + tokens::SHELL_RADIUS, r.bottom() - 2.0, r.w - 2.0 * tokens::SHELL_RADIUS, 2.0);
+            cv.fill(&Rect { w: all.w * p, ..all }, 1.0, linear(all, 90.0, self.t.accent, self.t.accent2));
+        }
         self.fx_end(cv, g);
     }
 
@@ -544,6 +590,14 @@ mod tests {
         b.draw();
         assert_eq!(b.title().as_deref(), Some("Appeler Camille"));
         assert_eq!(b.ui.mini_h, 56.0);
+
+        // Réglage coupé : quelques secondes avec ses boutons, puis la cloche.
+        b.ui.m.set("alertStay", false);
+        assert!(b.title().is_none() && b.ui.wants_mini());
+        b.ui.ring_notice();
+        assert!(b.ui.pill_has_buttons());
+        b.ui.drop_notice();
+        b.ui.m.set("alertStay", true);
 
         // Une autre notification passe devant, puis l'alerte revient.
         b.ui.notice("Mode démarré".into(), "bell", Tab::Today, None);

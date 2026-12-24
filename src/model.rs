@@ -101,9 +101,16 @@ pub struct Settings {
     /// colonne des paroles ouverte dans l'onglet Musique, et paroles dans le mini-dock
     pub lyrics_open: bool,
     pub mini_lyrics: bool,
+    /// rappel ou minuteur sans réponse : l'alerte reste dans le mini-dock (sinon une cloche)
+    pub alert_stay: bool,
     /// notifications des autres applis, et leur contenu
     pub app_notifs: bool,
     pub app_notifs_text: bool,
+    /// proposer une action pour ce qui vient d'être copié : en général, puis rendez-vous, liens, textes
+    pub clip_offer: bool,
+    pub clip_date: bool,
+    pub clip_link: bool,
+    pub clip_text: bool,
     /// connexion de la conversation : « pro », « api », « free » ou « chatgpt »
     pub backend: &'static str,
     /// dernier choix dans la catégorie Claude : « pro » ou « api »
@@ -173,8 +180,13 @@ impl Settings {
             music_tint: on("musicTint", true),
             lyrics_open: on("lyricsOpen", true),
             mini_lyrics: on("miniLyrics", true),
+            alert_stay: on("alertStay", true),
             app_notifs: on("appNotifs", false),
             app_notifs_text: on("appNotifsText", true),
+            clip_offer: crate::offer::ON && on("clipOffer", false),
+            clip_date: on("clipDate", true),
+            clip_link: on("clipLink", true),
+            clip_text: on("clipText", true),
             backend: pick(v.s("backend"), &["pro", "api", "free", "chatgpt"]),
             claude_mode: match v.s("backend") {
                 b @ ("pro" | "api") => pick(b, &["pro", "api"]),
@@ -360,6 +372,8 @@ pub struct Model {
     pub phone_files: Vec<Map<String, Value>>,
     /// fichiers partagés sur le téléphone, à prendre (synchronisée)
     pub pc_files: Vec<Map<String, Value>>,
+    /// liens envoyés, que le téléphone n'a pas encore montrés (synchronisée)
+    pub phone_links: Vec<Map<String, Value>>,
     /// change à chaque modification des notes ou des dossiers
     pub notes_rev: u64,
     /// registre de la synchro avec les autres appareils ; `None` tant qu'elle n'est pas activée
@@ -395,6 +409,7 @@ impl Model {
             phone_chat: list(store.load("phoneChat")),
             phone_files: list(store.load("phoneFiles")),
             pc_files: list(store.load("pcFiles")),
+            phone_links: list(store.load("phoneLinks")),
             notes_rev: 0,
             ledger: RefCell::new(match store.load("sync") {
                 v @ Some(Value::Object(_)) => Some(Ledger::read(v)),
@@ -439,6 +454,7 @@ impl Model {
             "phoneChat" => objects(&self.phone_chat),
             "phoneFiles" => objects(&self.phone_files),
             "pcFiles" => objects(&self.pc_files),
+            "phoneLinks" => objects(&self.phone_links),
             "activeMode" => self.active.as_ref().map_or(Value::Null, |(id, t)| json!({"id": id, "since": t})),
             _ => Value::Object(self.raw_settings.clone()),
         }
@@ -543,6 +559,7 @@ impl Model {
                     "phoneChat" => sync::apply_list(&mut self.phone_chat, c),
                     "phoneFiles" => sync::apply_list(&mut self.phone_files, c),
                     "pcFiles" => sync::apply_list(&mut self.pc_files, c),
+                    "phoneLinks" => sync::apply_list(&mut self.phone_links, c),
                     "settings" => sync::apply_setting(&mut self.raw_settings, c),
                     _ => continue,
                 }
@@ -582,6 +599,15 @@ impl Model {
         self.phone_files.retain(|f| f.i("created") > old);
         self.phone_files.push(f);
         self.save("phoneFiles");
+    }
+
+    /// Lien à montrer sur le téléphone ; ceux qu'il n'a pas pris en une semaine sont oubliés.
+    pub fn phone_link_add(&mut self, url: &str) {
+        let old = now_ms() - crate::relay::KEEP_FILES;
+        self.phone_links.retain(|l| l.i("created") > old);
+        let v = json!({"id": uid(), "url": url, "created": now_ms()});
+        self.phone_links.extend(list(Some(Value::Array(vec![v]))));
+        self.save("phoneLinks");
     }
 
     /// Fichier du téléphone rangé ici (ou perdu) : plus aucun appareil n'a à le prendre.

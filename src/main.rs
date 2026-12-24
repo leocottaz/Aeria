@@ -27,6 +27,7 @@ mod media;
 mod model;
 mod modes;
 mod note;
+mod offer;
 mod pc;
 #[cfg_attr(not(windows), path = "linux/platform.rs")]
 mod platform;

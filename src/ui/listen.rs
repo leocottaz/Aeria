@@ -91,7 +91,7 @@ impl Ui {
                 // le bouton ne peut rien sans le modèle : on montre où le télécharger
                 self.say("Choisis et télécharge d’abord un modèle vocal.");
                 self.open_tab(Tab::Settings);
-                self.change_setting(Act::Page(4));
+                self.change_setting(Act::Page(settings::first_page("voice")));
                 self.cmds.push(Cmd::Open);
             }
         }

@@ -569,6 +569,9 @@ impl Host {
     /// Bande qui reçoit un glisser quand le dock est caché : Windows seulement pour l'instant.
     pub fn band(&self, _: Option<Px>) {}
 
+    /// Copies à surveiller : Windows seulement pour l'instant (`offer::ON`).
+    pub fn watch_copies(&self, _: bool) {}
+
     pub fn accept_drops(&self, feed: &Feed) {
         DROP_FEED.set(Some(feed.clone()));
         unsafe {

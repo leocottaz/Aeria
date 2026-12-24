@@ -1,6 +1,7 @@
 //! Petits services Windows : presse-papiers, son, démarrage automatique, icône de la zone de notification.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{ERROR_SUCCESS, HANDLE, HGLOBAL, HWND};
 use windows::Win32::Graphics::Gdi::*;
@@ -22,21 +23,71 @@ pub fn wide(s: &str) -> Vec<u16> {
 pub fn clipboard() -> Option<Vec<u16>> {
     unsafe {
         OpenClipboard(None).ok()?;
-        let read = || {
-            let h = HGLOBAL(GetClipboardData(CF_UNICODETEXT.0 as u32).ok()?.0);
-            let p = GlobalLock(h) as *const u16;
-            if p.is_null() {
-                return None;
-            }
-            let max = GlobalSize(h) / 2;
-            let len = (0..max).take_while(|&i| *p.add(i) != 0).count();
-            let t = std::slice::from_raw_parts(p, len).to_vec();
-            let _ = GlobalUnlock(h);
-            Some(t)
-        };
-        let t = read();
+        let t = read_text(usize::MAX);
         let _ = CloseClipboard();
         t
+    }
+}
+
+/// Texte du presse-papiers, déjà ouvert ; `None` s'il occupe plus de `max` octets.
+unsafe fn read_text(max: usize) -> Option<Vec<u16>> {
+    unsafe {
+        let h = HGLOBAL(GetClipboardData(CF_UNICODETEXT.0 as u32).ok()?.0);
+        if GlobalSize(h) > max {
+            return None;
+        }
+        let p = GlobalLock(h) as *const u16;
+        if p.is_null() {
+            return None;
+        }
+        let len = (0..GlobalSize(h) / 2).take_while(|&i| *p.add(i) != 0).count();
+        let t = std::slice::from_raw_parts(p, len).to_vec();
+        let _ = GlobalUnlock(h);
+        Some(t)
+    }
+}
+
+/// Ce que donne une copie faite dans une autre appli.
+pub enum Copy {
+    Text(String),
+    /// presse-papiers tenu par une autre appli : réessayer
+    Busy,
+    /// rien à lire, ou rien qu'on ait le droit de lire
+    Nothing,
+}
+
+/// Numéro du presse-papiers après une copie faite par Aeria : elle ne se propose rien à elle-même.
+static OWN: AtomicU32 = AtomicU32::new(0);
+
+/// Texte qui vient d'être copié. Une copie marquée confidentielle (gestionnaire de mots de passe) n'est pas lue, un
+/// texte trop long non plus.
+pub fn copied() -> Copy {
+    unsafe {
+        let has = |f: u32| IsClipboardFormatAvailable(f).is_ok();
+        let named = |n: PCWSTR| RegisterClipboardFormatW(n);
+        if GetClipboardSequenceNumber() == OWN.load(Ordering::Relaxed)
+            || has(named(w!("ExcludeClipboardContentFromMonitorProcessing")))
+            || has(named(w!("Clipboard Viewer Ignore")))
+            || !has(CF_UNICODETEXT.0 as u32)
+        {
+            return Copy::Nothing;
+        }
+        if OpenClipboard(None).is_err() {
+            return Copy::Busy;
+        }
+        // 0 = « à garder hors de l'historique » : même intention, un mot de passe le plus souvent.
+        let secret = [w!("CanIncludeInClipboardHistory"), w!("CanUploadToCloudClipboard")].into_iter().any(|n| {
+            let Ok(h) = GetClipboardData(named(n)) else { return false };
+            let h = HGLOBAL(h.0);
+            let p = GlobalLock(h) as *const u32;
+            let no = !p.is_null() && GlobalSize(h) >= 4 && p.read_unaligned() == 0;
+            let _ = GlobalUnlock(h);
+            no
+        });
+        // Lu sans refermer : le contenu ne peut pas changer après la vérification.
+        let t = if secret { None } else { read_text((crate::offer::MAX_CHARS + 1) * 4) };
+        let _ = CloseClipboard();
+        t.map_or(Copy::Nothing, |t| Copy::Text(String::from_utf16_lossy(&t)))
     }
 }
 
@@ -57,6 +108,7 @@ pub fn set_clipboard(t: &[u16]) {
             }
         }
         let _ = CloseClipboard();
+        OWN.store(GetClipboardSequenceNumber(), Ordering::Relaxed);
     }
 }
 

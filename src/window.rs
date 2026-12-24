@@ -15,6 +15,7 @@ use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Media::{timeBeginPeriod, timeEndPeriod};
+use windows::Win32::System::DataExchange::{AddClipboardFormatListener, RemoveClipboardFormatListener};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -131,6 +132,7 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
         }
         WM_HOTKEY | WM_SUMMON => push(Event::Toggle),
         WM_NEWS => push(Event::News),
+        WM_CLIPBOARDUPDATE => push(Event::Copied),
         WM_TRAY if lp.0 as u32 & 0xffff == WM_LBUTTONUP => push(Event::TrayOpen),
         WM_TRAY if lp.0 as u32 & 0xffff == WM_RBUTTONUP => push(Event::TrayMenu),
         WM_TRAY => {}
@@ -175,6 +177,8 @@ pub struct Host {
     /// bande invisible au bord haut : elle reçoit un fichier glissé quand le dock est caché
     band: HWND,
     tray: Option<Tray>,
+    /// Windows prévient de chaque copie
+    copies: Cell<bool>,
     closed: bool,
 }
 
@@ -213,7 +217,7 @@ impl Host {
             TASKBAR.set(RegisterWindowMessageW(w!("TaskbarCreated")));
             // Échoue sans gravité si une autre copie d'Aeria (ancienne version) tient déjà le raccourci.
             let _ = RegisterHotKey(Some(hwnd), 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_SPACE.0 as u32);
-            Ok(Host { hwnd, band, tray: Some(Tray::new(hwnd, icon)), closed: false })
+            Ok(Host { hwnd, band, tray: Some(Tray::new(hwnd, icon)), copies: Cell::new(false), closed: false })
         }
     }
 
@@ -232,6 +236,15 @@ impl Host {
 
     pub fn accept_drops(&self, feed: &Feed) {
         crate::drop::accept(self.hwnd, self.band, feed);
+    }
+
+    /// Être prévenu (`Event::Copied`) quand quelque chose est copié ; désactivé, Windows ne dit rien.
+    pub fn watch_copies(&self, on: bool) {
+        if self.copies.replace(on) != on {
+            unsafe {
+                let _ = if on { AddClipboardFormatListener(self.hwnd) } else { RemoveClipboardFormatListener(self.hwnd) };
+            }
+        }
     }
 
     /// Pose la bande de réception à cet endroit, ou la retire.
@@ -411,6 +424,7 @@ impl Host {
         if std::mem::replace(&mut self.closed, true) {
             return;
         }
+        self.watch_copies(false);
         crate::drop::stop(self.hwnd, self.band);
         self.tray = None;
         unsafe {

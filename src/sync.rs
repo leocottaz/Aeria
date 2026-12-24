@@ -16,7 +16,9 @@ use std::collections::BTreeMap;
 /// `phoneChat` : questions posées sur le téléphone et réponses du PC (voir `remote`).
 /// `phoneFiles` : fichiers déposés sur le relais, que le téléphone vient chercher puis retire de la liste.
 /// `pcFiles` : l'inverse, fichiers partagés sur le téléphone, que le premier PC vient chercher.
-pub const LISTS: [&str; 8] = ["todos", "reminders", "notes", "noteFolders", "modes", "phoneChat", "phoneFiles", "pcFiles"];
+/// `phoneLinks` : liens envoyés au téléphone, qui les montre puis les retire de la liste.
+pub const LISTS: [&str; 9] =
+    ["todos", "reminders", "notes", "noteFolders", "modes", "phoneChat", "phoneFiles", "pcFiles", "phoneLinks"];
 /// Réglages communs à tous les appareils ; les autres (largeur, position…) restent propres à chacun.
 pub const SETTINGS: [&str; 3] = ["theme", "accent", "customInstr"];
 /// Changements par envoi au plus.

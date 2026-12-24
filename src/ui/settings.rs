@@ -5,10 +5,11 @@ use super::*;
 use crate::model::ACCENTS;
 
 /// Nom dans le fichier de réglages, titre, icône, portée ou non.
-const PAGES: [(&str, &str, &str, bool); 8] = [
+const PAGES: [(&str, &str, &str, bool); 9] = [
     ("aeria", "Aeria", "sparkles", true),
     ("appearance", "Apparence", "palette", true),
     ("behavior", "Comportement", "eye", true),
+    ("notifications", "Notifications", "bell", true),
     ("music", "Musique", "music", true),
     ("voice", "Voix", "mic", true),
     ("modes", "Modes", "routine", true),
@@ -33,7 +34,7 @@ const RANGE_H: f32 = 57.8;
 /// Bas d'une carte : retrait et bord.
 pub(super) const FOOT: f32 = 7.8;
 
-/// Page rouverte au lancement ; celles qui n'existent pas ici laissent la place à Apparence.
+/// Rang d'une page, d'après son nom : page rouverte au lancement ; celles qui n'existent pas ici laissent la place à Apparence.
 pub(super) fn first_page(id: &str) -> usize {
     PAGES.iter().position(|p| p.0 == id && p.3).unwrap_or(1)
 }
@@ -52,8 +53,10 @@ impl Ui {
         let y = self.view_head(cv, a, "Réglages", "Personnalise ton dock", false);
         let narrow = a.w < 580.0;
         let nav = if narrow { 40.0 } else { 136.0 };
+        // Panneau bas : les lignes se resserrent pour que la dernière reste visible.
+        let step = ((a.bottom() - y - 6.0 + 3.0) / PAGES.len() as f32).clamp(28.0, 37.0);
         for (i, (_, label, icon, _)) in PAGES.into_iter().enumerate() {
-            let r = Rect::new(a.x, y + 6.0 + 37.0 * i as f32, nav, 34.0);
+            let r = Rect::new(a.x, y + 6.0 + step * i as f32, nav, step - 3.0);
             let (act, on) = (Act::Page(i), self.page == i);
             let (h, p) = (self.hover(&act), self.press(&act));
             let sel = self.on(key("page", i), on, 200.0, Ease::Css);
@@ -86,6 +89,7 @@ impl Ui {
             "voice" => ui.voice_page(cv, r),
             "appearance" => ui.appearance(cv, r),
             "behavior" => ui.behavior(cv, r),
+            "notifications" => ui.notifications(cv, r),
             "music" => ui.music_page(cv, r),
             "devices" => ui.devices_page(cv, r),
             _ => ui.system(cv, r),
@@ -185,28 +189,59 @@ impl Ui {
         193.4 + FOOT
     }
 
-    fn system(&mut self, cv: &mut Canvas, r: &Rect) -> f32 {
+    fn notifications(&mut self, cv: &mut Canvas, r: &Rect) -> f32 {
+        let own = 35.4 + 80.0 + FOOT;
+        let c = self.section(cv, Rect::new(r.x, r.y, r.w, own), "Aeria");
+        self.switch(cv, "sound", "Son des notifications", "", self.m.settings.sound, &c, r.y + 35.4);
+        let hint = "rappel ou minuteur terminé ; désactivé : quelques secondes, puis une cloche";
+        let stay = self.m.settings.alert_stay;
+        self.switch(cv, "alertStay", "Garder l'alerte jusqu'à ta réponse", hint, stay, &c, r.y + 75.4);
+
         // État de l'accès aux notifications : une ligne de plus quand Windows a répondu.
         let status = self.notifs.filter(|s| self.m.settings.app_notifs || *s != Status::Allowed).map(mini::status_text);
         let note = if status.is_some() { 20.0 } else { 0.0 };
-        let general = 235.4 + note + FOOT;
-        let c = self.section(cv, Rect::new(r.x, r.y, r.w, general), "Général");
-        let mut y = r.y + 35.4;
-        self.switch(cv, "sound", "Son des notifications", "", self.m.settings.sound, &c, y);
+        let top = r.y + own + 10.0;
+        let others = 35.4 + 80.0 + note + FOOT;
+        let c = self.section(cv, Rect::new(r.x, top, r.w, others), "Autres applis");
+        let y = top + 35.4;
         let (on, full) = (self.m.settings.app_notifs, self.m.settings.app_notifs_text);
         let hint = "Discord, mails… s'affichent dans la pastille du dock rangé (Windows : demande l'accès aux notifications)";
-        self.switch(cv, "appNotifs", "Notifications des autres applis", hint, on, &c, y + 40.0);
+        self.switch(cv, "appNotifs", "Notifications des autres applis", hint, on, &c, y);
         let hint = "désactivé : seulement le nom de l'appli, utile pour partager l'écran";
-        self.switch(cv, "appNotifsText", "Afficher leur contenu", hint, full, &c, y + 80.0);
+        self.switch(cv, "appNotifsText", "Afficher leur contenu", hint, full, &c, y + 40.0);
         if let Some(s) = status {
-            cv.text(s, &HINT, c.x, y + 120.0, c.w, self.t.fg3);
+            cv.text(s, &HINT, c.x, y + 80.0, c.w, self.t.fg3);
         }
-        y += 80.0 + note;
-        self.switch(cv, "autostart", "Lancer au démarrage de l'ordinateur", "", self.autostart, &c, y + 40.0);
-        self.line(cv, &c, y + 80.0, "Quitter Aeria", "");
+        if !crate::offer::ON {
+            return top + others - r.y;
+        }
+        // Copie : le détail par genre n'apparaît qu'une fois activé.
+        let top = top + others + 10.0;
+        let s = &self.m.settings;
+        let (on, date, link, prose) = (s.clip_offer, s.clip_date, s.clip_link, s.clip_text);
+        let copy = 35.4 + if on { 160.0 } else { 40.0 } + FOOT;
+        let c = self.section(cv, Rect::new(r.x, top, r.w, copy), "Quand tu copies");
+        let y = top + 35.4;
+        let hint = "la pastille reste 5 s ; tout est reconnu sur ce PC, rien ne part sans ton clic";
+        self.switch(cv, "clipOffer", "Proposer une action", hint, on, &c, y);
+        if on {
+            self.switch(cv, "clipDate", "Rendez-vous", "« Réunion mardi à 14h » : créer le rappel", date, &c, y + 40.0);
+            let hint = if self.m.sync_on() { "envoyer au téléphone" } else { "envoyer au téléphone : active d'abord la synchro (Appareils)" };
+            self.switch(cv, "clipLink", "Liens", hint, link, &c, y + 80.0);
+            self.switch(cv, "clipText", "Textes", "traduire une autre langue, résumer un long texte, avec Aeria", prose, &c, y + 120.0);
+        }
+        top + copy - r.y
+    }
+
+    fn system(&mut self, cv: &mut Canvas, r: &Rect) -> f32 {
+        let general = 35.4 + 80.0 + FOOT;
+        let c = self.section(cv, Rect::new(r.x, r.y, r.w, general), "Général");
+        let y = r.y + 35.4;
+        self.switch(cv, "autostart", "Lancer au démarrage de l'ordinateur", "", self.autostart, &c, y);
+        self.line(cv, &c, y + 40.0, "Quitter Aeria", "");
         let st = text(13.0, 400);
         let w = cv.width("Quitter", &st) + 44.6;
-        let b = Rect::new(c.right() - w, y + 85.4, w, 30.0);
+        let b = Rect::new(c.right() - w, y + 45.4, w, 30.0);
         let (h, p) = (self.hover(&Act::Quit), self.press(&Act::Quit));
         self.button(cv, Act::Quit, &b);
         cv.save();
@@ -399,8 +434,13 @@ impl Ui {
                     "musicReveal" => s.music_reveal,
                     "musicTint" => s.music_tint,
                     "miniLyrics" => s.mini_lyrics,
+                    "alertStay" => s.alert_stay,
                     "appNotifs" => s.app_notifs,
                     "appNotifsText" => s.app_notifs_text,
+                    "clipOffer" => s.clip_offer,
+                    "clipDate" => s.clip_date,
+                    "clipLink" => s.clip_link,
+                    "clipText" => s.clip_text,
                     "freeFallback" => s.free_fallback,
                     "webSearch" => s.web_search,
                     "screenAccess" => s.screen_access,

@@ -15,6 +15,7 @@ mod mini;
 mod moment;
 mod music;
 mod notes;
+mod offer;
 mod reminders;
 mod settings;
 mod shelf;
@@ -115,6 +116,8 @@ pub enum Act {
     /// boutons de l'alerte du mini-dock (id du rappel, ou « timer »)
     PillDone(String),
     PillSnooze(String),
+    /// action proposée pour ce qui vient d'être copié (texte du bouton)
+    Offer(&'static str),
     Pill,
     RemDone(String),
     RemSnooze(String),
@@ -528,6 +531,7 @@ pub struct Ui {
     music: music::Music,
     pill: mini::Pill,
     notice: Option<mini::Notice>,
+    offers: offer::Offers,
     /// réponse de Windows à la demande d'accès aux notifications
     notifs: Option<Status>,
     now: f64,
@@ -633,6 +637,7 @@ impl Ui {
             mini_h: MINI_H,
             pill: mini::Pill::default(),
             notice: None,
+            offers: offer::Offers::default(),
             notifs: None,
             now: 0.0,
             wall: crate::clock::now_ms(),
@@ -1090,6 +1095,11 @@ impl Ui {
         }
     }
 
+    /// Ouvre une page des réglages par son nom, pour les captures hors écran.
+    #[cfg(feature = "shot")]
+    pub fn page(id: &str) -> Act {
+        Act::Page(settings::first_page(id))
+    }
     /// Comme un clic, pour les captures hors écran.
     #[cfg(feature = "shot")]
     pub fn act(&mut self, a: Act) {
@@ -1121,6 +1131,7 @@ impl Ui {
             }
             Act::PillDone(id) => self.answer_pill(&id, true),
             Act::PillSnooze(id) => self.answer_pill(&id, false),
+            Act::Offer(label) => self.accept_offer(label),
             Act::RemDone(id) if self.tab == Tab::Reminders => self.leave(id, Out::RemDone),
             Act::RemSnooze(id) if self.tab == Tab::Reminders => self.leave(id, Out::RemSnooze),
             Act::RemDel(id) => self.leave(id, Out::RemDelete),
@@ -1272,6 +1283,7 @@ impl Ui {
         if s.open() && !prev.open() {
             self.entered = now;
             self.drop_notice(); // l'information est visible dans le dock
+            self.drop_offer();
         }
         if s == State::Music && prev != s {
             self.marks.insert(key("mcard-in", 0), now);
@@ -1332,6 +1344,7 @@ impl Ui {
         }
         if self.state != State::Mini {
             self.run_notice();
+            self.run_offer();
         }
         self.cmds.push(Cmd::Mini);
         self.phone_tick(now);
@@ -1351,6 +1364,7 @@ impl Ui {
         self.wall = crate::clock::now_ms();
         self.settle(false);
         self.run_notice();
+        self.run_offer();
         self.dye();
         self.hits.clear();
         self.hit_clip = None;

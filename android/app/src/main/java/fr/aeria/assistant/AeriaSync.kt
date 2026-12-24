@@ -25,7 +25,7 @@ import javax.crypto.spec.SecretKeySpec
  */
 object AeriaSync {
     private const val TAG = "Aeria"
-    val LISTS = listOf("todos", "reminders", "notes", "noteFolders", "modes", "phoneChat", "phoneFiles", "pcFiles")
+    val LISTS = listOf("todos", "reminders", "notes", "noteFolders", "modes", "phoneChat", "phoneFiles", "pcFiles", "phoneLinks")
     private val SETTINGS = listOf("theme", "accent", "customInstr")
 
     const val HOST = "aeria.leocottaz.fr"
@@ -358,6 +358,7 @@ object AeriaSync {
     private val filer = Executors.newSingleThreadExecutor()
     /** Fichiers en attente : pris à part, pour ne pas retarder la synchro. */
     private fun filesSoon(c: Context) {
+        if (load(c, PhoneLinks.LIST).length() > 0) filer.execute { PhoneLinks.show(c) }
         if (load(c, "phoneFiles").length() > 0) filer.execute { PhoneFiles.fetch(c) }
     }
 
@@ -454,6 +455,7 @@ object AeriaSync {
         val changed = exchange(app, 0)
         if (changed) notifyChange()
         // Ici on attend la fin : la tâche de fond s'arrête juste après.
+        PhoneLinks.show(app)
         PhoneFiles.fetch(app)
         return changed
     }

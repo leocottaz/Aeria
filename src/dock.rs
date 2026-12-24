@@ -37,6 +37,8 @@ pub enum Event {
     Taskbar,
     Close,
     News,
+    /// quelque chose vient d'être copié
+    Copied,
 }
 
 thread_local! {
@@ -125,6 +127,8 @@ pub struct Dock {
     press: Option<(i32, i32)>,
     /// bande de réception posée au bord haut
     band: bool,
+    /// copie à regarder : heure, essais restants
+    copied: Option<(f64, u8)>,
     /// dernière image dessinée pendant qu'un fichier quitte le dock
     out_frame: f64,
     fine_timer: bool,
@@ -175,6 +179,7 @@ impl Dock {
             drag: None,
             press: None,
             band: false,
+            copied: None,
             out_frame: 0.0,
             fine_timer: false,
             progress_start: 0.0,
@@ -465,6 +470,7 @@ impl Dock {
 
     fn run_commands(&mut self) {
         self.sync_voice();
+        self.host.watch_copies(self.ui.m.settings.clip_offer);
         self.remote.poll(&mut self.ui.m, &mut self.ui.cmds);
         // Changements faits ici depuis le dernier passage : au fil d'envoi.
         let fresh = self.ui.m.sync_fresh();
@@ -782,6 +788,23 @@ impl Dock {
         }
     }
 
+    /// Regarde ce qui vient d'être copié ; rien n'est lu si rien ne peut se montrer (dock ouvert, plein écran).
+    fn read_copy(&mut self, now: f64) {
+        let Some((at, tries)) = self.copied.filter(|c| now >= c.0) else { return };
+        self.copied = None;
+        if !self.ui.may_offer() || self.fullscreen_app() {
+            return;
+        }
+        match platform::copied() {
+            platform::Copy::Text(t) => {
+                self.ui.copied(&t, now);
+                self.run_commands();
+            }
+            platform::Copy::Busy if tries > 1 => self.copied = Some((at + 60.0, tries - 1)),
+            _ => {}
+        }
+    }
+
     /// Clic droit maintenu : le dock suit la souris horizontalement.
     fn drag_step(&mut self, p: (i32, i32)) {
         if !self.host.pressed(true) {
@@ -869,6 +892,8 @@ impl Dock {
             Event::Taskbar => self.host.tray_add(),
             Event::Close => self.hide_by_user(),
             Event::News => self.read_news(),
+            // Un peu plus tard : certaines applis copient en plusieurs fois et gardent la main un instant.
+            Event::Copied => self.copied = Some((self.now() + 120.0, 5)),
         }
         self.run_commands();
     }
@@ -1035,6 +1060,7 @@ impl Dock {
             if now >= next_poll {
                 next_poll = now + POLL_MS;
                 self.poll();
+                self.read_copy(now);
             }
             if now >= next_tick {
                 // Calé sur le changement de seconde, comme l'horloge et le minuteur.
