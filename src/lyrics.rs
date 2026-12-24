@@ -19,8 +19,16 @@ pub enum Lyrics {
     Instrumental,
     /// sources injoignables : à retenter
     Error,
-    /// lignes et instant de chacune (ms), 0 si elles ne sont pas synchronisées
-    Ready { synced: bool, lines: Arc<[(i64, String)]> },
+    Ready { synced: bool, lines: Arc<[Line]> },
+}
+
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Line {
+    /// instant (ms), 0 si les paroles ne sont pas synchronisées
+    pub at: i64,
+    pub text: String,
+    /// mot par mot, quand la source le donne : instant (ms) et place du premier caractère (UTF-16)
+    pub words: Vec<(i64, usize)>,
 }
 
 // ------------------------------------------------------------------ titres et artistes
@@ -174,8 +182,8 @@ fn guess(t: &Track) -> (String, String, bool) {
     }
 }
 
-/// Format LRC : « [mm:ss.xx]texte », parfois plusieurs horodatages par ligne.
-fn parse_lrc(text: &str) -> Vec<(i64, String)> {
+/// Format LRC : « [mm:ss.xx]texte », parfois plusieurs horodatages par ligne, ou un par mot (voir `words`).
+fn parse_lrc(text: &str) -> Vec<Line> {
     let mut out = Vec::new();
     for raw in text.lines() {
         let (mut stamps, mut line, mut rest) = (Vec::new(), String::new(), raw);
@@ -186,10 +194,53 @@ fn parse_lrc(text: &str) -> Vec<(i64, String)> {
             rest = &rest[i + n + 1..];
         }
         line.push_str(rest);
-        out.extend(stamps.into_iter().map(|t| (t, line.trim().to_string())));
+        let (text, mut words) = words(&line);
+        if stamps.len() > 1 {
+            words.clear(); // ligne répétée : ces instants ne valent que pour l'une des fois
+        }
+        out.extend(stamps.into_iter().map(|at| Line { at, text: text.clone(), words: words.clone() }));
     }
-    out.sort_by_key(|l| l.0);
+    out.sort_by_key(|l| l.at);
     out
+}
+
+/// Texte d'une ligne sans ses balises, et ses mots horodatés : « <mm:ss.xx> mot <mm:ss.xx> mot <fin> » (LRC
+/// enrichi). Les balises de chanteur (« {agent:v1} », « {bg} ») sont retirées.
+fn words(line: &str) -> (String, Vec<(i64, usize)>) {
+    let (mut out, mut words) = (String::new(), Vec::new());
+    let (mut pos, mut next, mut rest) = (0, None, line);
+    while let Some(c) = rest.chars().next() {
+        if let Some(n) = rest.find('>').filter(|_| c == '<') {
+            if let Some(t) = stamp(&rest[1..n]) {
+                next = Some(t);
+                rest = &rest[n + 1..];
+                continue;
+            }
+        }
+        if let Some(n) = rest.find('}').filter(|&n| c == '{' && is_tag(&rest[1..n])) {
+            rest = &rest[n + 1..];
+            continue;
+        }
+        rest = &rest[c.len_utf8()..];
+        if c.is_whitespace() {
+            // Les balises laissent des espaces en double.
+            if !out.is_empty() && !out.ends_with(' ') {
+                out.push(' ');
+                pos += 1;
+            }
+            continue;
+        }
+        words.extend(next.take().map(|t| (t, pos)));
+        out.push(c);
+        pos += c.len_utf16();
+    }
+    out.truncate(out.trim_end().len());
+    (out, words)
+}
+
+fn is_tag(s: &str) -> bool {
+    let (name, value) = s.split_once(':').unwrap_or((s, ""));
+    matches!(name, "agent" | "bg") && !value.contains(char::is_whitespace)
 }
 
 fn stamp(s: &str) -> Option<i64> {
@@ -360,17 +411,17 @@ fn finish(f: &Found, synced: bool) -> Lyrics {
     }
     let text: Vec<String> = if f.plain.is_empty() {
         let strip = |l: &str| strip_groups(l.chars().collect(), |open, _| open == '[').into_iter().collect::<String>();
-        f.synced.lines().map(|l| strip(l).trim().to_string()).collect()
+        f.synced.lines().map(|l| words(&strip(l)).0).collect()
     } else {
-        f.plain.lines().map(|l| l.trim().to_string()).collect()
+        f.plain.lines().map(|l| words(l).0).collect()
     };
-    Lyrics::Ready { synced: false, lines: text.into_iter().map(|l| (0, l)).collect() }
+    Lyrics::Ready { synced: false, lines: text.into_iter().map(|text| Line { text, ..Default::default() }).collect() }
 }
 
 // ------------------------------------------------------------------ réseau
 
 /// Une source : prochaine requête permise.
-struct Line {
+struct Source {
     host: &'static str,
     base: &'static str,
     headers: &'static str,
@@ -379,7 +430,7 @@ struct Line {
 }
 
 /// Une requête à la fois par source, 350 ms au moins entre deux, en respectant `Retry-After`.
-fn request(l: &mut Line, a: &Attempt) -> Result<Vec<Found>, ()> {
+fn request(l: &mut Source, a: &Attempt) -> Result<Vec<Found>, ()> {
     let now = Instant::now();
     std::thread::sleep(l.next.saturating_duration_since(now));
     l.next = l.next.max(now) + Duration::from_millis(350);
@@ -402,9 +453,9 @@ fn request(l: &mut Line, a: &Attempt) -> Result<Vec<Found>, ()> {
 fn fetch(t: &Track, stale: &dyn Fn() -> bool) -> Option<Lyrics> {
     let now = Instant::now();
     let headers = "Lrclib-Client: Aeria (https://github.com/leocottaz/Aeria)";
-    let mut lrclib = Line { host: "lrclib.net", base: "/api/", headers, timeout: 10_000, next: now };
+    let mut lrclib = Source { host: "lrclib.net", base: "/api/", headers, timeout: 10_000, next: now };
     let mut lrcmux =
-        Line { host: "api.lrcmux.dev", base: "/compat/lrclib/api/", headers: "", timeout: 15_000, next: now };
+        Source { host: "api.lrcmux.dev", base: "/compat/lrclib/api/", headers: "", timeout: 15_000, next: now };
     let mut ask = |a: &Attempt| request(if a.site == Site::Lrclib { &mut lrclib } else { &mut lrcmux }, a);
     let mut pause = |s: u64| {
         // Par petits bouts, pour s'arrêter vite si le morceau change.
@@ -470,7 +521,13 @@ pub fn demo() -> Lyrics {
         "",
         "Reste encore un peu",
     ];
-    let lines = LINES.iter().enumerate().map(|(i, l)| (12_000 + 4_500 * i as i64, l.to_string())).collect();
+    let line = |(i, l): (usize, &&str)| {
+        let at = 12_000 + 4_500 * i as i64;
+        let tagged = l.split_whitespace().enumerate().map(|(j, w)| format!("<00:{:.2}>{w} ", (at + 400 * j as i64) as f64 / 1000.0));
+        let (text, words) = words(&tagged.collect::<String>());
+        Line { at, text, words }
+    };
+    let lines = LINES.iter().enumerate().map(line).collect();
     Lyrics::Ready { synced: true, lines }
 }
 
@@ -535,7 +592,32 @@ mod tests {
     fn lrc() {
         let l = parse_lrc("[ar:Cap Fictif]\n[00:12.50]Un\r\n[01:02.00][00:20:00] Deux\n[00:30.1]\nsans heure");
         let want = [(12_500, "Un"), (20_000, "Deux"), (30_100, ""), (62_000, "Deux")];
-        assert_eq!(l, want.map(|(t, s)| (t, s.to_string())));
+        assert_eq!(l, want.map(|(at, s)| Line { at, text: s.into(), words: vec![] }));
+    }
+
+    #[test]
+    fn mot_par_mot() {
+        // Espaces en double, fin de ligne horodatée, chanteur, lettres hors ASCII et émoji (deux unités UTF-16).
+        let l = parse_lrc("[00:16.74]{agent:v1}<00:16.74> Été  <00:17.03> 🌊  <00:17.24> (bleu) <00:17.58>");
+        let at = vec![(16_740, 0), (17_030, 4), (17_240, 7)];
+        assert_eq!(l, [Line { at: 16_740, text: "Été 🌊 (bleu)".into(), words: at }]);
+        // Syllabes : pas d'espace ajouté.
+        assert_eq!(words("<00:01.00>Ma<00:01.20>rée"), ("Marée".into(), vec![(1000, 0), (1200, 2)]));
+        // Ce qui n'est pas une balise reste.
+        assert_eq!(words("a <3 {b} > c"), ("a <3 {b} > c".into(), vec![]));
+        assert_eq!(words("{agent:v2}{bg}La la"), ("La la".into(), vec![]));
+        // Ligne répétée : synchronisée à la ligne seulement.
+        assert!(parse_lrc("[00:01.00][00:09.00]<00:01.00>La").iter().all(|l| l.text == "La" && l.words.is_empty()));
+        // Paroles sans synchronisation : aucune balise non plus.
+        let f = Found { plain: "{agent:v1}La".into(), ..Default::default() };
+        let g = Found { synced: "[00:01.00]{agent:v1}<00:01.00> La <00:02.00>".into(), ..Default::default() };
+        for f in [f, g] {
+            assert_eq!(finish(&f, false), Lyrics::Ready { synced: false, lines: [text_line("La")].into() });
+        }
+    }
+
+    fn text_line(s: &str) -> Line {
+        Line { text: s.into(), ..Default::default() }
     }
 
     fn found(title: &str, artist: &str, secs: f64, synced: bool) -> Found {
@@ -564,7 +646,7 @@ mod tests {
         assert!(synced(&l) && n == 1);
         // Mauvaise durée : texte gardé, sans synchronisation.
         let (l, _) = run(&t, |_, _| Ok(vec![found("Marée haute", "Cap Fictif", 260.0, true)]));
-        assert_eq!(l, Lyrics::Ready { synced: false, lines: vec![(0, "La la".to_string())].into() });
+        assert_eq!(l, Lyrics::Ready { synced: false, lines: [text_line("La la")].into() });
         // Une recherche large qui ne ramène qu'un autre morceau ne compte pas.
         let (l, _) = run(&t, |a, _| {
             let wide = a.search && a.params.len() == 1;
@@ -590,7 +672,7 @@ mod tests {
         let t = track("Bohemian Rhapsody", "Queen", "A Night at the Opera", 354);
         match fetch(&t, &|| false) {
             Some(Lyrics::Ready { synced, lines }) => {
-                assert!(synced && lines.len() > 20 && lines.windows(2).all(|w| w[0].0 <= w[1].0));
+                assert!(synced && lines.len() > 20 && lines.windows(2).all(|w| w[0].at <= w[1].at));
             }
             l => panic!("état inattendu : {:?}", l.map(|l| std::mem::discriminant(&l))),
         }

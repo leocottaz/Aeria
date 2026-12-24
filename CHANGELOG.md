@@ -8,6 +8,15 @@ existe, sinon celle de `## X.Y.Z`.
 Les versions 1.4.0 et précédentes (version C++) : voir les
 [releases GitHub](https://github.com/leocottaz/Aeria/releases).
 
+## 2.2.0
+
+**Nouveautés :**
+- Paroles mot par mot : quand la source le permet, chaque mot s'éclaire au moment où il est chanté.
+
+**Bugs résolus :**
+- Des balises techniques (« {agent:v1} », « <00:16.74> ») s'affichaient au milieu des paroles.
+
+
 ## 2.1.0
 **Nouveautés :**
 - Réglages › Appareils montre les appareils connectés à ton compte et permet d'en retirer un (téléphone perdu, ancien PC).

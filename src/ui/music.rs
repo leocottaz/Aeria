@@ -2,7 +2,7 @@
 //! quand le morceau change, onglet Musique et paroles.
 
 use super::*;
-use crate::lyrics::Lyrics;
+use crate::lyrics::{Line, Lyrics};
 use crate::media::{Art, Do, Source, Track};
 
 /// Hauteur de la carte.
@@ -98,9 +98,12 @@ fn hung(r: &Rect) -> [Seg; 7] {
     ]
 }
 
-/// Ligne en cours à la position `pos` : la dernière commencée, à 150 ms près.
-fn line_at(lines: &[(i64, String)], pos: i64) -> Option<usize> {
-    lines.partition_point(|l| l.0 <= pos + 150).checked_sub(1)
+/// Avance des paroles sur le chant (ms).
+const LEAD: i64 = 150;
+
+/// Ligne en cours à la position `pos` : la dernière commencée, à `LEAD` près.
+fn line_at(lines: &[Line], pos: i64) -> Option<usize> {
+    lines.partition_point(|l| l.at <= pos + LEAD).checked_sub(1)
 }
 
 impl Ui {
@@ -231,7 +234,7 @@ impl Ui {
         if !self.music.playing() || !s.lyrics_open || !s.mini_lyrics {
             return None;
         }
-        let line = line_at(lines, self.position()).map_or("", |i| &lines[i].1);
+        let line = line_at(lines, self.position()).map_or("", |i| &lines[i].text);
         Some(if line.is_empty() { ("♪".into(), true) } else { (line.into(), false) })
     }
 
@@ -243,7 +246,7 @@ impl Ui {
         }
         let pos = self.position();
         if let Some(l) = lines.get(line_at(lines, pos).map_or(0, |i| i + 1)) {
-            let ms = (l.0 - 150 - pos).max(16) as f64;
+            let ms = (l.at - LEAD - pos).max(16) as f64;
             self.soon(ms);
         }
     }
@@ -265,7 +268,7 @@ impl Ui {
     pub(super) fn to_line(&mut self, i: usize) {
         let Lyrics::Ready { synced: true, lines } = &self.music.lyrics else { return };
         if let Some(l) = lines.get(i) {
-            self.music_do(Do::Seek(l.0));
+            self.music_do(Do::Seek(l.at));
         }
     }
 
@@ -689,10 +692,10 @@ impl Ui {
         }
     }
 
-    fn verses(&mut self, cv: &mut Canvas, r: &Rect, synced: bool, lines: &[(i64, String)]) {
+    fn verses(&mut self, cv: &mut Canvas, r: &Rect, synced: bool, lines: &[Line]) {
         let st = if synced { SYNCED } else { PLAIN };
         let (w, pad) = (r.w - 12.0, 0.42 * r.h);
-        let shown = |i: usize| if lines[i].1.is_empty() { "♪" } else { &lines[i].1 };
+        let shown = |i: usize| if lines[i].text.is_empty() { "♪" } else { &lines[i].text };
         if self.music.rows.as_ref().is_none_or(|x| x.w != w) {
             let mut y = 0.0;
             let mut at = Vec::with_capacity(lines.len());
@@ -726,7 +729,7 @@ impl Ui {
             let line = Rect::new(r.x + 6.0, y, w, *h);
             let Some(l) = cv.layout(shown(i), &st, w, true) else { continue };
             if !synced {
-                cv.draw(&l, line.x, y, if lines[i].1.is_empty() { self.t.fg3 } else { self.t.fg2 });
+                cv.draw(&l, line.x, y, if lines[i].text.is_empty() { self.t.fg3 } else { self.t.fg2 });
                 continue;
             }
             let act = Act::Line(i);
@@ -736,18 +739,55 @@ impl Ui {
             let k = self.on(key("big", i), cur == Some(i), 500.0, Ease::Spring);
             let h = self.on(key("lyr-h", i), over, 400.0, Ease::Css);
             let past = self.tr(key("past", i), if cur.is_some_and(|c| i < c) { 0.55 } else { 1.0 }, 400.0, Ease::Css);
-            let c = self.t.fg.mix(lit, self.t.fg2.mix(h, self.t.fg3)).fade(past);
+            let (fg, idle) = (self.t.fg, self.t.fg2.mix(h, self.t.fg3));
+            let c = fg.mix(lit, idle).fade(past);
             cv.save();
             let s = lerp(1.0, 1.045, k);
             cv.scale_at(s, s, line.x, line.cy());
             if lit > 0.003 {
                 self.text_glow(cv, &Rect { w: l.w, ..line }, st.line, 22.0, 0.7 * lit);
             }
-            cv.draw(&l, line.x, y, c);
+            if lit > 0.003 && !lines[i].words.is_empty() {
+                self.sung(cv, &l, &line, i, &lines[i], |k| fg.mix(lit * lerp(0.3, 1.0, k), idle).fade(past));
+            } else {
+                cv.draw(&l, line.x, y, c);
+            }
             cv.restore();
         }
         self.music.rows = Some(rows);
         self.wake_line();
+        self.wake_word(lines, cur);
+    }
+
+    /// Ligne en cours, mot par mot : chacun s'éclaire quand il est chanté. `color` = teinte d'un mot éclairé à `k`.
+    fn sung(&mut self, cv: &mut Canvas, l: &Layout, r: &Rect, i: usize, line: &Line, color: impl Fn(f32) -> Color) {
+        let pos = self.position() + LEAD;
+        // Mots voisins de même teinte : un seul dessin. Ce qui précède le premier instant va avec lui.
+        let mut parts: Vec<(usize, f32)> = Vec::new();
+        for (j, (at, start)) in line.words.iter().enumerate() {
+            let k = self.on(key("word", (i, j)), *at <= pos, 220.0, Ease::Css);
+            if parts.last().is_none_or(|p| p.1 != k) {
+                parts.push((if j == 0 { 0 } else { *start }, k));
+            }
+        }
+        let end = line.text.encode_utf16().count();
+        for (n, (a, k)) in parts.iter().enumerate() {
+            let b = parts.get(n + 1).map_or(end, |p| p.0);
+            for w in l.boxes(*a, b) {
+                cv.clip(&Rect::new(r.x + w.x, r.y + w.y, w.w, w.h));
+                cv.draw(l, r.x, r.y, color(*k));
+                cv.pop();
+            }
+        }
+    }
+
+    /// Réveille le dessin au prochain mot de la ligne en cours.
+    fn wake_word(&mut self, lines: &[Line], cur: Option<usize>) {
+        let pos = self.position() + LEAD;
+        let next = cur.and_then(|i| lines[i].words.iter().map(|w| w.0).filter(|t| *t > pos).min());
+        if let Some(t) = next.filter(|_| self.music.playing()) {
+            self.soon((t - pos).max(16) as f64);
+        }
     }
 
     /// `text-shadow` : une tache de la couleur de la pochette derrière chaque ligne du texte, aussi diffuse que
@@ -794,7 +834,7 @@ mod tests {
 
     #[test]
     fn ligne_en_cours() {
-        let lines: Vec<(i64, String)> = [1000, 5000, 5000, 9000].map(|t| (t, String::new())).to_vec();
+        let lines = [1000, 5000, 5000, 9000].map(|at| Line { at, ..Default::default() });
         assert_eq!(line_at(&lines, 0), None);
         assert_eq!(line_at(&lines, 850), Some(0), "150 ms d'avance");
         assert_eq!(line_at(&lines, 5000), Some(2), "la dernière des lignes de même instant");
