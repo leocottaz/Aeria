@@ -36,13 +36,16 @@ fn blob_path(r: &Rect, k: &[f32; 8]) -> Vec<Seg> {
     ]
 }
 
+/// Épaisseur de la barre de progression, et rayon de ses coins bas.
+const STRIP_H: f32 = 6.0;
+
 impl Ui {
     /// Taille du verre par état, sans les évasements (`--shell-w`, `--shell-h`).
     pub fn shell(&self, s: State) -> (f32, f32) {
         let c = &self.m.settings;
         match s {
             State::Hidden => (0.0, 0.0),
-            State::Progress => (300.0, 6.0),
+            State::Progress => (300.0, STRIP_H),
             State::Peek => (150.0, 7.0),
             State::Mini => (self.mini_w, self.mini_h),
             State::Music => (self.music.card_w, music::CARD_H),
@@ -63,7 +66,11 @@ impl Ui {
             return;
         }
         let x = (self.full_w() - w) / 2.0;
-        let r = if slim { 4.0f32 } else { SHELL_RADIUS };
+        let r = match self.state {
+            State::Progress => STRIP_H,
+            _ if slim => 4.0f32,
+            _ => SHELL_RADIUS,
+        };
         let r = r.min((w - 2.0 * fl) / 2.0).min(h - INSET).max(0.0);
         let fv = fl.min((h - INSET - r).max(0.0)); // évasement réduit tant que le verre est trop bas
         let (a, b) = (x + fl, x + w - fl);
@@ -129,12 +136,13 @@ impl Ui {
         let delay = self.m.settings.reveal_delay as f64;
         let p = if delay <= 0.0 { 1.0 } else { ((self.now - self.strip_at) / delay).min(1.0) as f32 };
         let w = 300.0 * Ease::Strip.at(p);
-        let r = Rect::new(self.full_w() / 2.0 - 150.0, INSET, w, 6.0);
+        // Bas arrondi comme le verre : la moitié haute du rectangle est hors de l'écran.
+        let r = Rect::new(self.full_w() / 2.0 - 150.0, INSET - STRIP_H, w, 2.0 * STRIP_H);
         // background-size: 300% ; de 0 à 300 %, le motif glisse de deux fois sa largeur vers la gauche, en boucle.
         let shift = (self.now / 1400.0).fract() as f32 * 2.0 * w;
-        let band = Rect::new(r.x - shift, r.y, w * 3.0, 6.0);
+        let band = Rect::new(r.x - shift, r.y, w * 3.0, r.h);
         let (a, b, c) = (self.t.accent.fade(op), self.t.accent2.fade(op), PINK.fade(op));
-        cv.fill(&r, 0.0, Paint::Linear(band, 90.0, vec![(0.0, a), (0.333, b), (0.667, c), (1.0, a)]));
+        cv.fill(&r, STRIP_H, Paint::Linear(band, 90.0, vec![(0.0, a), (0.333, b), (0.667, c), (1.0, a)]));
     }
 
     /// Cloche qui sonne (`@keyframes ring`, `ms` par tour) ; `turns` = nombre de tours depuis la dernière alerte.

@@ -66,6 +66,7 @@ pub fn run(dir: &str) {
         ("listen-answer", State::Listen, Tab::Today, vec![]),
         ("mini", State::Mini, Tab::Today, vec![]),
         ("peek", State::Peek, Tab::Today, vec![]),
+        ("progress", State::Progress, Tab::Today, vec![]),
     ];
     let w = (ui.full_w() * SCALE).round() as i32;
     let h = ((INSET + BAR_H + panel_h + 10.0) * SCALE).round() as i32;
