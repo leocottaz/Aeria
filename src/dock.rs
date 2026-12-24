@@ -514,6 +514,7 @@ impl Dock {
                 Cmd::Search { id, words, ext, from, to } => pc::search(&self.feed, id, &words, &ext, &from, &to),
                 Cmd::Shot { id, file } => screen::capture(&self.feed, id, file, self.host.owner()),
                 Cmd::Url(url) => appnotifs::open(&url),
+                Cmd::Copy(t) => platform::set_clipboard(&t.encode_utf16().collect::<Vec<_>>()),
                 Cmd::File(path) => pc::open_file(&path),
                 Cmd::Steps(steps) => {
                     let player = self.player.clone();

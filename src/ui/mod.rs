@@ -298,6 +298,8 @@ pub enum Cmd {
     /// page ou fichier demandé par Aeria
     Url(String),
     File(String),
+    /// mettre ce texte dans le presse-papiers
+    Copy(String),
     /// étapes de démarrage d'un mode : type, valeur
     Steps(Vec<(String, String)>),
     /// fenêtre « Parcourir… » d'un mode

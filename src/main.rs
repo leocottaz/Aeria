@@ -6,6 +6,7 @@
 
 #[cfg_attr(not(windows), path = "linux/appnotifs.rs")]
 mod appnotifs;
+mod calc;
 mod chat;
 mod clock;
 mod dock;

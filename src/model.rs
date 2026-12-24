@@ -106,11 +106,14 @@ pub struct Settings {
     /// notifications des autres applis, et leur contenu
     pub app_notifs: bool,
     pub app_notifs_text: bool,
-    /// proposer une action pour ce qui vient d'être copié : en général, puis rendez-vous, liens, textes
+    /// proposer une action pour ce qui vient d'être copié : en général, puis par genre
     pub clip_offer: bool,
     pub clip_date: bool,
     pub clip_link: bool,
     pub clip_text: bool,
+    pub clip_phone: bool,
+    pub clip_address: bool,
+    pub clip_calc: bool,
     /// connexion de la conversation : « pro », « api », « free » ou « chatgpt »
     pub backend: &'static str,
     /// dernier choix dans la catégorie Claude : « pro » ou « api »
@@ -187,6 +190,9 @@ impl Settings {
             clip_date: on("clipDate", true),
             clip_link: on("clipLink", true),
             clip_text: on("clipText", true),
+            clip_phone: on("clipPhone", true),
+            clip_address: on("clipAddress", true),
+            clip_calc: on("clipCalc", true),
             backend: pick(v.s("backend"), &["pro", "api", "free", "chatgpt"]),
             claude_mode: match v.s("backend") {
                 b @ ("pro" | "api") => pick(b, &["pro", "api"]),
@@ -601,7 +607,7 @@ impl Model {
         self.save("phoneFiles");
     }
 
-    /// Lien à montrer sur le téléphone ; ceux qu'il n'a pas pris en une semaine sont oubliés.
+    /// Lien, numéro (`tel:`, `smsto:`) ou adresse (`geo:`) à montrer sur le téléphone ; ceux qu'il n'a pas pris en une semaine sont oubliés.
     pub fn phone_link_add(&mut self, url: &str) {
         let old = now_ms() - crate::relay::KEEP_FILES;
         self.phone_links.retain(|l| l.i("created") > old);

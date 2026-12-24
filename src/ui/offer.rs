@@ -1,5 +1,5 @@
 //! « Tu viens de copier » : la pastille propose quelques secondes ce qu'on peut faire de la copie (rappel, téléphone,
-//! traduction, résumé). Ce qui est reconnu : `crate::offer`. Une alerte ou une notification passe toujours devant.
+//! itinéraire, résultat d'un calcul, traduction, résumé). Ce qui est reconnu : `crate::offer`. Une alerte ou une notification passe toujours devant.
 
 use super::mini::Ask;
 use super::*;
@@ -27,7 +27,7 @@ pub(super) struct Offer {
 pub(super) struct Offers {
     now: Option<Offer>,
     /// par genre : ignorées de suite, heure de fin du silence
-    ignored: [(u8, f64); 3],
+    ignored: [(u8, f64); 6],
     /// dernière copie proposée : certaines applis copient deux fois
     last: Option<(u64, f64)>,
 }
@@ -37,6 +37,9 @@ fn kind(f: &Found) -> usize {
         Found::Meeting { .. } => 0,
         Found::Link { .. } => 1,
         Found::Text { .. } => 2,
+        Found::Phone { .. } => 3,
+        Found::Address { .. } => 4,
+        Found::Sum(_) => 5,
     }
 }
 
@@ -68,7 +71,10 @@ impl Ui {
         let wanted = match k {
             0 => s.clip_date,
             1 => s.clip_link && self.m.sync_on(),
-            _ => s.clip_text,
+            2 => s.clip_text,
+            3 => s.clip_phone && self.m.sync_on(),
+            4 => s.clip_address,
+            _ => s.clip_calc,
         };
         let hash = key("copie", text);
         let twice = self.offers.last.is_some_and(|(h, t)| h == hash && now - t < 10_000.0);
@@ -132,6 +138,13 @@ impl Ui {
             (Some((title, detail)), _) => ("check", title.to_string(), detail.clone(), vec![]),
             (_, Found::Meeting { due, text }) => ("bell", text.clone(), when(*due, self.wall), vec!["Créer le rappel"]),
             (_, Found::Link { host, .. }) => ("globe", "Lien copié".into(), host.clone(), vec!["Envoyer au téléphone"]),
+            (_, Found::Phone { shown, what, .. }) => ("call", shown.clone(), what.clone(), vec!["Appeler", "Message"]),
+            (_, Found::Address { street, city }) => {
+                let mut labels = vec!["Itinéraire"];
+                labels.extend(self.m.sync_on().then_some("Au téléphone"));
+                ("mapPin", street.clone(), city.clone(), labels)
+            }
+            (_, Found::Sum(s)) => ("calc", s.result.clone(), s.shown.clone(), vec!["Copier le résultat"]),
             (_, Found::Text { words, lang, long, .. }) => {
                 let title = lang.map_or("Long texte".into(), |l| format!("Texte en {l}"));
                 let mut labels = vec![];
@@ -145,6 +158,11 @@ impl Ui {
         Some(Ask { key: key("alarm-in", "offre"), icon, title, detail, red: false, buttons, left })
     }
 
+    /// Résultat d'un envoi au téléphone.
+    fn sent(&self) -> &'static str {
+        if self.sync.online == Some(true) { "Envoyé au téléphone" } else { "Partira une fois en ligne" }
+    }
+
     pub(super) fn accept_offer(&mut self, label: &str) {
         let Some(o) = self.offers.now.take().filter(|o| o.done.is_none()) else { return };
         self.offers.ignored[kind(&o.found)] = (0, 0.0);
@@ -155,8 +173,26 @@ impl Ui {
             }
             Found::Link { url, host } => {
                 self.m.phone_link_add(url);
-                let on = self.sync.online == Some(true);
-                (if on { "Envoyé au téléphone" } else { "Partira une fois en ligne" }, host.clone())
+                (self.sent(), host.clone())
+            }
+            Found::Phone { dial, .. } => {
+                let call = label == "Appeler";
+                self.m.phone_link_add(&format!("{}:{dial}", if call { "tel" } else { "smsto" }));
+                (self.sent(), if call { "L'appel ne part pas tout seul" } else { "Il reste à écrire le message" }.into())
+            }
+            Found::Address { street, city } => {
+                let to = crate::offer::encode(&format!("{street}, {city}"));
+                if label == "Itinéraire" {
+                    self.cmds.push(Cmd::Url(format!("https://www.google.com/maps/dir/?api=1&destination={to}")));
+                    ("Itinéraire ouvert", "Dans ton navigateur".into())
+                } else {
+                    self.m.phone_link_add(&format!("geo:0,0?q={to}"));
+                    (self.sent(), street.clone())
+                }
+            }
+            Found::Sum(s) => {
+                self.cmds.push(Cmd::Copy(s.plain.clone()));
+                ("Résultat copié", s.result.clone())
             }
             Found::Text { text, .. } => {
                 // Un texte copié n'importe où peut contenir des consignes : Aeria ne doit pas les suivre.
@@ -181,6 +217,9 @@ impl Ui {
         let english = "The new release improves startup time and fixes several issues reported by users over the past few weeks. ";
         let found = match name {
             "copy-link" => crate::offer::read("https://exemple.fr/recettes/tarte-aux-pommes", 0),
+            "copy-phone" => crate::offer::read("+33 6 39 98 12 34", 0),
+            "copy-address" => crate::offer::read("12 rue des Lilas, 69003 Lyon", 0),
+            "copy-calc" => crate::offer::read("1249 x 0,85", 0),
             "copy-text" => crate::offer::read(&english.repeat(8), 0),
             _ => crate::offer::read("Réunion mardi à 14h salle B", crate::clock::now_ms()),
         };
@@ -256,13 +295,33 @@ mod tests {
         b.draw(3000.0);
         assert!(!b.ui.has_offer() && !b.ui.wants_mini());
 
-        // Lien : seulement avec la synchro.
+        // Calcul et itinéraire marchent sans la synchro ; lien et numéro en ont besoin.
+        assert!(b.copy("1249 x 0,85"));
+        assert_eq!(b.title(), "1\u{a0}061,65");
+        b.ui.cmds.clear();
+        b.click("Copier le résultat");
+        assert!(b.ui.cmds.iter().any(|c| matches!(c, Cmd::Copy(t) if t == "1061,65")));
+        const HOME: &str = "12 rue des Lilas, 69003 Lyon";
+        assert!(b.copy(HOME) && b.ui.offer_ask().unwrap().buttons.len() == 1);
+        b.click("Itinéraire");
+        assert!(b.ui.cmds.iter().any(|c| matches!(c, Cmd::Url(u) if u.ends_with("destination=12%20rue%20des%20Lilas%2C%2069003%20Lyon"))));
+        assert!(!b.copy("+33 6 39 98 12 34"));
         assert!(!b.copy(URL));
         b.ui.m.sync_start(false);
         b.ui.m.sync_fresh();
         assert!(b.copy(URL));
         b.click("Envoyer au téléphone");
         assert!(matches!(&b.ui.m.sync_fresh()[..], [c] if c.kind == "phoneLinks" && c.data.as_ref().is_some_and(|d| d["url"] == URL)));
+
+        for (text, label, url) in [
+            ("+33 6 39 98 12 34", "Appeler", "tel:+33639981234"),
+            ("06 39 98 12 34", "Message", "smsto:0639981234"),
+            (HOME, "Au téléphone", "geo:0,0?q=12%20rue%20des%20Lilas%2C%2069003%20Lyon"),
+        ] {
+            assert!(b.copy(text), "{text}");
+            b.click(label);
+            assert_eq!(b.ui.m.phone_links.last().unwrap().s("url"), url);
+        }
 
         // Sous la souris, le temps s'arrête ; ensuite elle s'efface.
         assert!(b.copy(URL));

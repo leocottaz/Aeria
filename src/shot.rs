@@ -96,6 +96,9 @@ pub fn run(dir: &str) {
         ("copy-link", State::Mini, Tab::Today, vec![]),
         ("copy-text", State::Mini, Tab::Today, vec![]),
         ("copy-done", State::Mini, Tab::Today, vec![]),
+        ("copy-phone", State::Mini, Tab::Today, vec![]),
+        ("copy-address", State::Mini, Tab::Today, vec![]),
+        ("copy-calc", State::Mini, Tab::Today, vec![]),
         ("set-notifs-copy", State::Panel, Tab::Settings, vec![Ui::page("notifications")]),
         ("shelf", State::Panel, Tab::Shelf, vec![]),
         ("shelf-today", State::Panel, Tab::Today, vec![]),
@@ -163,8 +166,7 @@ pub fn run(dir: &str) {
                 ui.m.timer_reset();
                 ui.m.reminders = saved.take().unwrap_or_default();
             }
-            "copy-date" | "copy-link" | "copy-text" | "copy-done" => ui.offer_demo(name, now),
-            "set-notifs-copy" => ui.wheel(-9.0),
+            "copy-date" | "copy-link" | "copy-text" | "copy-done" | "copy-phone" | "copy-address" | "copy-calc" => ui.offer_demo(name, now),
             "shelf" => ui.shelf_demo(),
             "shelf-drop" => {
                 ui.set_state(state, now);
@@ -186,7 +188,11 @@ pub fn run(dir: &str) {
         acts.into_iter().for_each(|a| ui.act(a));
         // Plusieurs images, pour que les transitions arrivent au bout ; la dernière est chronométrée.
         let mut ms = 0.0;
-        for _ in 0..12 {
+        for i in 0..12 {
+            // La hauteur de la page n'est connue qu'une fois le dock ouvert.
+            if i >= 6 && name == "set-notifs-copy" {
+                ui.wheel(-30.0);
+            }
             let t = Instant::now();
             cv.begin(&s, &crate::gfx::Px { left: 0, top: 0, right: w, bottom: h }).expect("begin");
             ui.draw(&mut cv, 0.0, 0.0, now);

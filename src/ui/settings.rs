@@ -219,16 +219,23 @@ impl Ui {
         let top = top + others + 10.0;
         let s = &self.m.settings;
         let (on, date, link, prose) = (s.clip_offer, s.clip_date, s.clip_link, s.clip_text);
-        let copy = 35.4 + if on { 160.0 } else { 40.0 } + FOOT;
+        let (tel, road, sum) = (s.clip_phone, s.clip_address, s.clip_calc);
+        let copy = 35.4 + if on { 280.0 } else { 40.0 } + FOOT;
         let c = self.section(cv, Rect::new(r.x, top, r.w, copy), "Quand tu copies");
         let y = top + 35.4;
         let hint = "la pastille reste 5 s ; tout est reconnu sur ce PC, rien ne part sans ton clic";
         self.switch(cv, "clipOffer", "Proposer une action", hint, on, &c, y);
         if on {
             self.switch(cv, "clipDate", "Rendez-vous", "« Réunion mardi à 14h » : créer le rappel", date, &c, y + 40.0);
-            let hint = if self.m.sync_on() { "envoyer au téléphone" } else { "envoyer au téléphone : active d'abord la synchro (Appareils)" };
-            self.switch(cv, "clipLink", "Liens", hint, link, &c, y + 80.0);
-            self.switch(cv, "clipText", "Textes", "traduire une autre langue, résumer un long texte, avec Aeria", prose, &c, y + 120.0);
+            let sync = self.m.sync_on();
+            let hint = |ok: &'static str, off: &'static str| if sync { ok } else { off };
+            let h = hint("envoyer au téléphone", "envoyer au téléphone : active d'abord la synchro (Appareils)");
+            self.switch(cv, "clipLink", "Liens", h, link, &c, y + 80.0);
+            let h = hint("« 06… », « +33… » : appeler ou écrire depuis le téléphone", "appeler depuis le téléphone : active d'abord la synchro (Appareils)");
+            self.switch(cv, "clipPhone", "Numéros de téléphone", h, tel, &c, y + 120.0);
+            self.switch(cv, "clipAddress", "Adresses", "itinéraire dans Google Maps, qui reçoit alors l'adresse", road, &c, y + 160.0);
+            self.switch(cv, "clipCalc", "Calculs", "« 1249 x 0,85 » : le résultat, à copier d'un clic", sum, &c, y + 200.0);
+            self.switch(cv, "clipText", "Textes", "traduire une autre langue, résumer un long texte, avec Aeria", prose, &c, y + 240.0);
         }
         top + copy - r.y
     }
@@ -441,6 +448,9 @@ impl Ui {
                     "clipDate" => s.clip_date,
                     "clipLink" => s.clip_link,
                     "clipText" => s.clip_text,
+                    "clipPhone" => s.clip_phone,
+                    "clipAddress" => s.clip_address,
+                    "clipCalc" => s.clip_calc,
                     "freeFallback" => s.free_fallback,
                     "webSearch" => s.web_search,
                     "screenAccess" => s.screen_access,

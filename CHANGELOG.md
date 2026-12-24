@@ -8,12 +8,12 @@ existe, sinon celle de `## X.Y.Z`.
 Les versions 1.4.0 et précédentes (version C++) : voir les
 [releases GitHub](https://github.com/leocottaz/Aeria/releases).
 
-## 2.2.0
+## 2.2.1
 
 **Nouveautés :**
 - Paroles mot par mot : quand la source le permet, chaque mot s'éclaire au moment où il est chanté.
 - Un rappel qui a sonné reste affiché en haut de l'écran, avec son texte et son heure, au lieu d'une simple cloche : « Fait » ou « +10 min » sans ouvrir le dock. Pareil pour un minuteur terminé.
-- Quand tu copies quelque chose, Aeria peut proposer la suite en haut de l'écran (Windows) : créer le rappel d'un rendez-vous, envoyer un lien au téléphone, traduire ou résumer un texte. À activer dans Réglages › Notifications ; tout est reconnu sur ton PC et rien ne part sans ton clic. Pour les liens, l'appli Android doit être à jour.
+- Quand tu copies quelque chose, Aeria peut proposer la suite en haut de l'écran (Windows) : créer le rappel d'un rendez-vous, envoyer un lien au téléphone, appeler un numéro ou lui écrire (« 06… », « +33… » et les autres indicatifs), ouvrir l'itinéraire vers une adresse, donner le résultat d'un calcul (« 1249 x 0,85 »), traduire ou résumer un texte. À activer dans Réglages › Notifications ; tout est reconnu sur ton PC et rien ne part sans ton clic. Pour les liens et les numéros, l'appli Android doit être à jour.
 - Les rappels comprennent les jours et les dates : « mardi à 14h », « le 29 décembre », « 15/03/2027 ».
 - Nouvelle page Réglages › Notifications : le son, l'alerte qui reste affichée (à couper si tu préfères la cloche) et les notifications des autres applis, au même endroit.
 
