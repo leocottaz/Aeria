@@ -100,6 +100,7 @@ pub struct Dock {
     watch: Watch,
     apps: pc::AppWatch,
     voice: crate::voice::Voice,
+    writer: crate::write::Writer,
     /// l'encoche « j'écoute » est voulue ; sinon, heure à partir de laquelle la pilule peut se ranger
     listening: bool,
     /// fermeture demandée par une mise à jour
@@ -141,6 +142,14 @@ pub struct Dock {
     wait_leave: bool,
 }
 
+/// Qui rédige ce qui est dicté (« Dis-le, c'est écrit »).
+fn brain(ui: &Ui) -> crate::write::Brain {
+    match ui.m.settings.voice_write_by {
+        "claude" => crate::write::Brain::Claude,
+        _ => crate::write::Brain::Groq(ui.chat.auto_model(crate::chat::prompts::Route::Groq)),
+    }
+}
+
 impl Dock {
     pub fn new(ui: Ui) -> Result<Dock, String> {
         let host = Host::new()?;
@@ -156,6 +165,7 @@ impl Dock {
             watch,
             apps: pc::AppWatch::default(),
             voice: crate::voice::Voice::new(feed.clone(), ui.m.keys_dir().to_path_buf()),
+            writer: crate::write::Writer::new(feed.clone(), ui.m.keys_dir().to_path_buf()),
             listening: false,
             quit_at: None,
             update_at: 0.0,
@@ -438,6 +448,11 @@ impl Dock {
                 }
                 News::VoiceDownloaded(e) => self.voice.downloaded(e),
                 News::Listening(on) => self.set_listening(on),
+                News::Write(id, s) => {
+                    if self.writer.got(id, &s) {
+                        self.ui.write_step(s, now);
+                    }
+                }
                 News::Sync(e) => self.sync_news(e),
             }
         }
@@ -471,6 +486,7 @@ impl Dock {
     fn run_commands(&mut self) {
         self.sync_voice();
         self.host.watch_copies(self.ui.m.settings.clip_offer);
+        self.host.stay_aside(self.ui.writing() && !self.ui.state.open());
         self.remote.poll(&mut self.ui.m, &mut self.ui.cmds);
         // Changements faits ici depuis le dernier passage : au fil d'envoi.
         let fresh = self.ui.m.sync_fresh();
@@ -493,6 +509,7 @@ impl Dock {
                     VoiceDo::Download(m) => self.voice.download(m),
                     VoiceDo::Delete(m) => self.voice.delete(m),
                 },
+                Cmd::Write(d) => self.writer.order(d, || brain(&self.ui)),
                 Cmd::Open => self.open_panel(),
                 Cmd::Bar => self.set_state(State::Bar, false),
                 Cmd::Hide => self.hide_by_user(),
@@ -789,6 +806,27 @@ impl Dock {
         }
     }
 
+    /// « Dis-le, c'est écrit » : suit la touche, et montre la pastille dès qu'elle est tenue.
+    fn write_tick(&mut self, now: f64) {
+        if !self.ui.m.settings.voice_write {
+            return self.writer.off();
+        }
+        // En plein écran (jeu, film), la touche ne nous concerne pas ; pendant une commande vocale, le micro est pris.
+        let full = self.fullscreen_app();
+        let free = !full && self.drag.is_none() && !self.listening && self.ui.state != State::Listen;
+        let ui = &self.ui;
+        let Some(s) = self.writer.tick(now, ui.m.settings.voice_write_key, free, || brain(ui)) else { return };
+        let started = matches!(s, crate::write::Signal::Started);
+        self.ui.write_signal(s, now);
+        if started {
+            self.refresh_mini();
+            if matches!(self.ui.state, State::Hidden | State::Peek | State::Progress | State::Music) {
+                self.set_state(self.rest_state(), false);
+            }
+        }
+        self.run_commands();
+    }
+
     /// Regarde ce qui vient d'être copié ; rien n'est lu si rien ne peut se montrer (dock ouvert, plein écran).
     fn read_copy(&mut self, now: f64) {
         let Some((at, tries)) = self.copied.filter(|c| now >= c.0) else { return };
@@ -1061,6 +1099,7 @@ impl Dock {
             if now >= next_poll {
                 next_poll = now + POLL_MS;
                 self.poll();
+                self.write_tick(now);
                 self.read_copy(now);
             }
             if now >= next_tick {

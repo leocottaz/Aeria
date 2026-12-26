@@ -25,6 +25,12 @@ pub fn trial() -> bool {
     std::env::var_os("AERIA_DATA").is_some()
 }
 
+/// Essai où seule la dictée (« Dis-le, c'est écrit ») est réelle, avec `AERIA_ECRIRE=vrai` : micro, Groq et Claude Code.
+/// La clé Groq est lue dans les données d'Aeria, jamais copiée.
+pub fn live_writing() -> bool {
+    trial() && std::env::var("AERIA_ECRIRE").is_ok_and(|v| v == "vrai")
+}
+
 impl Store {
     /// `AERIA_DATA` remplace le dossier (tests, démonstrations).
     pub fn open() -> Store {

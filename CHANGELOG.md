@@ -8,6 +8,11 @@ existe, sinon celle de `## X.Y.Z`.
 Les versions 1.4.0 et précédentes (version C++) : voir les
 [releases GitHub](https://github.com/leocottaz/Aeria/releases).
 
+## 2.4.0
+
+**Nouveautés :**
+- Dis-le, c'est écrit (Windows) : dans n'importe quelle appli, maintiens Ctrl droit (ou Alt Gr, ou Ctrl gauche, au choix), dis ce que tu veux (« dis à Paul que j'aurai du retard ») et relâche : le texte s'écrit au curseur. Avec un texte sélectionné, « plus court et sans fautes » le remplace. « Annuler » et « Refaire » restent quelques secondes en haut de l'écran. À activer dans Réglages › Voix ; il faut une clé Groq (gratuite) pour transcrire ta voix. Le texte est rédigé par Groq ou, au choix, par Claude Code (Haiku) avec ton abonnement. Rien ne part tant que tu ne tiens pas la touche.
+
 ## 2.3.1
 
 **Ajustements :**

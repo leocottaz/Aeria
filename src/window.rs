@@ -32,6 +32,8 @@ const WM_MOUSELEAVE: u32 = 0x02A3; // rangé ailleurs dans la crate windows (Win
 thread_local! {
     static CURSOR: Cell<Cursor> = const { Cell::new(Cursor::Arrow) };
     static TRACKING: Cell<bool> = const { Cell::new(false) };
+    /// un clic n'active pas la fenêtre : l'appli où l'on écrit garde le clavier
+    static ASIDE: Cell<bool> = const { Cell::new(false) };
     static TASKBAR: Cell<u32> = const { Cell::new(0) };
 }
 
@@ -85,6 +87,7 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             push(Event::Move(x, y));
             push(Event::Up);
         }
+        WM_MOUSEACTIVATE if ASIDE.get() => return LRESULT(MA_NOACTIVATE as isize),
         WM_RBUTTONDOWN => push(Event::RightDown),
         WM_MOUSEWHEEL => push(Event::Wheel((wp.0 >> 16) as i16 as f32 / WHEEL_DELTA as f32)),
         WM_KEYDOWN => {
@@ -243,6 +246,17 @@ impl Host {
         if self.copies.replace(on) != on {
             unsafe {
                 let _ = if on { AddClipboardFormatListener(self.hwnd) } else { RemoveClipboardFormatListener(self.hwnd) };
+            }
+        }
+    }
+
+    /// Laisse le clavier à l'appli active, même si on clique sur le dock.
+    pub fn stay_aside(&self, on: bool) {
+        if ASIDE.replace(on) != on {
+            unsafe {
+                let ex = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE);
+                let bit = WS_EX_NOACTIVATE.0 as isize;
+                SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, if on { ex | bit } else { ex & !bit });
             }
         }
     }

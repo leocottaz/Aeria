@@ -56,6 +56,8 @@ pub enum News {
     Releases(Option<Vec<crate::updater::Release>>),
     /// avancement d'une mise à jour
     Update(crate::updater::Step),
+    /// « Dis-le, c'est écrit » : avancement de la consigne donnée
+    Write(u64, crate::write::Step),
     /// synchro avec les autres appareils
     Sync(crate::relay::Event),
 }

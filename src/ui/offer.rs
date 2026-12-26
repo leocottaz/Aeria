@@ -57,6 +57,7 @@ impl Ui {
         self.m.settings.clip_offer
             && matches!(self.state, State::Hidden | State::Peek | State::Mini | State::Progress)
             && self.notice.is_none()
+            && !self.writing()
             && !self.alarm_shown()
     }
 
@@ -155,7 +156,7 @@ impl Ui {
         };
         let buttons = labels.into_iter().map(|l| (l, Act::Offer(l))).collect();
         let left = o.done.is_none().then_some((o.left / WAIT).clamp(0.0, 1.0) as f32);
-        Some(Ask { key: key("alarm-in", "offre"), icon, title, detail, red: false, buttons, left })
+        Some(Ask { key: key("alarm-in", "offre"), icon, title, detail, red: false, buttons, left, level: None })
     }
 
     /// Résultat d'un envoi au téléphone.

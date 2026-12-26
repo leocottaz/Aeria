@@ -572,6 +572,9 @@ impl Host {
     /// Copies à surveiller : Windows seulement pour l'instant (`offer::ON`).
     pub fn watch_copies(&self, _: bool) {}
 
+    /// « Dis-le, c'est écrit » : Windows seulement pour l'instant (`write::ON`).
+    pub fn stay_aside(&self, _: bool) {}
+
     pub fn accept_drops(&self, feed: &Feed) {
         DROP_FEED.set(Some(feed.clone()));
         unsafe {

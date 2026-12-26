@@ -455,6 +455,7 @@ impl Ui {
                     "webSearch" => s.web_search,
                     "screenAccess" => s.screen_access,
                     "voiceWake" => s.voice_wake,
+                    "voiceWrite" => s.voice_write,
                     "updateCheck" => s.update_check,
                     "updateDev" => s.update_dev,
                     "phoneChat" => s.phone_chat,

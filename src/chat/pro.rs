@@ -49,7 +49,7 @@ pub fn read(t: &mut Turn, session: &mut String) {
     }
 }
 
-fn error_text(res: Option<&Value>, (exit, err): (i32, String)) -> String {
+pub(crate) fn error_text(res: Option<&Value>, (exit, err): (i32, String)) -> String {
     let mut text = res.map_or(String::new(), |r| match r["errors"].as_array() {
         Some(a) if obj(r).s("result").is_empty() => a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" "),
         _ => obj(r).s("result").into(),

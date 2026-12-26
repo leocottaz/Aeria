@@ -45,8 +45,9 @@ tes données importantes sur tes appareils.
 
 | Service | Quand | Ce qui part |
 | --- | --- | --- |
-| Claude Code (`claude`, sur ton PC) | mode « Abonnement Pro », chat du téléphone | ta question et le contexte utile (tâches, rappels…), avec ton compte Claude |
+| Claude Code (`claude`, sur ton PC) | mode « Abonnement Pro », chat du téléphone ; « Dis-le, c'est écrit » si tu l'as choisi pour rédiger | ta question et le contexte utile (tâches, rappels…), ou la consigne et le texte sélectionné, avec ton compte Claude |
 | Anthropic, OpenAI, Google Gemini, Groq | mode « Clé API » ou « Gratuit » | ta question, le contexte utile, les fichiers ou l'image d'écran que tu joins, avec ta propre clé |
+| Groq | « Dis-le, c'est écrit » (désactivé par défaut), quand tu maintiens la touche choisie | l'enregistrement de ta consigne, avec ta propre clé ; la consigne transcrite et le texte sélectionné aussi, sauf si tu as choisi Claude Code pour rédiger |
 | LRCLIB, lrcmux | paroles affichées | le titre, l'artiste et la durée du morceau en cours |
 | GitHub | mises à jour (PC et Android) | une simple demande de la liste des versions |
 | Hugging Face | téléchargement d'un modèle de voix ou d'un modèle du téléphone | une simple demande de téléchargement |

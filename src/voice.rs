@@ -14,7 +14,7 @@
 use crate::feed::{Feed, News};
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering::SeqCst};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -653,12 +653,11 @@ mod groq {
         v["error"]["message"].as_str().map(|m| m.chars().take(160).collect())
     }
 
-    pub fn transcribe(key: &str, pcm: &[f32]) -> Result<String, String> {
+    pub fn transcribe(key: &str, pcm: &[f32], stop: &crate::stop::Stop) -> Result<String, String> {
         let boundary = "aeria-voix-5d1c8e2b";
         let headers = format!("authorization: Bearer {key}\r\ncontent-type: multipart/form-data; boundary={boundary}\r\n");
-        let stop = crate::stop::Stop::default();
         let mut out = String::new();
-        let end = crate::http::stream("api.groq.com", "POST", "/openai/v1/audio/transcriptions", &headers, &body(boundary, pcm), &stop, |l| out.push_str(&l));
+        let end = crate::http::stream("api.groq.com", "POST", "/openai/v1/audio/transcriptions", &headers, &body(boundary, pcm), stop, |l| out.push_str(&l));
         match end {
             End::Done => {
                 let v: serde_json::Value = serde_json::from_str(&out).map_err(|_| "Réponse de Groq illisible.".to_string())?;
@@ -674,6 +673,50 @@ mod groq {
             End::Network(_) => Err("Groq injoignable : vérifie la connexion.".into()),
         }
     }
+}
+
+// ------------------------------------------------------------------ « Dis-le, c'est écrit » (`crate::write`)
+
+/// Y a-t-il une voix ? Au moins 200 ms nettement au-dessus du bruit de fond.
+fn has_voice(s: &[i16]) -> bool {
+    let rms = |f: &[i16]| (f.iter().map(|&v| v as f64 * v as f64).sum::<f64>() / f.len() as f64).sqrt();
+    let mut all: Vec<f64> = s.chunks_exact(FRAME).map(rms).collect();
+    if all.is_empty() {
+        return false;
+    }
+    all.sort_by(f64::total_cmp);
+    let floor = all[all.len() / 10].min(60.0);
+    all.iter().filter(|&&r| r > (floor * 3.0).max(45.0)).count() >= 10
+}
+
+/// Enregistre tant que `go` ; vide si personne n'a parlé. `level` : niveau du micro (0 à 1, bits d'un `f32`).
+pub fn record(level: &Arc<AtomicU32>, go: &dyn Fn() -> bool) -> Result<Vec<f32>, String> {
+    let got: Arc<Mutex<Vec<i16>>> = Arc::default();
+    let capture = {
+        let (got, level) = (got.clone(), level.clone());
+        mic::start(Box::new(move |s: &[i16]| {
+            let rms = (s.iter().map(|&v| v as f64 * v as f64).sum::<f64>() / s.len().max(1) as f64).sqrt();
+            // Échelle logarithmique : une voix faible (rms 100) doit déjà faire bouger les barres.
+            level.store((((rms / 25.0).max(1.0).ln() / 4.0).min(1.0) as f32).to_bits(), SeqCst);
+            got.lock().unwrap().extend_from_slice(s);
+        }))?
+    };
+    while go() {
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    std::thread::sleep(Duration::from_millis(130)); // le micro livre le son par blocs de 100 ms
+    drop(capture);
+    let s = std::mem::take(&mut *got.lock().unwrap());
+    if debug() {
+        eprintln!("[voice] consigne : {} ms, voix : {}", s.len() / 16, has_voice(&s));
+    }
+    Ok(if has_voice(&s) { to_float(&s) } else { Vec::new() })
+}
+
+/// Transcription par Groq ; vide si ce n'est que du bruit.
+pub fn hear(key: &str, pcm: &[f32], stop: &crate::stop::Stop) -> Result<String, String> {
+    let t = groq::transcribe(key, pcm, stop)?;
+    Ok(if is_noise(&t) { String::new() } else { t })
 }
 
 /// La commande, dite après « Aeria » ou après le bouton micro : le micro découpe la phrase, Whisper chez Groq la
@@ -726,7 +769,7 @@ fn command_groq(sh: &Arc<Shared>) {
     let Some(pcm) = pcm else { return end("idle", "") };
     sh.post("working", None, "", "");
     let t0 = Instant::now();
-    let r = groq::transcribe(&key, &pcm);
+    let r = groq::transcribe(&key, &pcm, &Default::default());
     if debug() {
         eprintln!("[voice] Groq ({} ms de son, {} ms) : {r:?}", pcm.len() / 16, t0.elapsed().as_millis());
     }
@@ -1393,7 +1436,7 @@ mod tests {
         let pcm: Vec<f32> = wav[at..].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect();
         let key = crate::keys::get(std::path::Path::new(&std::env::var("AERIA_TEST_KEYS").unwrap()), "groq").unwrap();
         let t0 = Instant::now();
-        let r = groq::transcribe(&key, &pcm);
+        let r = groq::transcribe(&key, &pcm, &Default::default());
         println!("{} ms de son → {r:?} en {} ms", pcm.len() / 16, t0.elapsed().as_millis());
         assert!(r.is_ok());
     }
@@ -1410,6 +1453,16 @@ mod tests {
         assert!(head.starts_with("--B\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nwhisper-large-v3\r\n"));
         assert!(head.contains("name=\"language\"\r\n\r\nfr\r\n"));
         assert!(b.ends_with(b"\r\n--B--\r\n"));
+    }
+
+    #[test]
+    fn voix_faible_ou_silence() {
+        let wave = |a: i16, n: usize| (0..n).map(move |i| if i % 2 == 0 { a } else { -a });
+        assert!(!has_voice(&[]));
+        assert!(!has_voice(&wave(12, RATE).collect::<Vec<_>>()));
+        // Micro de portable : 10 au repos, 110 en parlant.
+        assert!(has_voice(&wave(10, RATE).chain(wave(110, RATE)).collect::<Vec<_>>()));
+        assert!(has_voice(&wave(3000, RATE).collect::<Vec<_>>())); // parlé du début à la fin
     }
 
     #[test]

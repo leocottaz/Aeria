@@ -44,6 +44,7 @@ mod store;
 mod sync;
 mod ui;
 mod when;
+mod write;
 #[cfg_attr(not(windows), path = "linux/window.rs")]
 mod window;
 #[cfg(not(windows))]

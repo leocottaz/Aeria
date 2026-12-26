@@ -54,6 +54,8 @@ pub(super) struct Ask {
     pub buttons: Vec<(&'static str, Act)>,
     /// part du temps restant (trait en bas), si la question s'efface seule
     pub left: Option<f32>,
+    /// niveau du micro (0 à 1) : des barres à la place de l'icône
+    pub level: Option<f32>,
 }
 
 /// Ligne affichée : texte, silence, icône d'une notification.
@@ -111,7 +113,7 @@ impl Ui {
     }
     /// Une notification attend : la pastille se montre même devant une appli en plein écran.
     pub fn has_notice(&self) -> bool {
-        self.notice.is_some()
+        self.notice.is_some() || self.writing()
     }
 
     /// Rappel ou minuteur qui vient de sonner.
@@ -162,11 +164,15 @@ impl Ui {
 
     /// Le mini-dock montre une alerte ou une proposition avec ses boutons.
     pub fn pill_has_buttons(&self) -> bool {
-        self.alarm_shown() || self.has_offer()
+        self.alarm_shown() || self.has_offer() || self.writing()
     }
 
-    /// Alerte, sinon proposition ; une notification passe devant les deux.
+    /// Ce qui s'écrit dans une autre appli, sinon l'alerte, sinon une proposition ; une notification passe devant ces
+    /// deux-là.
     fn pill_question(&self) -> Option<Ask> {
+        if self.writing() {
+            return self.write_ask();
+        }
         let Some(a) = self.alarm() else {
             return if self.notice.is_none() { self.offer_ask() } else { None };
         };
@@ -179,6 +185,7 @@ impl Ui {
             detail: a.detail,
             red: true,
             left: None,
+            level: None,
         })
     }
 
@@ -234,6 +241,10 @@ impl Ui {
     pub(super) fn run_notice(&mut self) {
         let last = std::mem::replace(&mut self.pill.seen, (self.state == State::Mini).then_some(self.now));
         let Some(n) = &mut self.notice else { return };
+        if self.write.is_some() {
+            n.born = self.now; // cachée derrière ce qui s'écrit : elle se montrera après
+            return;
+        }
         if let (Some(last), State::Mini) = (last, self.state) {
             n.left -= self.now - last;
         }
@@ -247,6 +258,9 @@ impl Ui {
 
     /// Clic sur la pastille.
     pub(super) fn pill_click(&mut self) {
+        if self.writing() {
+            return self.write_dismiss();
+        }
         if let Some(a) = self.alarm() {
             return self.open_tab(if a.id == "timer" { Tab::Timer } else { Tab::Reminders });
         }
@@ -289,13 +303,14 @@ impl Ui {
 
     /// Le mini-dock a-t-il quelque chose à montrer ?
     pub fn wants_mini(&self) -> bool {
-        self.notice.is_some() || self.has_offer() || self.m.alert_count() > 0 || self.pill_timer().is_some() || self.pill_shelf() > 0 || self.lyric().is_some()
+        self.notice.is_some() || self.writing() || self.has_offer() || self.m.alert_count() > 0 || self.pill_timer().is_some() || self.pill_shelf() > 0 || self.lyric().is_some()
     }
 
     /// Taille du mini-dock.
     pub fn measure_mini(&mut self, cv: &mut Canvas) {
         self.wall = crate::clock::now_ms();
-        if let Some(card) = self.notice.as_mut().and_then(|n| n.card.as_mut()) {
+        let front = self.writing();
+        if let Some(card) = self.notice.as_mut().filter(|_| !front).and_then(|n| n.card.as_mut()) {
             let title = cv.width(&card.title, &NOTE_TITLE);
             let body = cv.width(&card.text, &NOTE_TEXT) * 1.06; // 6 % de marge pour les retours à la ligne
             let want = title.max(body).clamp(160.0, 300.0);
@@ -353,7 +368,7 @@ impl Ui {
             self.button(cv, Act::Pill, &r);
         }
         let g = self.fx(cv, &r, op, 1.0, 0.0, 0.0);
-        if self.notice.as_ref().is_some_and(|n| n.card.is_some()) {
+        if !self.writing() && self.notice.as_ref().is_some_and(|n| n.card.is_some()) {
             self.pill_card(cv, &r);
         } else if let Some(a) = self.pill_question() {
             self.pill_ask(cv, &r, a);
@@ -377,7 +392,14 @@ impl Ui {
         cv.fill(&c, 17.0, linear(c, 135.0, c1, c2));
         cv.shadow(&c, 17.0, &[inset(1.0, 0.0, Color::WHITE.fade(0.35))]);
         let icon = Rect::centered(c.cx(), c.cy(), 18.0, 18.0);
-        if a.red && a.icon == "bell" {
+        if let Some(level) = a.level {
+            // Barres qui suivent la voix ; un léger mouvement dit que l'écoute tourne.
+            for i in 0..5 {
+                let wave = if self.m.settings.reduce { 0.5 } else { ((self.now / 130.0 + i as f64 * 1.9).sin() * 0.5 + 0.5) as f32 };
+                let h = 4.0 + 14.0 * (0.12 + 0.88 * level) * lerp(0.35, 1.0, wave);
+                cv.fill(&Rect::centered(c.cx() + (i as f32 - 2.0) * 4.5, c.cy(), 2.5, h), 1.25, Color::WHITE);
+            }
+        } else if a.red && a.icon == "bell" {
             self.bell(cv, &icon, 2.0, 1100.0, Color::WHITE);
         } else {
             cv.icon(a.icon, &icon, Color::WHITE, 2.0, false);

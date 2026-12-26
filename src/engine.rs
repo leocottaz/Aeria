@@ -97,7 +97,7 @@ impl Engine {
 
     pub fn claude(&mut self, j: ClaudeJob) {
         self.start(j.id, move |stop, on| {
-            let Some(exe) = find_claude() else {
+            let Some(exe) = find_claude().filter(|_| !crate::store::live_writing()) else {
                 if crate::store::trial() {
                     return demo::claude(&j, stop, on);
                 }
@@ -111,7 +111,7 @@ impl Engine {
     pub fn check(&self) {
         let feed = self.feed.clone();
         std::thread::spawn(move || {
-            let Some(exe) = find_claude() else {
+            let Some(exe) = find_claude().filter(|_| !crate::store::live_writing()) else {
                 // Essai : on fait comme s'il était installé.
                 return feed.send(News::Claude(crate::store::trial(), "2.4.1 (Claude Code)".into()));
             };
@@ -150,7 +150,7 @@ set -- $t; if command -v \"$1\" >/dev/null 2>&1; then \"$@\" \"$0\"; exit; fi; d
 /// `claude.exe` : installateur officiel, winget, puis le `PATH`. Une instance d'essai n'utilise que le faux
 /// programme donné par `AERIA_CLAUDE` (`tools/fake-claude`), jamais l'abonnement de l'utilisateur.
 fn find_claude() -> Option<PathBuf> {
-    if crate::store::trial() {
+    if crate::store::trial() && !crate::store::live_writing() {
         return std::env::var_os("AERIA_CLAUDE").map(PathBuf::from);
     }
     #[cfg(not(windows))]
@@ -295,6 +295,70 @@ fn run(exe: &Path, args: &[String], input: &str, stop: &Stop, on: &mut dyn FnMut
     let err = String::from_utf8_lossy(&err).into_owned();
     let skip = err.chars().count().saturating_sub(1500);
     (exit, err.chars().skip(skip).collect())
+}
+
+/// Un texte rédigé par Haiku, sans outil ni conversation gardée : l'abonnement sert, rien ne reste sur le disque.
+pub fn compose(system: &str, prompt: &str, stop: &Stop) -> Result<String, String> {
+    let exe = find_claude().ok_or("Claude Code est introuvable : installe-le, ou choisis Groq dans Réglages › Voix.")?;
+    let job = ClaudeJob {
+        id: 0,
+        model: "haiku",
+        effort: "low",
+        session: String::new(),
+        web: false,
+        screen: false,
+        system: system.into(),
+        prompt: String::new(),
+    };
+    let mut args = arguments(&job);
+    args.push("--no-session-persistence".into());
+    let mut out = String::new();
+    let info = run(&exe, &args, prompt, stop, &mut |l| out += &l);
+    composed(&out, info)
+}
+
+fn composed(out: &str, info: (i32, String)) -> Result<String, String> {
+    let lines = out.lines().filter_map(|l| serde_json::from_str::<serde_json::Value>(l.trim()).ok());
+    let res = lines.filter(|m| m["type"] == "result").last();
+    match &res {
+        Some(r) if r["stop_reason"] == "max_tokens" => Err("Texte trop long : essaie avec un passage plus court.".into()),
+        Some(r) if r["is_error"] != true => Ok(r["result"].as_str().unwrap_or("").into()),
+        _ => Err(crate::chat::pro::error_text(res.as_ref(), info)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn texte_de_claude_code() {
+        let read = |s: &str| composed(s, (1, "panne".into()));
+        let ok = "{\"type\":\"system\"}\nbruit\n{\"type\":\"result\",\"is_error\":false,\"result\":\"Bonjour\"}\n";
+        assert_eq!(read(ok).unwrap(), "Bonjour");
+        assert!(read(r#"{"type":"result","is_error":false,"stop_reason":"max_tokens","result":"Bonj"}"#).is_err());
+        assert!(read(r#"{"type":"result","is_error":true,"result":"Not logged in · Please run /login"}"#).unwrap_err().contains("Se connecter"));
+        assert_eq!(read("").unwrap_err(), "panne");
+    }
+
+    /// Avec le programme de `AERIA_CLAUDE` ; le vrai compte dans le quota.
+    #[test]
+    #[ignore]
+    fn redaction_par_claude_code() {
+        let long = "Du coup on a parlé du planning et en faite il faudrai qu'on décale la livraison car il y a encore pas mal de chose a finir.";
+        let mail = "Bonjour à tous, je me permets de revenir vers vous au sujet de la sortie de samedi. Comme la météo annonce de \
+la pluie toute la journée, on a décidé avec Karim de la reporter au samedi suivant, le 14, toujours à 9 h devant la gare. \
+Pensez à prendre un pique-nique et dites-moi avant jeudi si vous venez.";
+        let all = [("dis à Paul que j'aurai vingt minutes de retard, ton pro", None), ("plus court et sans fautes", Some(long)), ("résume", Some(mail))];
+        // `AERIA_ESSAIS=12` : seulement les cas 1 et 2, pour ménager le quota.
+        let only = std::env::var("AERIA_ESSAIS").unwrap_or("012".into());
+        for (_, (said, selection)) in all.into_iter().enumerate().filter(|(i, _)| only.contains(&i.to_string())) {
+            let t0 = Instant::now();
+            let r = crate::write::try_claude(said, selection);
+            println!("{:.1} s : {r:?}", t0.elapsed().as_secs_f32());
+            assert!(!r.unwrap().is_empty());
+        }
+    }
 }
 
 // ------------------------------------------------------------------ réponses d'essai

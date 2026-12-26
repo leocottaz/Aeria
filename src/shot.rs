@@ -50,6 +50,7 @@ pub fn run(dir: &str) {
         ("set-mode-end", State::Panel, Tab::Settings, vec![]),
         ("set-mode-new", State::Panel, Tab::Settings, vec![]),
         ("set-voice", State::Panel, Tab::Settings, vec![Ui::page("voice")]),
+        ("set-voice-haiku", State::Panel, Tab::Settings, vec![Ui::page("voice"), Act::Set("voiceWriteBy", "claude"), Act::Set("voiceWriteKey", "altgr")]),
         ("set-voice-win", State::Panel, Tab::Settings, vec![Ui::page("voice"), Act::Set("voiceEngine", "groq")]),
         ("upd-banner", State::Panel, Tab::Settings, vec![Ui::page("system")]),
         ("upd-busy", State::Panel, Tab::Today, vec![]),
@@ -99,6 +100,12 @@ pub fn run(dir: &str) {
         ("copy-phone", State::Mini, Tab::Today, vec![]),
         ("copy-address", State::Mini, Tab::Today, vec![]),
         ("copy-calc", State::Mini, Tab::Today, vec![]),
+        ("write-hear", State::Mini, Tab::Today, vec![]),
+        ("write-work", State::Mini, Tab::Today, vec![]),
+        ("write-done", State::Mini, Tab::Today, vec![]),
+        ("write-ready", State::Mini, Tab::Today, vec![]),
+        ("write-fail", State::Mini, Tab::Today, vec![]),
+        ("write-none", State::Mini, Tab::Today, vec![]),
         ("set-notifs-copy", State::Panel, Tab::Settings, vec![Ui::page("notifications")]),
         ("shelf", State::Panel, Tab::Shelf, vec![]),
         ("shelf-today", State::Panel, Tab::Today, vec![]),
@@ -167,6 +174,7 @@ pub fn run(dir: &str) {
                 ui.m.reminders = saved.take().unwrap_or_default();
             }
             "copy-date" | "copy-link" | "copy-text" | "copy-done" | "copy-phone" | "copy-address" | "copy-calc" => ui.offer_demo(name, now),
+            "write-hear" | "write-work" | "write-done" | "write-ready" | "write-fail" | "write-none" => ui.write_demo(name, now),
             "shelf" => ui.shelf_demo(),
             "shelf-drop" => {
                 ui.set_state(state, now);

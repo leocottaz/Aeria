@@ -108,6 +108,12 @@ pub struct Settings {
     pub app_notifs_text: bool,
     /// proposer une action pour ce qui vient d'être copié : en général, puis par genre
     pub clip_offer: bool,
+    /// touche maintenue : dicter une consigne, écrite dans l'appli active
+    pub voice_write: bool,
+    /// touche à maintenir (`write::KEYS`)
+    pub voice_write_key: &'static str,
+    /// qui rédige : `groq` ou `claude` (Claude Code, Haiku)
+    pub voice_write_by: &'static str,
     pub clip_date: bool,
     pub clip_link: bool,
     pub clip_text: bool,
@@ -208,6 +214,9 @@ impl Settings {
             screen_access: on("screenAccess", true),
             custom_instr: v.s("customInstr").into(),
             voice_wake: on("voiceWake", false),
+            voice_write: crate::write::ON && on("voiceWrite", false),
+            voice_write_key: pick(v.s("voiceWriteKey"), &crate::write::KEYS.map(|k| k.0)),
+            voice_write_by: pick(v.s("voiceWriteBy"), &["groq", "claude"]),
             voice_model: pick(v.s("voiceModel"), &["small", "base", "medium"]),
             voice_engine: if cfg!(windows) { pick(v.s("voiceEngine"), &["whisper", "groq"]) } else { "whisper" },
             update_check: on("updateCheck", true),

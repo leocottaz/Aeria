@@ -40,6 +40,8 @@ Tes rappels, notes et clés sont conservés quand tu désinstalles ou mets à jo
   - **Gratuit / autres services** : Gemini ou Groq (gratuits), ou OpenAI, avec ta propre clé.
 - Musique : Deezer, Spotify ou toutes les sources. Mini-lecteur dans la barre, carte avec pochette, commandes et
   **paroles** synchronisées ([LRCLIB](https://lrclib.net), puis [lrcmux](https://lrcmux.dev)).
+- « Dis-le, c'est écrit » (Windows) : Ctrl droit (ou Alt Gr, ou Ctrl gauche) maintenu, une consigne à voix haute, et le texte s'écrit dans l'appli active
+  ou remplace la sélection (voix transcrite par Groq, texte rédigé par Groq ou Claude Code avec Haiku ; Réglages → Voix, désactivé par défaut).
 - Voix : dire « Aeria » ouvre la pilule d'écoute, la phrase suivante part à Claude. Transcription hors ligne par
   whisper.cpp (modèle téléchargé à la demande, Réglages → Voix).
 - Claude peut créer des rappels, des notes et des tâches, chercher et ouvrir des fichiers, lancer des modes et
@@ -166,6 +168,7 @@ confirmation la première fois). Toutes les APK doivent être signées par la m�
 | `src/modes.rs` | Modes |
 | `src/offer.rs`, `src/calc.rs`, `src/address.rs`, `src/ui/offer.rs` | « Tu viens de copier » : reconnaissance, proposition dans la pastille (Windows) |
 | `src/shelf.rs`, `src/ui/shelf.rs`, `src/drop.rs` | étagère à fichiers ; glisser-déposer vers le dock et hors du dock |
+| `src/write.rs`, `src/ui/write.rs` | « Dis-le, c'est écrit » : touche, sélection, rédaction, collage ; pastille (Windows) |
 | `src/voice.rs`, `src/ui/listen.rs`, `native/whisper_shim.cpp` | micro, mot de réveil, Whisper ; page Voix et pilule |
 | `src/updater.rs`, `src/ui/update.rs` | Releases GitHub, téléchargement vérifié, bannière et nouveautés |
 | `src/sync.rs`, `src/relay.rs` | synchro : règles et chiffrement ; client du serveur relais |

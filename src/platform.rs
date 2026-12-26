@@ -30,7 +30,7 @@ pub fn clipboard() -> Option<Vec<u16>> {
 }
 
 /// Texte du presse-papiers, déjà ouvert ; `None` s'il occupe plus de `max` octets.
-unsafe fn read_text(max: usize) -> Option<Vec<u16>> {
+pub unsafe fn read_text(max: usize) -> Option<Vec<u16>> {
     unsafe {
         let h = HGLOBAL(GetClipboardData(CF_UNICODETEXT.0 as u32).ok()?.0);
         if GlobalSize(h) > max {
@@ -58,6 +58,11 @@ pub enum Copy {
 
 /// Numéro du presse-papiers après une copie faite par Aeria : elle ne se propose rien à elle-même.
 static OWN: AtomicU32 = AtomicU32::new(0);
+
+/// Le contenu actuel vient d'Aeria.
+pub fn own_copy() {
+    OWN.store(unsafe { GetClipboardSequenceNumber() }, Ordering::Relaxed);
+}
 
 /// Texte qui vient d'être copié. Une copie marquée confidentielle (gestionnaire de mots de passe) n'est pas lue, un
 /// texte trop long non plus.
@@ -108,7 +113,7 @@ pub fn set_clipboard(t: &[u16]) {
             }
         }
         let _ = CloseClipboard();
-        OWN.store(GetClipboardSequenceNumber(), Ordering::Relaxed);
+        own_copy();
     }
 }
 

@@ -23,6 +23,7 @@ mod tasks;
 mod timer;
 mod today;
 mod tokens;
+mod write;
 use tokens::{FIELD_RADIUS, SUBTITLE_STYLE, TITLE_STYLE};
 
 use crate::appnotifs::Status;
@@ -118,6 +119,8 @@ pub enum Act {
     PillSnooze(String),
     /// action proposée pour ce qui vient d'être copié (texte du bouton)
     Offer(&'static str),
+    /// bouton de la pastille « Dis-le, c'est écrit »
+    Write(&'static str),
     Pill,
     RemDone(String),
     RemSnooze(String),
@@ -260,6 +263,8 @@ pub enum VoiceDo {
 #[derive(PartialEq, Debug)]
 pub enum Cmd {
     Voice(VoiceDo),
+    /// annuler, refaire ou arrêter ce qui s'écrit dans l'appli active
+    Write(crate::write::Do),
     /// chercher une nouvelle version sur GitHub
     UpdateCheck,
     /// télécharger et installer cette version
@@ -534,6 +539,7 @@ pub struct Ui {
     pill: mini::Pill,
     notice: Option<mini::Notice>,
     offers: offer::Offers,
+    write: Option<write::Write>,
     /// réponse de Windows à la demande d'accès aux notifications
     notifs: Option<Status>,
     now: f64,
@@ -640,6 +646,7 @@ impl Ui {
             pill: mini::Pill::default(),
             notice: None,
             offers: offer::Offers::default(),
+            write: None,
             notifs: None,
             now: 0.0,
             wall: crate::clock::now_ms(),
@@ -1134,6 +1141,7 @@ impl Ui {
             Act::PillDone(id) => self.answer_pill(&id, true),
             Act::PillSnooze(id) => self.answer_pill(&id, false),
             Act::Offer(label) => self.accept_offer(label),
+            Act::Write(label) => self.write_click(label),
             Act::RemDone(id) if self.tab == Tab::Reminders => self.leave(id, Out::RemDone),
             Act::RemSnooze(id) if self.tab == Tab::Reminders => self.leave(id, Out::RemSnooze),
             Act::RemDel(id) => self.leave(id, Out::RemDelete),
@@ -1347,6 +1355,7 @@ impl Ui {
         if self.state != State::Mini {
             self.run_notice();
             self.run_offer();
+            self.run_write();
         }
         self.cmds.push(Cmd::Mini);
         self.phone_tick(now);
@@ -1367,6 +1376,7 @@ impl Ui {
         self.settle(false);
         self.run_notice();
         self.run_offer();
+        self.run_write();
         self.dye();
         self.hits.clear();
         self.hit_clip = None;
