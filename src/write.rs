@@ -17,8 +17,6 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// Windows seulement pour l'instant : sous Linux, ni la touche ni le collage ne sont faits.
-pub const ON: bool = cfg!(windows);
 /// Touche tenue avant d'écouter : un appui bref ou un raccourci (Ctrl+C) ne déclenche rien.
 const HOLD_MS: f64 = 300.0;
 /// Touches au choix : bien des portables n'ont pas de Ctrl droit.
@@ -213,6 +211,11 @@ impl Writer {
 
 // ------------------------------------------------------------------ une consigne
 
+/// Sous Wayland, seules les applis X11 (XWayland) laissent voir la touche et la sélection.
+pub fn limited() -> bool {
+    cfg!(not(windows)) && std::env::var_os("WAYLAND_DISPLAY").is_some()
+}
+
 /// Instance d'essai : ni micro ni réseau, sauf demande expresse.
 fn fake() -> bool {
     crate::store::trial() && !crate::store::live_writing()
@@ -231,7 +234,7 @@ impl Job {
     }
 
     fn key(&self) -> Result<String, String> {
-        let real = std::env::var_os("APPDATA").filter(|_| crate::store::live_writing()).map(|d| PathBuf::from(d).join("Aeria"));
+        let real = crate::store::live_writing().then(crate::store::real_keys);
         match crate::keys::get(real.as_deref().unwrap_or(&self.keys), "groq") {
             Some(k) => Ok(k),
             None if fake() => Ok(String::new()),
@@ -903,50 +906,8 @@ mod hands {
 }
 
 #[cfg(not(windows))]
-mod hands {
-    //! Rien sous Linux (`ON`) : la touche n'est jamais vue, donc rien d'autre n'est appelé.
-    use super::Keys;
-
-    pub enum Fail {
-        Lost,
-        None,
-    }
-    impl Fail {
-        pub fn text(&self) -> &'static str {
-            match self {
-                Fail::Lost => "La sélection a disparu",
-                Fail::None => "Pas encore pris en charge sur ce système",
-            }
-        }
-    }
-    #[derive(Clone, Copy)]
-    pub struct Target;
-    pub struct Hands;
-
-    pub fn keys(_: &str) -> Keys {
-        Keys { talk: false, other: false }
-    }
-    pub fn typed() -> bool {
-        false
-    }
-    pub fn target() -> Option<Target> {
-        None
-    }
-    impl Hands {
-        pub fn new() -> Result<Hands, Fail> {
-            Err(Fail::None)
-        }
-        pub fn selection(&self, _: &Target) -> Result<Option<String>, Fail> {
-            Ok(None)
-        }
-        pub fn paste(&self, _: &Target, _: &str) -> Result<(), Fail> {
-            Err(Fail::None)
-        }
-        pub fn undo(&self, _: &Target) -> Result<(), Fail> {
-            Err(Fail::None)
-        }
-    }
-}
+#[path = "linux/hands.rs"]
+mod hands;
 
 #[cfg(test)]
 mod tests {

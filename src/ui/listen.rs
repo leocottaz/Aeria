@@ -216,33 +216,35 @@ impl Ui {
         let s = self.m.settings.clone();
         let from = r.y;
         let mut r = *r;
-        if crate::write::ON {
-            let claude = s.voice_write_by == "claude";
-            let note = if claude {
-                "Dans n’importe quelle appli : « dis à Paul que j’aurai du retard » écrit au curseur, « plus court et sans \
-                 fautes » remplace le texte sélectionné. Groq transcrit ta voix (clé du mode Gratuit nécessaire), puis Claude \
-                 Code rédige avec Haiku : chaque texte compte dans ton abonnement."
-            } else {
-                "Dans n’importe quelle appli : « dis à Paul que j’aurai du retard » écrit au curseur, « plus court et \
-                 sans fautes » remplace le texte sélectionné. La clé Groq du mode Gratuit (Réglages › Aeria) est nécessaire : \
-                 ta voix et le texte sélectionné partent chez Groq, seulement quand tu tiens la touche."
-            };
-            let l = cv.layout(note, &HINT.line(15.4), r.w - 31.6, true);
-            let h = 211.4 + l.as_ref().map_or(0.0, |l| l.h) + 17.8;
-            let c = self.section(cv, Rect::new(r.x, r.y, r.w, h), "Dis-le, c’est écrit");
-            self.switch(cv, "voiceWrite", "Écrire à la voix", &format!("maintiens {}, parle, relâche", crate::write::key_name(s.voice_write_key)), s.voice_write, &c, r.y + 35.4);
-            cv.text("Touche à maintenir", &LABEL, c.x, r.y + 82.4, c.w, self.t.fg2);
-            let at = crate::write::KEYS.iter().position(|k| k.0 == s.voice_write_key).unwrap_or(0);
-            let items = crate::write::KEYS.iter().map(|k| (k.1, Act::Set("voiceWriteKey", k.0))).collect();
-            self.seg(cv, &Rect::new(c.x, r.y + 106.8, c.w, 35.6), at, items);
-            cv.text("Qui rédige le texte", &LABEL, c.x, r.y + 149.4, c.w, self.t.fg2);
-            let items = vec![("Groq", Act::Set("voiceWriteBy", "groq")), ("Claude Code (Haiku)", Act::Set("voiceWriteBy", "claude"))];
-            self.seg(cv, &Rect::new(c.x, r.y + 173.8, c.w, 35.6), claude as usize, items);
-            if let Some(l) = l {
-                cv.draw(&l, c.x, r.y + 211.4, self.t.fg3);
-            }
-            r.y += h + 10.0;
+        let claude = s.voice_write_by == "claude";
+        let note = if claude {
+            "Dans n’importe quelle appli : « dis à Paul que j’aurai du retard » écrit au curseur, « plus court et sans \
+             fautes » remplace le texte sélectionné. Groq transcrit ta voix (clé du mode Gratuit nécessaire), puis Claude \
+             Code rédige avec Haiku : chaque texte compte dans ton abonnement."
+        } else {
+            "Dans n’importe quelle appli : « dis à Paul que j’aurai du retard » écrit au curseur, « plus court et \
+             sans fautes » remplace le texte sélectionné. La clé Groq du mode Gratuit (Réglages › Aeria) est nécessaire : \
+             ta voix et le texte sélectionné partent chez Groq, seulement quand tu tiens la touche."
+        };
+        let mut note = note.to_string();
+        if crate::write::limited() {
+            note += " Sous Wayland, seulement dans les applis X11 : ouvre une session X11 pour écrire partout.";
         }
+        let l = cv.layout(&note, &HINT.line(15.4), r.w - 31.6, true);
+        let h = 211.4 + l.as_ref().map_or(0.0, |l| l.h) + 17.8;
+        let c = self.section(cv, Rect::new(r.x, r.y, r.w, h), "Dis-le, c’est écrit");
+        self.switch(cv, "voiceWrite", "Écrire à la voix", &format!("maintiens {}, parle, relâche", crate::write::key_name(s.voice_write_key)), s.voice_write, &c, r.y + 35.4);
+        cv.text("Touche à maintenir", &LABEL, c.x, r.y + 82.4, c.w, self.t.fg2);
+        let at = crate::write::KEYS.iter().position(|k| k.0 == s.voice_write_key).unwrap_or(0);
+        let items = crate::write::KEYS.iter().map(|k| (k.1, Act::Set("voiceWriteKey", k.0))).collect();
+        self.seg(cv, &Rect::new(c.x, r.y + 106.8, c.w, 35.6), at, items);
+        cv.text("Qui rédige le texte", &LABEL, c.x, r.y + 149.4, c.w, self.t.fg2);
+        let items = vec![("Groq", Act::Set("voiceWriteBy", "groq")), ("Claude Code (Haiku)", Act::Set("voiceWriteBy", "claude"))];
+        self.seg(cv, &Rect::new(c.x, r.y + 173.8, c.w, 35.6), claude as usize, items);
+        if let Some(l) = l {
+            cv.draw(&l, c.x, r.y + 211.4, self.t.fg3);
+        }
+        r.y += h + 10.0;
         // Réveil à la voix
         let win = s.voice_engine == "groq";
         let note = if win {

@@ -31,6 +31,13 @@ pub fn live_writing() -> bool {
     trial() && std::env::var("AERIA_ECRIRE").is_ok_and(|v| v == "vrai")
 }
 
+/// Clés API de l'Aeria installée.
+pub fn real_keys() -> PathBuf {
+    let (var, home) = if cfg!(windows) { ("APPDATA", "") } else { ("XDG_CONFIG_HOME", ".config") };
+    let base = std::env::var_os(var).filter(|v| !v.is_empty()).map(PathBuf::from);
+    base.unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(home)).join("Aeria")
+}
+
 impl Store {
     /// `AERIA_DATA` remplace le dossier (tests, démonstrations).
     pub fn open() -> Store {

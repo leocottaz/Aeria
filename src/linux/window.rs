@@ -64,6 +64,8 @@ thread_local! {
     /// Clic ailleurs depuis que la fenêtre est active ; bouton enfoncé au dernier relevé.
     static AWAY: Cell<bool> = const { Cell::new(false) };
     static BUTTONS: Cell<bool> = const { Cell::new(true) };
+    /// un clic n'active pas la fenêtre : l'appli où l'on écrit garde le clavier
+    static ASIDE: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Mesures d'images (`AERIA_FRAMES=1`) : une ligne par seconde d'activité sur la sortie d'erreur. Le calcul d'une
@@ -474,6 +476,7 @@ impl Host {
             // Pixels de l'écran = pixels de l'image : l'échelle est appliquée par le dessin, pas par GTK.
             let (k, v) = (cstr("GDK_SCALE"), cstr("1"));
             g_setenv(k.as_ptr(), v.as_ptr(), 1);
+            XInitThreads(); // `write` a ses propres connexions, sur d'autres fils
             let x11 = cstr("x11");
             gdk_set_allowed_backends(x11.as_ptr());
             if gtk_init_check(null_mut(), null_mut()) == 0 {
@@ -572,8 +575,12 @@ impl Host {
     /// Copies à surveiller : Windows seulement pour l'instant (`offer::ON`).
     pub fn watch_copies(&self, _: bool) {}
 
-    /// « Dis-le, c'est écrit » : Windows seulement pour l'instant (`write::ON`).
-    pub fn stay_aside(&self, _: bool) {}
+    /// Laisse le clavier à l'appli active, même si on clique sur le dock.
+    pub fn stay_aside(&self, on: bool) {
+        if ASIDE.replace(on) != on {
+            unsafe { gtk_window_set_accept_focus(self.win, gb(!on)) };
+        }
+    }
 
     pub fn accept_drops(&self, feed: &Feed) {
         DROP_FEED.set(Some(feed.clone()));

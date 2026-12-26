@@ -568,6 +568,7 @@ extern "C" {
     pub fn XDefaultScreen(d: *mut XDisplay) -> c_int;
     pub fn XDisplayWidth(d: *mut XDisplay, s: c_int) -> c_int;
     pub fn XDisplayHeight(d: *mut XDisplay, s: c_int) -> c_int;
+    pub fn XInitThreads() -> c_int;
     pub fn XOpenDisplay(name: *const c_char) -> *mut XDisplay;
     pub fn XCloseDisplay(d: *mut XDisplay) -> c_int;
     pub fn XDefaultRootWindow(d: *mut XDisplay) -> c_ulong;
