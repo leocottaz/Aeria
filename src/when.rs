@@ -12,10 +12,10 @@ struct Scan {
 }
 
 fn before(c: char) -> bool {
-    c.is_whitespace() || ",.;:!?(".contains(c)
+    c.is_whitespace() || ",.;:!?(«\"[·•|".contains(c)
 }
 fn after(low: &[char], i: usize) -> bool {
-    low.get(i).is_none_or(|&c| c.is_whitespace() || ",.;:!?)".contains(c))
+    low.get(i).is_none_or(|&c| c.is_whitespace() || ",.;:!?)»\"]·•|".contains(c))
 }
 fn spaces(low: &[char], mut i: usize) -> usize {
     while low.get(i).is_some_and(|c| c.is_whitespace()) {
@@ -114,25 +114,28 @@ fn relative(low: &[char], i: usize) -> Option<(i64, usize)> {
     Some((ms as i64, i))
 }
 
-/// « à 14h30 », « 9h », « vers 18:00 »
+/// « à 14h30 », « 9h », « vers 18:00 », « 14 heures 30 »
 fn clock_time(low: &[char], i: usize) -> Option<((u32, u32), usize)> {
-    let i = ["à", "a", "vers", "pour"].iter().find_map(|p| lit(low, i, p)).unwrap_or(i);
+    let i = ["à", "a", "vers", "pour", "dès"].iter().find_map(|p| lit(low, i, p)).unwrap_or(i);
     let (h, i) = digits(low, spaces(low, i), 2)?;
     let i = spaces(low, i);
-    if !matches!(low.get(i), Some('h' | ':')) {
-        return None;
-    }
-    let m = digits(low, spaces(low, i + 1), 2).filter(|&(_, e)| e - spaces(low, i + 1) == 2 && after(low, e));
-    Some(m.map_or(((h, 0), i + 1), |(m, e)| ((h, m), e)))
+    let i = ["heures", "heure", "h", ":"].iter().find_map(|p| lit(low, i, p))?;
+    let j = spaces(low, i);
+    let m = digits(low, j, 2).filter(|&(_, e)| e - j == 2 && (after(low, e) || matches!(low[e], '-' | '–' | '—')));
+    Some(m.map_or(((h, 0), i), |(m, e)| ((h, m), e)))
 }
 
-/// « de 14h à 16h », « 14h-16h » : le début ; sinon une heure seule.
+/// « de 14h à 16h », « 14h-16h », « entre 14h et 16h » : le début ; sinon une heure seule.
 fn clock_span(low: &[char], i: usize) -> Option<((u32, u32), usize)> {
+    if let Some(j) = lit(low, i, "entre ") {
+        let (hm, end) = clock_time(low, j)?;
+        return Some((hm, clock_time(low, lit(low, end, " et ")?)?.1));
+    }
     let from = lit(low, i, "de ").and_then(|j| clock_time(low, j).filter(|_| low[j].is_ascii_digit()));
     let (hm, end) = from.or_else(|| clock_time(low, i))?;
     let j = spaces(low, end);
     let to = match low.get(j) {
-        Some('-' | '–') => clock_time(low, spaces(low, j + 1)),
+        Some('-' | '–' | '—') => clock_time(low, spaces(low, j + 1)),
         Some('à') => clock_time(low, j),
         _ => None,
     };
@@ -146,6 +149,8 @@ enum Named {
     Week(i64),
     /// année (si elle est dite), mois, jour
     Date(Option<i32>, u32, u32),
+    /// « mardi 29 », « le 29 à 14h » : jour du mois, et jour de la semaine s'il est dit
+    Day(u32, Option<i64>),
 }
 
 const WEEK: [&str; 7] = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"];
@@ -164,13 +169,26 @@ const MONTHS: [&[&str]; 12] = [
     &["décembre", "decembre", "déc.", "déc"],
 ];
 
-/// « 29 décembre 2026 », « 1er mars », « 29/12 », « 3/1/2027 ».
+/// « 29 décembre 2026 », « 1er mars », « 29/12 », « 3/1/2027 », « 29/12/26 », « 29.12.2026 », « 2026-12-29 ».
 fn date(low: &[char], i: usize) -> Option<(Named, usize)> {
+    if let Some((y, j)) = digits(low, i, 4).filter(|&(y, j)| j == i + 4 && (2000..2100).contains(&y) && low.get(j) == Some(&'-')) {
+        let (m, k) = digits(low, j + 1, 2).filter(|&(_, k)| k == j + 3 && low.get(k) == Some(&'-'))?;
+        let (d, end) = digits(low, k + 1, 2)?;
+        return Some((Named::Date(Some(y as i32), m, d), end));
+    }
     let (d, mut j) = digits(low, i, 2)?;
+    if let Some(&sep @ ('.' | '-')) = low.get(j) {
+        // « 1.2 », « 3-2 » : seulement avec l'année.
+        if let Some((m, k)) = digits(low, j + 1, 2).filter(|&(_, k)| low.get(k) == Some(&sep)) {
+            let (y, end) = digits(low, k + 1, 4).filter(|&(y, e)| e == k + 5 && y >= 2000)?;
+            return Some((Named::Date(Some(y as i32), m, d), end));
+        }
+    }
     if low.get(j) == Some(&'/') {
         // « 1/2 » est plus souvent une moitié qu'une date : deux chiffres partout, ou l'année.
         let (m, end) = digits(low, j + 1, 2)?;
-        let year = (low.get(end) == Some(&'/')).then(|| digits(low, end + 1, 4)).flatten().filter(|y| y.1 - end == 5);
+        let year = (low.get(end) == Some(&'/')).then(|| digits(low, end + 1, 4)).flatten();
+        let year = year.filter(|y| y.1 - end == 5 || (y.1 - end == 3 && j - i == 2 && end - j == 3)).map(|(y, e)| (if y < 100 { y + 2000 } else { y }, e));
         let sure = year.is_some() || (j - i == 2 && end - j == 3);
         return sure.then(|| (Named::Date(year.map(|y| y.0 as i32), m, d), year.map_or(end, |y| y.1)));
     }
@@ -188,13 +206,38 @@ fn date(low: &[char], i: usize) -> Option<(Named, usize)> {
     Some((Named::Date(year.map(|y| y.0 as i32), m, d), year.map_or(end, |y| y.1)))
 }
 
-/// « mardi », « mardi prochain », « le mardi 29 décembre », « du 29/12 ».
+/// « mardi », « mardi prochain », « le mardi 29 décembre », « mar. 29 déc. », « mardi 29 », « du 4 au 8 janvier » (le début).
 fn named_day(low: &[char], i: usize) -> Option<(Named, usize)> {
-    let i = ["le ", "ce ", "du "].iter().find_map(|p| lit(low, i, p)).unwrap_or(i);
-    let week = WEEK.iter().enumerate().find_map(|(n, w)| lit(low, i, w).filter(|&e| after(low, e)).map(|e| (n as i64, e)));
-    let Some((n, end)) = week else { return date(low, i) };
-    if let Some(d) = date(low, spaces(low, end)) {
+    if let Some((d, j)) = lit(low, i, "du ").and_then(|j| digits(low, j, 2)) {
+        if let Some((Named::Date(y, m, _), end)) = lit(low, j, " au ").and_then(|k| date(low, k)) {
+            return Some((Named::Date(y, m, d), end));
+        }
+    }
+    let st = i;
+    let i = ["le ", "ce ", "du ", "au "].iter().find_map(|p| lit(low, i, p)).unwrap_or(i);
+    // Jour du mois seul, suivi d'une heure ou de rien : « mardi 29 à 14h », pas « mardi 2 personnes ».
+    let day = |j: usize| {
+        let (d, end) = digits(low, j, 2).filter(|&(d, e)| (1..=31).contains(&d) && after(low, e) && low.get(e) != Some(&':'))?;
+        let k = spaces(low, end);
+        let free = k == low.len() || low[k] == ',' || clock_span(low, k).is_some();
+        (free && lit(low, k, "h").is_none()).then_some((d, end))
+    };
+    // Abrégé, seulement devant une date : « mar. 29 déc. ».
+    let brief = ["lun", "mar", "mer", "jeu", "ven", "sam", "dim"].iter().find_map(|w| lit(low, i, w));
+    if let Some(d) = brief.map(|j| lit(low, j, ".").unwrap_or(j)).filter(|&j| spaces(low, j) > j).and_then(|j| date(low, spaces(low, j))) {
         return Some(d);
+    }
+    let week = WEEK.iter().enumerate().find_map(|(n, w)| lit(low, i, w).filter(|&e| after(low, e)).map(|e| (n as i64, e)));
+    let Some((n, end)) = week else {
+        let alone = || day(i).filter(|&(_, e)| lit(low, st, "le ").is_some() && clock_span(low, spaces(low, e)).is_some());
+        return date(low, i).or_else(|| alone().map(|(d, e)| (Named::Day(d, None), e)));
+    };
+    let next = spaces(low, lit(low, end, ",").unwrap_or(end));
+    if let Some(d) = date(low, next) {
+        return Some(d);
+    }
+    if let Some((d, e)) = day(next) {
+        return Some((Named::Day(d, Some(n)), e));
     }
     Some((Named::Week(n), lit(low, end, " prochain").filter(|&e| after(low, e)).unwrap_or(end)))
 }
@@ -204,15 +247,55 @@ pub fn parse_when(input: &str, now: i64) -> Option<(i64, String)> {
     parse(input, now).map(|p| (p.due, p.text))
 }
 
-/// Rendez-vous écrit dans un texte qui n'était pas destiné à Aeria (presse-papiers) : il faut un jour **et** une
-/// heure, à venir, un seul de chaque, et quelque chose à rappeler.
-pub fn parse_meeting(input: &str, now: i64) -> Option<(i64, String)> {
+/// Titre d'un rendez-vous qui ne donne que sa date.
+pub const NO_TITLE: &str = "Rendez-vous";
+
+/// Rendez-vous à venir écrit dans un texte qui n'était pas destiné à Aeria (presse-papiers) : un jour et une heure,
+/// ou un seul des deux si le texte parle d'un rendez-vous (`plan`).
+pub fn parse_meeting(input: &str, now: i64, plan: bool) -> Option<(i64, String)> {
     let p = parse(input, now)?;
     let ahead = p.due - now;
+    let both = p.day && p.at;
+    if !(both || (plan && (p.day || p.at || p.soon))) || ahead <= 0 || ahead > 300 * 86_400_000 {
+        return None;
+    }
+    if p.today && day_number(&local(p.due)) != day_number(&local(now)) {
+        return None; // « ce matin », déjà passé
+    }
+    // D'autres dates : le titre garde le texte entier ; à partir de trois, c'est un planning.
     let mut rest = Scan::new(&p.text);
-    let alone = rest.take(clock_span).is_none() && rest.take(named_day).is_none();
-    let words = p.text.chars().filter(|c| c.is_alphabetic()).count() >= 3;
-    (p.day && p.at && alone && words && ahead > 0 && ahead < 300 * 86_400_000).then_some((p.due, p.text))
+    let more = std::iter::from_fn(|| rest.take(clock_span).map(|_| ()).or_else(|| rest.take(named_day).map(|_| ()))).take(9).count();
+    if more > 2 {
+        return None;
+    }
+    let text = short(if more > 0 { input } else { &p.text });
+    if text.chars().filter(|c| c.is_alphabetic()).count() < 3 {
+        return both.then(|| (p.due, NO_TITLE.into()));
+    }
+    Some((p.due, text))
+}
+
+/// Titre court et propre : sans ponctuation isolée ni mot resté en l'air à la fin.
+pub fn short(t: &str) -> String {
+    let mut w: Vec<&str> = t.split_whitespace().filter(|w| w.chars().any(char::is_alphanumeric)).collect();
+    let loose = ["à", "au", "le", "la", "de", "du", "pour", "avant", "et", "ou", "dès", "vers", "fixé", "prévu", "prévue", "est"];
+    while w.last().is_some_and(|l| loose.contains(&l.to_lowercase().trim_matches([',', '.', ':'])) ) {
+        w.pop();
+    }
+    let mut out = String::new();
+    for s in w {
+        if out.chars().count() + s.chars().count() > 80 {
+            out.push('…');
+            break;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out += s;
+    }
+    let out = out.trim_matches([',', '.', ';', ':', '?', '!', ' ', '-', '(', '«', '"', '|']);
+    let mut c = out.chars();
+    c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
 }
 
 struct Parsed {
@@ -221,12 +304,22 @@ struct Parsed {
     /// le jour et l'heure étaient écrits
     day: bool,
     at: bool,
+    /// « dans 2 jours »
+    soon: bool,
+    /// « ce soir », « ce matin »
+    today: bool,
 }
 
 fn parse(input: &str, now: i64) -> Option<Parsed> {
     let mut t = Scan::new(input);
-    let (mut said_day, mut said_at) = (false, false);
+    let (mut said_day, mut said_at, mut said_now) = (false, false, false);
+    let today_word = |t: &mut Scan, now: &mut bool, w: &str| {
+        *now |= t.word(&[w]);
+        *now
+    };
+    let mut soon = false;
     let due = if let Some(ms) = t.take(relative) {
+        soon = true;
         now + ms
     } else {
         let day = if t.word(&["après-demain"]) {
@@ -245,15 +338,19 @@ fn parse(input: &str, now: i64) -> Option<Parsed> {
             from_local(y, mo, d, h, m)
         };
         let dated = day.is_some() || named.is_some();
-        let at = if let Some(hm) = t.take(clock_span) {
-            Some(hm)
-        } else if t.word(&["ce soir"]) || dated && t.word(&["soir"]) {
+        let at = if let Some((h, m)) = t.take(clock_span) {
+            // « ce soir à 8h », « demain matin à 10h ».
+            let part = |t: &mut Scan, p: &str| t.word(&[&format!("ce {p}"), &format!("cet {p}")]).then_some(true).or((dated && t.word(&[p])).then_some(false));
+            let late = part(&mut t, "soir").or_else(|| part(&mut t, "après-midi"));
+            said_now = late.or_else(|| part(&mut t, "matin")).or_else(|| part(&mut t, "midi")) == Some(true);
+            Some((if late.is_some() && (1..12).contains(&h) { h + 12 } else { h }, m))
+        } else if today_word(&mut t, &mut said_now, "ce soir") || dated && t.word(&["soir"]) {
             Some((19, 0))
-        } else if t.word(&["cet après-midi"]) || dated && t.word(&["après-midi"]) {
+        } else if today_word(&mut t, &mut said_now, "cet après-midi") || dated && t.word(&["après-midi"]) {
             Some((14, 0))
-        } else if t.word(&["ce midi", "à midi", "a midi", "midi"]) {
+        } else if today_word(&mut t, &mut said_now, "ce midi") || t.word(&["à midi", "a midi", "midi"]) {
             Some((12, 0))
-        } else if t.word(&["ce matin", "le matin"]) || dated && t.word(&["matin"]) {
+        } else if today_word(&mut t, &mut said_now, "ce matin") || t.word(&["le matin"]) || dated && t.word(&["matin"]) {
             Some((9, 0))
         } else {
             None
@@ -261,7 +358,7 @@ fn parse(input: &str, now: i64) -> Option<Parsed> {
         if !dated && at.is_none() {
             return None;
         }
-        (said_day, said_at) = (dated, at.is_some());
+        (said_day, said_at) = (dated || said_now, at.is_some());
         let hm = at.unwrap_or((9, 0));
         match named {
             // Ce jour-là de la semaine, aujourd'hui compris si l'heure n'est pas passée.
@@ -271,6 +368,11 @@ fn parse(input: &str, now: i64) -> Option<Parsed> {
                     due if due <= now => on(today + ahead + 7, hm)?,
                     due => due,
                 }
+            }
+            // Prochain jour qui porte ce numéro ; s'il ne tombe pas ce jour de la semaine, c'est autre chose.
+            Some(Named::Day(d, week)) => {
+                let fits = |day: &i64| civil(*day).2 == d && week.is_none_or(|n| week_day(*day) == n) && on(*day, hm).is_some_and(|due| due > now);
+                on((today..today + 62).find(fits)?, hm)?
             }
             Some(Named::Date(year, m, d)) => {
                 let this = local(now).year;
@@ -291,7 +393,7 @@ fn parse(input: &str, now: i64) -> Option<Parsed> {
     let words: String = t.src.iter().collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
     let mut c = words.trim_end_matches([',', '.', ';', ':', ' ']).chars();
     let text = c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect());
-    Some(Parsed { due, text, day: said_day, at: said_at })
+    Some(Parsed { due, text, day: said_day, at: said_at, soon, today: said_now })
 }
 
 /// Jour de la semaine d'un jour civil, 0 = lundi.
@@ -400,19 +502,6 @@ mod tests {
         assert_eq!(parse_when("1/2 baguette", noel()), None);
         assert_eq!(parse_when("le 31/02", noel()), None);
         assert_eq!(parse_when("un mardis", noel()), None);
-    }
-
-    #[test]
-    fn rendez_vous_copies() {
-        let ok = |s: &str| parse_meeting(s, noel()).map(|p| p.1);
-        assert_eq!(ok("Réunion mardi à 14h salle B").as_deref(), Some("Réunion salle B"));
-        assert_eq!(ok("Dîner demain soir chez Zoé").as_deref(), Some("Dîner chez Zoé"));
-        for no in [
-            "à 14h", "mardi à 14h", "Réunion mardi", "Réunion à 14h", "Match lundi 20h ou mardi 21h",
-            "Réunion du 12/03/2024 à 10h", "Ouvert lundi 9h-12h et 14h-18h", "Livraison dans 2 jours",
-        ] {
-            assert_eq!(ok(no), None, "{no}");
-        }
     }
 
     #[test]

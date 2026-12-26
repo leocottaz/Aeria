@@ -8,6 +8,13 @@ existe, sinon celle de `## X.Y.Z`.
 Les versions 1.4.0 et précédentes (version C++) : voir les
 [releases GitHub](https://github.com/leocottaz/Aeria/releases).
 
+## 2.3.1
+
+**Ajustements :**
+- Quand tu copies, les rendez-vous sont reconnus bien plus souvent : « Réunion à 14h », « Dentiste mardi », « ce soir à 20h », « 20h30-22h », « mardi 29 à 14h », même au milieu d'un long message.
+- Les adresses aussi : sans code postal (« 12 rue des Lilas »), sans numéro (« Place Bellecour, 69002 Lyon »), dans une phrase, ou en Belgique et en Suisse.
+- Les rappels comprennent plus d'écritures : « 14 heures 30 », « le 5 à 14h », « du 4 au 8 janvier », « 12.01.2027 ».
+
 ## 2.3.0
 
 **Nouveautés :**

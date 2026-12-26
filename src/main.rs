@@ -4,6 +4,7 @@
 // Sous Linux, quelques morceaux propres à Windows (Spotify, barre des tâches, import des clés…) restent inutilisés.
 #![cfg_attr(not(windows), allow(dead_code))]
 
+mod address;
 #[cfg_attr(not(windows), path = "linux/appnotifs.rs")]
 mod appnotifs;
 mod calc;

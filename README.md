@@ -164,7 +164,7 @@ confirmation la première fois). Toutes les APK doivent être signées par la m�
 | `src/platform.rs` | presse-papiers, son, icône, lancement au démarrage |
 | `src/engine.rs`, `src/chat/`, `src/ui/chat.rs` | conversation : moteurs, outils, affichage |
 | `src/modes.rs` | Modes |
-| `src/offer.rs`, `src/calc.rs`, `src/ui/offer.rs` | « Tu viens de copier » : reconnaissance, proposition dans la pastille (Windows) |
+| `src/offer.rs`, `src/calc.rs`, `src/address.rs`, `src/ui/offer.rs` | « Tu viens de copier » : reconnaissance, proposition dans la pastille (Windows) |
 | `src/shelf.rs`, `src/ui/shelf.rs`, `src/drop.rs` | étagère à fichiers ; glisser-déposer vers le dock et hors du dock |
 | `src/voice.rs`, `src/ui/listen.rs`, `native/whisper_shim.cpp` | micro, mot de réveil, Whisper ; page Voix et pilule |
 | `src/updater.rs`, `src/ui/update.rs` | Releases GitHub, téléchargement vérifié, bannière et nouveautés |

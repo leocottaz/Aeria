@@ -142,7 +142,7 @@ impl Ui {
             (_, Found::Address { street, city }) => {
                 let mut labels = vec!["Itinéraire"];
                 labels.extend(self.m.sync_on().then_some("Au téléphone"));
-                ("mapPin", street.clone(), city.clone(), labels)
+                ("mapPin", street.clone(), if city.is_empty() { "Adresse".into() } else { city.clone() }, labels)
             }
             (_, Found::Sum(s)) => ("calc", s.result.clone(), s.shown.clone(), vec!["Copier le résultat"]),
             (_, Found::Text { words, lang, long, .. }) => {
@@ -181,7 +181,7 @@ impl Ui {
                 (self.sent(), if call { "L'appel ne part pas tout seul" } else { "Il reste à écrire le message" }.into())
             }
             Found::Address { street, city } => {
-                let to = crate::offer::encode(&format!("{street}, {city}"));
+                let to = crate::offer::encode(format!("{street}, {city}").trim_end_matches([',', ' ']));
                 if label == "Itinéraire" {
                     self.cmds.push(Cmd::Url(format!("https://www.google.com/maps/dir/?api=1&destination={to}")));
                     ("Itinéraire ouvert", "Dans ton navigateur".into())

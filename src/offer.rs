@@ -3,7 +3,7 @@
 //! proposition de trop agace.
 //! La pastille est dans `ui/offer.rs`, la lecture du presse-papiers dans `platform.rs`.
 
-use crate::when::parse_meeting;
+use crate::when::{NO_TITLE, parse_meeting, short};
 
 /// Windows seulement pour l'instant : sous Linux, rien ne prévient d'une copie. Les tests couvrent les deux.
 pub const ON: bool = cfg!(windows) || cfg!(test);
@@ -131,73 +131,69 @@ fn triples(n: &str) -> String {
     out
 }
 
-const STREETS: &str = " rue avenue av av. ave boulevard bd bd. boul. bld place pl pl. chemin ch. che impasse imp. allée allées allee quai \
-    route rte rte. cours square sq. passage sentier ruelle faubourg fbg esplanade promenade rond-point résidence lotissement \
-    hameau voie villa cité montée traverse parvis venelle mail ";
+/// Mots qui annoncent un rendez-vous : avec eux, un jour **ou** une heure suffit.
+const PLANS: &str = " réunion reunion réu rdv rendez-vous rendez rencontre entretien visio visioconférence conférence call meeting point \
+    appel appeler rappeler déjeuner dej déj dîner diner brunch apéro resto café repas soirée fête anniversaire anniv mariage \
+    dentiste médecin docteur kiné ophtalmo consultation examen exam partiel oral contrôle soutenance formation atelier séminaire cours \
+    répétition entraînement match concert spectacle séance cinéma film vol train avion bus départ embarquement livraison \
+    installation intervention visite signature échéance deadline rendu audience convocation dispo disponible viens venir passe passer \
+    retrouve rejoins rejoint voit voir ";
 
-/// Adresse française : numéro, type de voie, code postal et ville. Ce qui précède (nom, société) est laissé de côté.
+fn plan(t: &str) -> bool {
+    let low = t.to_lowercase();
+    if ["dure ", "durée", "pendant "].iter().any(|w| low.contains(w)) {
+        return false; // « le film dure 2h »
+    }
+    // « en cours », « au cours de », « en train de » n'annoncent rien.
+    let low = ["en cours", "au cours", "en train"].iter().fold(low, |l, w| l.replace(w, " "));
+    low.split(|c: char| !c.is_alphanumeric() && c != '-').any(|w| !w.is_empty() && PLANS.split_whitespace().any(|p| p == w))
+}
+
+/// Adresse, même au milieu d'un message.
 fn address(t: &str) -> Option<Found> {
-    let lines: Vec<&str> = t.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
-    if t.chars().count() > 160 || lines.len() > 4 {
+    if t.chars().count() > 400 || t.lines().filter(|l| !l.trim().is_empty()).count() > 10 {
         return None;
     }
-    let flat = lines.join(", ");
-    let w: Vec<&str> = flat.split_whitespace().collect();
-    let bare = |s: &str| s.trim_matches([',', '.', ';', '-', '(', ')']).to_lowercase();
-    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-    let zip = |s: &str| digits(s) && s.len() == 5 && (1..=98).contains(&s[..2].parse().unwrap_or(0));
-    let z = w.iter().position(|s| zip(s.trim_matches([',', '(', ')', '-']).trim_start_matches("F-")))?;
-
-    // Ville : un mot, puis des mots en majuscule ou de liaison (« Saint-Rémy en Bois », « Paris Cedex 08 »).
-    let mut end = z + 1;
-    while end < w.len() {
-        let (s, low) = (w[end], bare(w[end]));
-        let link = ["sur", "sous", "en", "la", "le", "les", "lès", "de", "du", "des", "aux", "cedex"].contains(&&low[..]);
-        let after_cedex = digits(&low) && low.len() <= 2 && bare(w[end - 1]) == "cedex";
-        let word = !low.is_empty() && low.chars().all(|c| c.is_alphabetic() || "-'’".contains(c));
-        if !(after_cedex || (word && (end == z + 1 || link || s.starts_with(char::is_uppercase)))) {
-            break;
-        }
-        end += 1;
-        if s.ends_with([',', '.', ';']) {
-            break;
-        }
-    }
-    let tail = w[end..].iter().map(|s| bare(s)).filter(|s| !s.is_empty()).collect::<Vec<_>>();
-    if end == z + 1 || end > z + 7 || !(tail.is_empty() || tail == ["france"]) {
-        return None;
-    }
-
-    let number = |s: &str| {
-        let s = bare(s);
-        let d = s.trim_end_matches(char::is_alphabetic);
-        let suffix = &s[d.len()..];
-        d.split('-').all(|p| digits(p) && p.len() <= 4) && (suffix.len() <= 1 || ["bis", "ter", "quater"].contains(&suffix))
-    };
-    let n = (0..z).find(|&i| {
-        let more = w.get(i + 1).is_some_and(|s| ["bis", "ter", "quater", "a", "b", "c", "d"].contains(&&bare(s)[..]));
-        let road = w[..z].get(i + 1 + more as usize).map(|s| s.trim_matches(',').to_lowercase());
-        number(w[i]) && road.is_some_and(|r| !r.is_empty() && STREETS.contains(&format!(" {r} ")))
-    })?;
-    if n > 8 || z - n > 12 {
-        return None;
-    }
-    let clean = |s: String| s.trim_matches([',', ' ', '-', '.', ';']).to_string();
-    let street = clean(w[n..z].join(" "));
-    let city = clean(format!("{} {}", w[z].trim_matches([',', '(', ')', '-']).trim_start_matches("F-"), w[z + 1..end].join(" ")));
-    Some(Found::Address { street, city })
+    crate::address::read(t).map(|(street, city)| Found::Address { street, city })
 }
 
 fn meeting(t: &str, now: i64) -> Option<Found> {
-    if t.chars().count() > 160 || t.lines().filter(|l| !l.trim().is_empty()).count() > 3 {
+    if t.chars().count() > 400 || t.lines().filter(|l| !l.trim().is_empty()).count() > 10 {
         return None;
     }
     let low = t.to_lowercase();
-    if ["tous les", "toutes les", "chaque", "ouvert", "fermé", "horaires"].iter().any(|w| low.contains(w)) {
+    let habit = ["tous les", "toutes les", "chaque ", "horaires", "lundi au "].iter().any(|w| low.contains(w));
+    if habit || ["ouvert", "fermé"].iter().any(|w| low.starts_with(w)) {
         return None; // habitude ou horaires, pas un rendez-vous
     }
-    let (due, text) = parse_meeting(t, now)?;
+    let whole = || parse_meeting(t, now, plan(t));
+    if t.chars().count() <= 100 {
+        return whole().map(|(due, text)| Found::Meeting { due, text });
+    }
+    // Long message : la phrase qui porte le jour et l'heure suffit. Sinon ils sont dispersés : tout le texte est lu,
+    // et le titre vient de la phrase qui parle du rendez-vous.
+    let parts = sentences(t);
+    let (due, text) = parts.iter().find_map(|s| parse_meeting(s, now, false)).filter(|m| m.1 != NO_TITLE).or_else(|| {
+        let title = parts.iter().find(|s| plan(s)).or(parts.first())?;
+        Some((whole()?.0, short(title)))
+    })?;
     Some(Found::Meeting { due, text })
+}
+
+/// Lignes et phrases ; « 29 déc. à 14h » n'est pas coupé.
+fn sentences(t: &str) -> Vec<&str> {
+    let (mut out, mut from) = (vec![], 0);
+    let c: Vec<(usize, char)> = t.char_indices().collect();
+    for i in 0..c.len() {
+        let next = c[i + 1..].iter().find(|x| !x.1.is_whitespace()).map(|x| x.1);
+        let ends = ".!?".contains(c[i].1) && c.get(i + 1).is_some_and(|x| x.1.is_whitespace()) && next.is_some_and(char::is_uppercase);
+        if ends || c[i].1 == '\n' {
+            out.push(&t[from..c[i].0]);
+            from = c[i].0 + 1;
+        }
+    }
+    out.push(&t[from..]);
+    out.into_iter().map(str::trim).filter(|s| s.chars().any(char::is_alphanumeric)).collect()
 }
 
 fn prose(t: &str) -> Option<Found> {
@@ -287,21 +283,8 @@ mod tests {
 
     #[test]
     fn adresses() {
-        let adr = |s: &str| match read(s, at()) {
-            Some(Found::Address { street, city }) => Some(format!("{street} | {city}")),
-            _ => None,
-        };
-        for (s, r) in [
-            ("12 rue des Lilas, 69003 Lyon", "12 rue des Lilas | 69003 Lyon"),
-            ("Boulangerie Martin\n3 bis, avenue du Parc\n75008 Paris Cedex 08\nFrance", "3 bis, avenue du Parc | 75008 Paris Cedex 08"),
-            ("12-14 Bd. Voltaire 13100 Aix en Provence.", "12-14 Bd. Voltaire | 13100 Aix en Provence"),
-            ("8b place de l'Église - 01000 bourg-en-bresse", "8b place de l'Église | 01000 bourg-en-bresse"),
-        ] {
-            assert_eq!(adr(s).as_deref(), Some(r), "{s}");
-        }
-        for no in ["69003 Lyon", "12 rue des Lilas", "rue des Lilas, 69003 Lyon", "12 pommes, 69003 Lyon", "12 rue des Lilas, 69003", "12 rue des Lilas, 69003 Lyon et toi ?", "12 rue 00000 Lyon"] {
-            assert_eq!(adr(no), None, "{no}");
-        }
+        assert!(matches!(read("Tu viens au 12 rue des Lilas à Lyon ?", at()), Some(Found::Address { street, .. }) if street == "12 rue des Lilas"));
+        assert!(matches!(read("7 rue du 8 mai 1945, 69003 Lyon", at()), Some(Found::Address { .. })));
         // Une date avec l'adresse : c'est le rendez-vous qui compte.
         assert!(matches!(read("Visite mardi à 14h, 12 rue des Lilas, 69003 Lyon", at()), Some(Found::Meeting { .. })));
         assert_eq!(encode("12 rue de l'Été, Lyon"), "12%20rue%20de%20l%27%C3%89t%C3%A9%2C%20Lyon");
@@ -315,9 +298,63 @@ mod tests {
 
     #[test]
     fn rendez_vous() {
-        assert!(matches!(read("Réunion mardi à 14h salle B", at()), Some(Found::Meeting { text, .. }) if text == "Réunion salle B"));
-        assert_eq!(read("Piscine tous les mardis, mardi à 14h", at()), None);
-        assert_eq!(read("Ouvert mardi à 14h", at()), None);
+        let rdv = |s: &str| match read(s, at()) {
+            Some(Found::Meeting { due, text }) => {
+                let l = crate::clock::local(due);
+                Some(format!("{}/{} {}:{:02} {text}", l.day, l.month, l.hour, l.min))
+            }
+            _ => None,
+        };
+        // Jeudi 24 décembre 2026, 10:00.
+        for (s, r) in [
+            ("Réunion mardi à 14h salle B", "29/12 14:00 Réunion salle B"),
+            ("On se voit mardi à 14h ?", "29/12 14:00 On se voit"),
+            ("mardi à 14h", "29/12 14:00 Rendez-vous"),
+            // un jour ou une heure seulement
+            ("Réunion à 14h", "24/12 14:00 Réunion"),
+            ("Dentiste mardi", "29/12 9:00 Dentiste"),
+            ("RDV à 9h", "25/12 9:00 RDV"),
+            ("Livraison dans 2 jours", "26/12 10:00 Livraison"),
+            // aujourd'hui
+            ("Dîner ce soir à 20h chez Zoé", "24/12 20:00 Dîner chez Zoé"),
+            ("Apéro ce soir", "24/12 19:00 Apéro"),
+            ("On mange ce soir 8h ?", "24/12 20:00 On mange"),
+            ("Point demain matin à 10h30", "25/12 10:30 Point"),
+            // écritures
+            ("Match samedi 20h30-22h", "26/12 20:30 Match"),
+            ("Réunion d'équipe\nmardi 29 décembre · 14:00 – 15:00\nSalle B", "29/12 14:00 Réunion d'équipe Salle B"),
+            ("Visio le mar. 29 déc. à 14 heures 30", "29/12 14:30 Visio"),
+            ("Atelier mardi 29 à 14h", "29/12 14:00 Atelier"),
+            ("Atelier le 5 à 14h", "5/1 14:00 Atelier"),
+            ("Contrôle 2027-01-12 08:15", "12/1 8:15 Contrôle"),
+            ("Audience 12.01.2027 à 8h15", "12/1 8:15 Audience"),
+            ("Oral 12/01/27 entre 9h et 11h", "12/1 9:00 Oral"),
+            ("Stage du 4 au 8 janvier, 9h", "4/1 9:00 Stage"),
+            // deux dates : le texte garde les deux
+            ("Match lundi 20h ou mardi 21h", "28/12 20:00 Match lundi 20h ou mardi 21h"),
+            // long message
+            (
+                "Bonjour Camille, merci pour ton retour de la semaine dernière et pour les documents. Est-ce qu'on peut se voir mardi à 14h au bureau ? Sinon dis-moi. Bonne journée !",
+                "29/12 14:00 Est-ce qu'on peut se voir au bureau",
+            ),
+            (
+                "Bonjour à tous, comme convenu la réunion de rentrée aura lieu à 14h en salle B. On se retrouve donc le mardi 5 janvier, bonnes fêtes !",
+                "5/1 14:00 Bonjour à tous, comme convenu la réunion de rentrée aura lieu à 14h en salle B",
+            ),
+            (
+                "Entretien avec Mme Martin pour le poste de technicien\nMardi 12 janvier 2027\n14h00\nPensez à apporter une pièce d'identité et votre dossier.",
+                "12/1 14:00 Entretien avec Mme Martin pour le poste de technicien",
+            ),
+        ] {
+            assert_eq!(rdv(s).as_deref(), Some(r), "{s}");
+        }
+        for no in [
+            "Piscine tous les mardis, mardi à 14h", "Ouvert mardi à 14h", "Cours du lundi au vendredi à 9h", "J'arrive dans 10 min", "à 14h",
+            "mardi", "Bon courage pour mardi", "Travaux en cours à 14h", "Réunion du 12/03/2024 à 10h", "Lundi 9h, mardi 10h, jeudi 11h",
+            "Réunion ce matin à 9h", "Le film dure 2h", "Ratio 16:9",
+        ] {
+            assert_eq!(rdv(no), None, "{no}");
+        }
     }
 
     #[test]
