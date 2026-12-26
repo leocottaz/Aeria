@@ -467,6 +467,10 @@ extern "C" {
     pub fn gtk_selection_data_get_uris(s: Obj) -> *mut *mut c_char;
     pub fn gtk_file_chooser_dialog_new(title: *const c_char, parent: Obj, action: c_int, first: *const c_char, ...) -> Obj;
     pub fn gtk_file_chooser_set_select_multiple(c: Obj, on: gboolean);
+    pub fn gtk_file_chooser_add_filter(c: Obj, f: Obj);
+    pub fn gtk_file_filter_new() -> Obj;
+    pub fn gtk_file_filter_set_name(f: Obj, name: *const c_char);
+    pub fn gtk_file_filter_add_mime_type(f: Obj, mime: *const c_char);
     pub fn gtk_file_chooser_get_filenames(c: Obj) -> *mut GSList;
     pub fn gtk_dialog_run(d: Obj) -> c_int;
     pub fn gtk_status_icon_new_from_pixbuf(p: Obj) -> Obj;
@@ -613,6 +617,7 @@ extern "C" {
     pub fn curl_global_init(flags: c_long) -> c_int;
     pub fn curl_easy_init() -> *mut CURL;
     pub fn curl_easy_cleanup(c: *mut CURL);
+    pub fn curl_easy_reset(curl: *mut CURL);
     pub fn curl_easy_setopt(c: *mut CURL, opt: c_int, ...) -> c_int;
     pub fn curl_easy_perform(c: *mut CURL) -> c_int;
     pub fn curl_easy_getinfo(c: *mut CURL, info: c_int, ...) -> c_int;

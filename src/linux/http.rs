@@ -58,15 +58,31 @@ const CURLOPT_HEADERDATA: c_int = 10029;
 fn perform(
     method: &str, url: &str, headers: &str, body: &[u8], timeout: c_long, cancel: &AtomicBool, on: &mut dyn FnMut(&[u8], u32) -> bool,
 ) -> (std::result::Result<u32, c_int>, Vec<u8>) {
+    let c = start();
+    if c.is_null() {
+        return (Err(2), Vec::new());
+    }
+    let r = perform_on(c, method, url, headers, body, timeout, cancel, on);
+    unsafe { curl_easy_cleanup(c) };
+    r
+}
+
+fn start() -> *mut CURL {
     static INIT: Once = Once::new();
     INIT.call_once(|| unsafe {
         curl_global_init(CURL_GLOBAL_DEFAULT);
     });
+    unsafe { curl_easy_init() }
+}
+
+/// La même, avec une poignée déjà ouverte : elle garde ses connexions pour la requête suivante.
+#[allow(clippy::too_many_arguments)]
+fn perform_on(
+    c: *mut CURL, method: &str, url: &str, headers: &str, body: &[u8], timeout: c_long, cancel: &AtomicBool, on: &mut dyn FnMut(&[u8], u32) -> bool,
+) -> (std::result::Result<u32, c_int>, Vec<u8>) {
+    let m = cstr(method);
     unsafe {
-        let c = curl_easy_init();
-        if c.is_null() {
-            return (Err(2), Vec::new());
-        }
+        curl_easy_reset(c); // les réglages seulement, pas les connexions
         let url = cstr(url);
         let agent = cstr("Aeria/1.0");
         curl_easy_setopt(c, CURLOPT_URL, url.as_ptr());
@@ -91,11 +107,9 @@ fn perform(
             curl_easy_setopt(c, CURLOPT_HTTPHEADER, list);
         }
         if method != "GET" {
-            let m = cstr(method);
             curl_easy_setopt(c, CURLOPT_CUSTOMREQUEST, m.as_ptr());
             curl_easy_setopt(c, CURLOPT_POSTFIELDSIZE_LARGE, body.len() as i64);
             curl_easy_setopt(c, CURLOPT_POSTFIELDS, body.as_ptr());
-            std::mem::forget(m); // gardée jusqu'à la fin de la requête : libcurl ne copie pas
         }
         let mut sink = Sink { curl: c, on, headers: Vec::new() };
         curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, write_cb as *const c_void);
@@ -109,7 +123,6 @@ fn perform(
         let mut status: c_long = 0;
         curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &mut status as *mut c_long);
         curl_slist_free_all(list);
-        curl_easy_cleanup(c);
         let headers = std::mem::take(&mut sink.headers);
         // Une fonction d'écriture qui refuse la suite (réponse trop longue) n'est pas une panne.
         if code == CURLE_OK || (code == CURLE_WRITE_ERROR && status > 0) {
@@ -138,6 +151,50 @@ pub fn get(host: &str, path: &str, headers: &str, timeout: i32) -> Result<Reply>
     });
     let status = r.map_err(describe)?;
     Ok(Reply { status, retry_after: retry_after(&head), body })
+}
+
+/// Connexion gardée d'une requête à l'autre : seule la première paie son ouverture. Pour une suite de requêtes au
+/// même serveur ; à garder dans un seul fil.
+pub struct Link {
+    curl: *mut CURL,
+    host: String,
+    /// port local de la dernière requête, pour vérifier que la connexion est bien la même
+    #[cfg(test)]
+    port: c_long,
+}
+
+impl Drop for Link {
+    fn drop(&mut self) {
+        unsafe { curl_easy_cleanup(self.curl) };
+    }
+}
+
+impl Link {
+    pub fn open(host: &str) -> Result<Link> {
+        let curl = start();
+        if curl.is_null() {
+            return Err("libcurl indisponible".into());
+        }
+        Ok(Link { curl, host: host.into(), #[cfg(test)] port: 0 })
+    }
+
+    /// Code et contenu de la réponse. `headers` : lignes terminées par `\r\n`.
+    pub fn ask(&mut self, method: &str, path: &str, headers: &str, body: &[u8]) -> Result<(u32, Vec<u8>)> {
+        // Sans `Expect`, le contenu part tout de suite au lieu d'attendre un accord du serveur.
+        let headers = format!("{headers}Expect:");
+        let mut got = Vec::new();
+        let url = format!("https://{}{path}", self.host);
+        let (r, _) = perform_on(self.curl, method, &url, &headers, body, 120_000, &AtomicBool::new(false), &mut |b, _| {
+            got.extend_from_slice(b);
+            got.len() <= MAX
+        });
+        #[cfg(test)]
+        unsafe {
+            const CURLINFO_LOCAL_PORT: c_int = 0x200000 + 42;
+            curl_easy_getinfo(self.curl, CURLINFO_LOCAL_PORT, &mut self.port as *mut c_long);
+        }
+        Ok((r.map_err(|c| format!("serveur injoignable ({})", describe(c)))?, got))
+    }
 }
 
 /// Télécharge `https://host/path` dans `dest` (redirections suivies), en vérifiant le SHA-256 et sans dépasser
@@ -263,6 +320,21 @@ pub fn query(params: &[(&str, String)]) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// Avec Internet : `cargo test connexion_gardee -- --ignored --nocapture`. Même port local = même connexion.
+    #[test]
+    #[ignore]
+    fn connexion_gardee() {
+        let mut l = super::Link::open("example.com").unwrap();
+        let mut ports = Vec::new();
+        for (method, body) in [("GET", vec![]), ("POST", vec![7u8; 20_000]), ("GET", vec![]), ("GET", vec![])] {
+            let start = std::time::Instant::now();
+            let (status, got) = l.ask(method, "/", "", &body).unwrap();
+            println!("{method} {status} {} octets, {} ms, port {}", got.len(), start.elapsed().as_millis(), l.port);
+            ports.push(l.port);
+        }
+        assert!(ports[0] != 0 && ports.iter().all(|p| *p == ports[0]), "{ports:?}");
+    }
+
     #[test]
     fn requete_encodee() {
         let q = super::query(&[("q", "Été & nuit".into()), ("duration", "214".into())]);

@@ -5,9 +5,12 @@ use super::mini::Ask;
 use super::settings::{FOOT, HINT};
 use super::*;
 use crate::friends::{code, read_code, read_key, valid_name, Answer, Circle, Keys, Letter, Msg, Person};
+use crate::pass::{self, Bundle, In, Out};
 use crate::relay::Want;
 use serde_json::{json, Value};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
+use std::path::PathBuf;
 
 /// Un toc toc attend une réponse 10 minutes ; ensuite il n'en reste qu'une trace.
 const FRESH: i64 = 600_000;
@@ -23,6 +26,14 @@ const REQUEST: f64 = 30_000.0;
 const NEW: f64 = 8_000.0;
 /// Temps pour confirmer un retrait ou un blocage.
 const CONFIRM: f64 = 3_000.0;
+/// Un envoi que personne n'a terminé est abandonné (le relais oublie la proposition au même moment).
+const KEEP: i64 = 7 * TRACE;
+/// Message non remis : nouvel essai.
+const RETRY: f64 = 30_000.0;
+/// Un ami sans photo connue : redemandée une fois par semaine, le temps de garde d'un message.
+const LOOK: i64 = 7 * TRACE;
+/// Sa propre photo, parmi celles du compte.
+const ME: &str = "me";
 
 const BODY: Style = text(12.0, 400);
 const NAME: Style = text(13.0, 550);
@@ -33,6 +44,9 @@ const ROW: f32 = 46.0;
 /// ligne de la carte d'Aujourd'hui, et ses boutons de réponse
 const CARD_ROW: f32 = 42.0;
 const REPLY: f32 = 34.0;
+/// Fichier proposé (nom, puis boutons) et fichier en route, sous le nom de l'ami.
+const OFFER: f32 = 56.0;
+const MOVING: f32 = 32.0;
 const MAX_ROWS: usize = 4;
 const RED: Color = Color::hex(0xff7b8a);
 /// Couleurs des initiales.
@@ -57,6 +71,17 @@ pub enum FriendDo {
     Knock(String),
     /// répondre à ce message
     Reply(String, Answer),
+    /// accepter ou refuser les fichiers de ce message
+    Take(String),
+    Decline(String),
+    /// annuler cet envoi, dans un sens ou dans l'autre
+    Cancel(String),
+    /// donner à cet ami les fichiers déposés sur « Amis… », ou y renoncer
+    Give(String),
+    GiveUp,
+    /// choisir sa photo, ou l'enlever
+    Photo,
+    NoPhoto,
     /// ouvrir la page Compte
     Page,
 }
@@ -85,6 +110,61 @@ pub(super) struct Friends {
     /// demandes qui ont quitté la pastille
     hushed: HashSet<String>,
     confirm: Option<(FriendDo, f64)>,
+    /// envois proposés ou en cours, et réceptions en cours
+    outs: Vec<Out>,
+    ins: Vec<In>,
+    /// identifiant de l'envoi → 0 à 100
+    pct: HashMap<String, u8>,
+    /// messages à remettre coûte que coûte
+    queue: Vec<Queued>,
+    queued: u64,
+    /// début des identifiants d'envoi de ce PC : un autre PC du compte ne répond pas à sa place
+    tag: String,
+    /// ami → dernière fois qu'on lui a fait signe
+    used: BTreeMap<String, i64>,
+    /// fichiers déposés sur « Amis… », en attente d'un destinataire
+    parcel: Vec<PathBuf>,
+    /// ami dont la photo manque → quand elle lui a été demandée
+    looked: BTreeMap<String, i64>,
+    /// photos décodées, avec l'état de la liste dont elles viennent
+    faces: RefCell<(u64, HashMap<(String, bool), Option<Image>>)>,
+}
+
+struct Queued {
+    n: u64,
+    to: String,
+    text: String,
+    t: i64,
+    next: f64,
+}
+
+/// Ligne d'un envoi sous le nom d'un ami.
+#[derive(Clone)]
+struct Moving {
+    /// message (proposition reçue) ou envoi
+    id: String,
+    name: String,
+    /// proposition à laquelle répondre
+    offer: bool,
+    icon: &'static str,
+    /// `None` : en attente
+    pct: Option<u8>,
+}
+
+impl Moving {
+    fn h(&self) -> f32 {
+        if self.offer { OFFER } else { MOVING }
+    }
+}
+
+fn offer_in(m: &Letter) -> Option<&Bundle> {
+    if let Msg::Offer(b) = &m.msg { Some(b) } else { None }
+}
+
+/// Couleurs de quelqu'un, toujours les mêmes.
+pub(super) fn tint(pseudo: &str) -> (Color, Color) {
+    let n = pseudo.bytes().fold(7usize, |h, b| h.wrapping_mul(31).wrapping_add(b as usize)) % FACES.len();
+    (Color::hex(FACES[n].0), Color::hex(FACES[n].1))
 }
 
 fn at(pseudo: &str) -> String {
@@ -98,13 +178,37 @@ impl Ui {
         let book = |k: &str| self.m.load_key(k).and_then(|v| v.as_object().cloned()).unwrap_or_default();
         let pins = book("friendKeys").into_iter().filter_map(|(k, v)| Some((k, v.as_str()?.to_string()))).collect();
         let missed = book("friendMissed").into_iter().filter_map(|(k, v)| Some((k, v.as_i64()?))).collect();
-        self.friends = Friends { keys: Some(keys), pins, missed, ..Default::default() };
+        let used = book("friendUse").into_iter().filter_map(|(k, v)| Some((k, v.as_i64()?))).collect();
+        let looked = book("friendLooked").into_iter().filter_map(|(k, v)| Some((k, v.as_i64()?))).collect();
+        let list = |k: &str| self.m.load_key(k).and_then(|v| v.as_array().cloned()).unwrap_or_default();
+        let outs: Vec<Out> = list("friendOuts").iter().filter_map(Out::read).collect();
+        let ins: Vec<In> = list("friendIns").iter().filter_map(In::read).collect();
+        let queue: Vec<Queued> = (list("friendQueue").iter().enumerate())
+            .filter_map(|(n, v)| Some(Queued { n: n as u64, to: v["to"].as_str()?.into(), text: v["m"].as_str()?.into(), t: v["t"].as_i64()?, next: 0.0 }))
+            .collect();
+        let tag = self.m.load_key("friendPc").and_then(|v| v.as_str().map(String::from)).filter(|t| t.len() == 8);
+        let tag = tag.unwrap_or_else(|| {
+            let t: String = crate::sync::random::<4>().iter().map(|b| format!("{b:02x}")).collect();
+            self.m.save_key("friendPc", &json!(t));
+            t
+        });
+        // Ce que l'arrêt du dock a interrompu reprend.
+        self.cmds.extend(outs.iter().filter(|o| o.on).map(|o| Cmd::Pass(pass::Do::Send(o.clone()))));
+        self.cmds.extend(ins.iter().map(|i| Cmd::Pass(pass::Do::Get(i.clone()))));
+        let queued = queue.len() as u64;
+        self.friends = Friends { keys: Some(keys), pins, missed, used, outs, ins, queue, queued, tag, looked, ..Default::default() };
     }
     pub fn friends_stop(&mut self) {
-        self.friends = Friends::default();
-        for k in ["friendKeys", "friendMissed"] {
+        let f = std::mem::take(&mut self.friends);
+        let ids = f.outs.into_iter().map(|o| o.bundle.id).chain(f.ins.into_iter().map(|i| i.bundle.id));
+        self.cmds.extend(ids.map(|id| Cmd::Pass(pass::Do::Stop(id))));
+        for k in ["friendKeys", "friendMissed", "friendUse", "friendLooked"] {
             self.m.save_key(k, &json!({}));
         }
+        for k in ["friendOuts", "friendIns", "friendQueue"] {
+            self.m.save_key(k, &json!([]));
+        }
+        self.m.drop_faces();
         self.cmds.push(Cmd::Mini);
     }
 
@@ -116,9 +220,11 @@ impl Ui {
         let before = f.pins.len();
         let c = Circle::read(v, keys, &mut f.pins);
         f.done.retain(|id| c.mail.iter().any(|m| m.id == *id));
-        f.hushed.retain(|id| c.requests.iter().any(|p| p.uid == *id));
+        f.hushed.retain(|id| c.requests.iter().any(|p| p.uid == *id) || c.mail.iter().any(|m| m.id == *id));
         f.seen.retain(|id, _| c.mail.iter().any(|m| m.id == *id) || c.requests.iter().any(|p| p.uid == *id));
         let news: Vec<(String, String)> = c.requests.iter().map(|p| (p.uid.clone(), at(&p.pseudo))).collect();
+        // Plus amis : sa photo s'en va. Rajouté plus tard, il l'enverra de nouveau.
+        let gone: Vec<String> = f.circle.iter().flat_map(|old| &old.friends).filter(|p| c.friend(&p.uid).is_none()).map(|p| p.uid.clone()).collect();
         f.circle = Some(c);
         if f.pins.len() != before {
             self.m.save_key("friendKeys", &json!(self.friends.pins));
@@ -126,7 +232,14 @@ impl Ui {
         for (uid, who) in news {
             self.announce(&uid, format!("{who} veut être ton ami"));
         }
+        for uid in gone {
+            self.m.set_face(&uid, None);
+            self.friends.looked.remove(&uid);
+        }
         self.read_mail();
+        self.look();
+        self.drop_lost();
+        self.send_queue();
         self.cmds.push(Cmd::Mini);
         self.next = now;
     }
@@ -136,10 +249,30 @@ impl Ui {
         let wall = crate::clock::now_ms();
         let Some(c) = &self.friends.circle else { return };
         let todo: Vec<(String, String, String, i64, Msg)> = (c.mail.iter().filter(|m| !self.friends.done.contains(&m.id)))
-            .filter_map(|m| Some((m.id.clone(), m.from.clone(), at(&c.friend(&m.from)?.pseudo), m.t, m.msg)))
+            .filter_map(|m| Some((m.id.clone(), m.from.clone(), at(&c.friend(&m.from)?.pseudo), m.t, m.msg.clone())))
             .collect();
         for (i, (id, from, who, t, msg)) in todo.iter().enumerate() {
             match msg {
+                // Déjà accepté : seul l'effacement a manqué.
+                Msg::Offer(b) if self.friends.ins.iter().any(|x| x.bundle.id == b.id) => self.erase(id),
+                Msg::Offer(b) => self.announce(id, format!("{who} veut t'envoyer {}", b.label())),
+                Msg::Take(b) | Msg::Refuse(b) | Msg::Stop(b) | Msg::Got(b) => {
+                    let offer = todo.iter().find(|l| l.1 == *from && matches!(&l.4, Msg::Offer(o) if o.id == *b)).map(|l| l.0.clone());
+                    self.pass_said(id, from, who, msg, b, offer);
+                }
+                // Rangée dans le compte : ses autres PC l'auront par la synchro.
+                Msg::Photo(d) => {
+                    self.erase(id);
+                    if !todo[i + 1..].iter().any(|l| l.1 == *from && matches!(l.4, Msg::Photo(_))) {
+                        self.m.set_face(from, (!d.is_empty()).then_some(d));
+                    }
+                }
+                Msg::Look => {
+                    self.erase(id);
+                    if self.m.face(ME).is_some() {
+                        self.send_photo(&[from.clone()]);
+                    }
+                }
                 Msg::Answer(a) => {
                     self.erase(id);
                     if wall - t < STALE {
@@ -152,7 +285,7 @@ impl Ui {
                     if todo[i + 1..].iter().any(|l| l.1 == *from && l.4 == Msg::Knock) {
                         self.erase(id);
                     } else {
-                        self.announce(id, format!("Toc toc ! C'est {who}"));
+                        self.announce_with(id, format!("Toc toc ! C'est {who}"), Cmd::Knock);
                     }
                 }
                 Msg::Knock => {
@@ -171,11 +304,14 @@ impl Ui {
 
     /// Demande ou toc toc : un son et la pastille la première fois ; dock ouvert, un message.
     fn announce(&mut self, id: &str, text: String) {
+        self.announce_with(id, text, Cmd::Chime);
+    }
+    fn announce_with(&mut self, id: &str, text: String, sound: Cmd) {
         if self.friends.seen.contains_key(id) {
             return;
         }
         self.friends.seen.insert(id.into(), self.now);
-        self.cmds.push(Cmd::Chime);
+        self.cmds.push(sound);
         if self.state.open() {
             self.say(&text);
         } else {
@@ -204,14 +340,314 @@ impl Ui {
     }
     /// Envoie un message chiffré à un ami. Faux : sa clé a changé, ou il n'est plus là.
     fn write_to(&mut self, uid: &str, msg: Msg, want: Want) -> bool {
+        self.write_text(uid, &msg.json(), want)
+    }
+    fn write_text(&mut self, uid: &str, text: &str, want: Want) -> bool {
         let f = &self.friends;
         let blob = (|| {
             let him = f.circle.as_ref()?.friend(uid).filter(|p| !p.odd)?;
-            f.keys.as_ref()?.seal(&read_key(&him.key)?, msg.json().as_bytes())
+            f.keys.as_ref()?.seal(&read_key(&him.key)?, text.as_bytes())
         })();
         let Some(blob) = blob else { return false };
         self.social("POST", format!("/v1/mail/{uid}"), json!({"blob": blob}), want);
         true
+    }
+
+    // -------------------------------------------------------------- photos
+
+    /// Photo choisie : rangée dans le compte, puis envoyée aux amis.
+    pub fn friend_photo(&mut self, r: Result<String, String>, now: f64) {
+        self.now = now;
+        self.next = now;
+        match r {
+            Ok(p) => self.set_photo(Some(&p)),
+            Err(e) => self.say(&e),
+        }
+    }
+    fn set_photo(&mut self, p: Option<&str>) {
+        if self.friends.circle.is_none() || self.m.face(ME) == p {
+            return;
+        }
+        self.m.set_face(ME, p);
+        self.say(if p.is_some() { "Photo changée" } else { "Photo enlevée" });
+        let all: Vec<String> = self.friends.circle.iter().flat_map(|c| &c.friends).map(|p| p.uid.clone()).collect();
+        self.send_photo(&all);
+    }
+    /// Envoie sa photo (ou son absence) à ces amis, cinq par seconde.
+    fn send_photo(&mut self, to: &[String]) {
+        let text = Msg::Photo(self.m.face(ME).unwrap_or("").into()).json();
+        let (wall, now) = (crate::clock::now_ms(), self.now);
+        let f = &mut self.friends;
+        // Une photo pas encore partie est remplacée.
+        f.queue.retain(|q| !(to.contains(&q.to) && q.text.starts_with(r#"{"k":"photo""#)));
+        for (i, uid) in to.iter().enumerate() {
+            f.queued += 1;
+            f.queue.push(Queued { n: f.queued, to: uid.clone(), text: text.clone(), t: wall, next: now + (i / 5) as f64 * 1000.0 });
+        }
+        self.save_queue();
+        self.send_queue();
+    }
+    /// Demande leur photo aux amis dont on n'en a pas : nouvel ami, message perdu, ou pas de photo.
+    fn look(&mut self) {
+        let wall = crate::clock::now_ms();
+        let f = &self.friends;
+        let due = |p: &&Person| !p.odd && self.m.face(&p.uid).is_none() && f.looked.get(&p.uid).is_none_or(|t| wall - t > LOOK);
+        let l: Vec<String> = f.circle.iter().flat_map(|c| &c.friends).filter(due).map(|p| p.uid.clone()).collect();
+        if l.is_empty() {
+            return;
+        }
+        for uid in l {
+            self.friends.looked.insert(uid.clone(), wall);
+            self.post(&uid, Msg::Look);
+        }
+        self.m.save_key("friendLooked", &json!(self.friends.looked));
+    }
+
+    // -------------------------------------------------------------- fichiers
+
+    fn save_outs(&self) {
+        self.m.save_key("friendOuts", &self.friends.outs.iter().map(Out::json).collect());
+    }
+    fn save_ins(&self) {
+        self.m.save_key("friendIns", &self.friends.ins.iter().map(In::json).collect());
+    }
+    fn save_queue(&self) {
+        let l = self.friends.queue.iter().map(|q| json!({"to": q.to, "m": q.text, "t": q.t})).collect();
+        self.m.save_key("friendQueue", &l);
+    }
+    /// Fait signe à cet ami : il passe en tête des cartes de dépôt.
+    fn use_friend(&mut self, uid: &str) {
+        self.friends.used.insert(uid.into(), crate::clock::now_ms());
+        self.m.save_key("friendUse", &json!(self.friends.used));
+    }
+
+    /// Message qui doit arriver, même après une coupure ou un redémarrage.
+    fn post(&mut self, to: &str, msg: Msg) {
+        let f = &mut self.friends;
+        f.queued += 1;
+        f.queue.push(Queued { n: f.queued, to: to.into(), text: msg.json(), t: crate::clock::now_ms(), next: 0.0 });
+        self.save_queue();
+        self.send_queue();
+    }
+    fn send_queue(&mut self) {
+        if self.friends.circle.is_none() {
+            return;
+        }
+        let (now, n) = (self.now, self.friends.queue.len());
+        let old = crate::clock::now_ms() - KEEP;
+        let mut queue = std::mem::take(&mut self.friends.queue);
+        queue.retain_mut(|q| {
+            if q.t < old {
+                return false;
+            }
+            if q.next > now {
+                return true;
+            }
+            q.next = now + RETRY;
+            self.write_text(&q.to, &q.text, Want::Out(q.n)) // faux : plus un ami, ou clé changée
+        });
+        self.friends.queue = queue;
+        if self.friends.queue.len() != n {
+            self.save_queue();
+        }
+    }
+
+    /// Propose des fichiers à un ami.
+    fn offer_files(&mut self, uid: &str, paths: &[PathBuf]) {
+        let who = self.friends.circle.as_ref().and_then(|c| c.friend(uid)).map(|p| at(&p.pseudo));
+        let Some(who) = who else { return };
+        let o = match Out::new(&self.friends.tag, uid, paths) {
+            Ok(o) => o,
+            Err(e) => return self.say(&e),
+        };
+        if !self.write_to(uid, Msg::Offer(o.bundle.clone()), Want::Offer(o.bundle.id.clone())) {
+            return self.say("Sa clé a changé : retire cet ami, puis rajoute-le");
+        }
+        self.say(&format!("Proposé à {who} : {}", super::shelf::short(&o.bundle.label())));
+        self.use_friend(uid);
+        self.friends.outs.push(o);
+        self.save_outs();
+    }
+
+    /// Fichiers déposés sur la carte d'un ami, ou sur « Amis… » (`None`) : on choisit alors dans la page Compte.
+    pub fn friend_drop(&mut self, card: Option<u8>, paths: Vec<PathBuf>, now: f64) {
+        self.now = now;
+        match card {
+            Some(i) => {
+                let uid = self.shelf_pick(i).map(|p| p.0);
+                self.open_tab(Tab::Today);
+                if let Some(uid) = uid {
+                    self.offer_files(&uid, &paths);
+                }
+            }
+            None => {
+                self.friends.parcel = paths;
+                self.friend_do(FriendDo::Page);
+            }
+        }
+        self.next = now;
+    }
+
+    /// Amis à qui on peut envoyer un fichier : `uid` et pseudo, du plus récent contact au plus ancien.
+    pub(super) fn friend_picks(&self) -> Vec<(String, String)> {
+        let f = &self.friends;
+        let mut l: Vec<&Person> = f.circle.iter().flat_map(|c| &c.friends).filter(|p| !p.odd).collect();
+        l.sort_by_key(|p| std::cmp::Reverse(f.used.get(&p.uid).copied().unwrap_or(0)));
+        l.into_iter().map(|p| (p.uid.clone(), p.pseudo.clone())).collect()
+    }
+
+    /// L'ami a répondu à une proposition, annulé ou tout reçu. `b` : l'envoi ; `offer` : sa proposition, si elle attend encore.
+    fn pass_said(&mut self, id: &str, from: &str, who: &str, msg: &Msg, b: &str, offer: Option<String>) {
+        let f = &mut self.friends;
+        if let Some(i) = f.outs.iter().position(|o| o.bundle.id == b && o.to == from) {
+            let name = super::shelf::short(&f.outs[i].bundle.label());
+            if matches!(msg, Msg::Take(_)) {
+                f.outs[i].on = true;
+                let o = f.outs[i].clone();
+                self.cmds.push(Cmd::Pass(pass::Do::Send(o)));
+            } else {
+                f.outs.remove(i);
+                self.cmds.push(Cmd::Pass(pass::Do::Stop(b.into())));
+                self.tell(match msg {
+                    Msg::Got(_) => format!("{who} a reçu {name}"),
+                    Msg::Refuse(_) => format!("{who} a refusé {name}"),
+                    _ => format!("{who} a annulé : {name}"),
+                });
+            }
+            self.save_outs();
+            return self.erase(id);
+        }
+        if let (Msg::Stop(_), Some(i)) = (msg, f.ins.iter().position(|x| x.bundle.id == b && x.from == from)) {
+            let name = super::shelf::short(&f.ins.remove(i).bundle.label());
+            self.save_ins();
+            self.cmds.push(Cmd::Pass(pass::Do::Stop(b.into())));
+            self.tell(format!("{who} a annulé l'envoi de {name}"));
+            return self.erase(id);
+        }
+        // Annulé avant toute réponse : la proposition disparaît avec. Sinon, le message est pour un autre PC du compte,
+        // sauf s'il répond à un envoi d'ici déjà oublié.
+        if let (Msg::Stop(_), Some(offer)) = (msg, offer) {
+            self.erase(&offer);
+            self.erase(id);
+        } else if b.starts_with(&f.tag) {
+            self.erase(id);
+        }
+    }
+
+    /// Nouvelles d'un envoi. Renvoie les fichiers reçus.
+    pub fn friends_pass(&mut self, id: &str, n: pass::News, now: f64) -> Vec<PathBuf> {
+        self.now = now;
+        self.next = now;
+        if let pass::News::Pct(p) = n {
+            self.friends.pct.insert(id.into(), p);
+            return Vec::new();
+        }
+        let Some((uid, label, _)) = self.forget_pass(id) else { return Vec::new() };
+        let who = self.friends.circle.as_ref().and_then(|c| c.friend(&uid)).map_or("un ami".into(), |p| at(&p.pseudo));
+        match n {
+            pass::News::Done(paths) => {
+                self.post(&uid, Msg::Got(id.into()));
+                let text = format!("Reçu de {who} : {}", super::shelf::short(&label));
+                if self.state.open() {
+                    self.say(&text);
+                } else {
+                    self.notice(text, "inbox", if crate::shelf::ON { Tab::Shelf } else { Tab::Today }, None);
+                }
+                paths
+            }
+            pass::News::Failed(e) => {
+                self.post(&uid, Msg::Stop(id.into()));
+                self.tell(sentence(&e));
+                Vec::new()
+            }
+            pass::News::Pct(_) => Vec::new(),
+        }
+    }
+
+    /// Oublie un envoi : ami, nom, et s'il avait commencé.
+    fn forget_pass(&mut self, id: &str) -> Option<(String, String, bool)> {
+        let f = &mut self.friends;
+        f.pct.remove(id);
+        let r = if let Some(i) = f.outs.iter().position(|o| o.bundle.id == id) {
+            let o = f.outs.remove(i);
+            self.save_outs();
+            (o.to, o.bundle.label(), o.on)
+        } else {
+            let i = f.ins.iter().position(|x| x.bundle.id == id)?;
+            let x = f.ins.remove(i);
+            self.save_ins();
+            (x.from, x.bundle.label(), true)
+        };
+        self.cmds.push(Cmd::Pass(pass::Do::Stop(id.into())));
+        Some(r)
+    }
+
+    /// Envois sans suite possible : ami perdu, ou trop vieux.
+    fn drop_lost(&mut self) {
+        let f = &self.friends;
+        let Some(c) = &f.circle else { return };
+        let old = crate::clock::now_ms() - KEEP;
+        let lost = |uid: &str, t: i64| t < old || c.friend(uid).is_none_or(|p| p.odd);
+        let mut ids: Vec<String> = f.outs.iter().filter(|o| lost(&o.to, o.t)).map(|o| o.bundle.id.clone()).collect();
+        ids.extend(f.ins.iter().filter(|x| lost(&x.from, x.t)).map(|x| x.bundle.id.clone()));
+        for id in ids {
+            self.forget_pass(&id);
+        }
+    }
+
+    /// Propositions reçues, sans réponse.
+    fn offers(&self) -> Vec<(&Letter, &Bundle)> {
+        let f = &self.friends;
+        let waiting = |m: &&Letter| f.seen.contains_key(&m.id) && !f.done.contains(&m.id);
+        f.circle.iter().flat_map(|c| &c.mail).filter(waiting).filter_map(|m| offer_in(m).map(|b| (m, b))).collect()
+    }
+
+    /// Ce qui passe entre cet ami et ici.
+    fn moving(&self, uid: &str) -> Vec<Moving> {
+        let f = &self.friends;
+        let size = |b: &Bundle| format!("{} · {}", super::shelf::short(&b.label()), crate::shelf::size(b.size() as i64));
+        let offers = self.offers().into_iter().filter(|o| o.0.from == uid);
+        let mut l: Vec<Moving> = offers.map(|(m, b)| Moving { id: m.id.clone(), name: size(b), offer: true, icon: "file", pct: None }).collect();
+        let line = |b: &Bundle, icon, on: bool| {
+            let pct = f.pct.get(&b.id).copied().filter(|_| on);
+            Moving { id: b.id.clone(), name: super::shelf::short(&b.label()), offer: false, icon, pct }
+        };
+        l.extend(f.ins.iter().filter(|x| x.from == uid).map(|x| line(&x.bundle, "download", true)));
+        l.extend(f.outs.iter().filter(|o| o.to == uid).map(|o| line(&o.bundle, "upload", o.on)));
+        l
+    }
+
+    /// Dessine ces lignes ; renvoie le bas.
+    fn moving_rows(&mut self, cv: &mut Canvas, l: &[Moving], x: f32, mut y: f32, w: f32) -> f32 {
+        for m in l {
+            let ink = self.lead_color();
+            cv.icon(m.icon, &Rect::new(x + 1.0, y + 4.0, 14.0, 14.0), ink, 2.0, false);
+            let state = match m.pct {
+                _ if m.offer => String::new(),
+                Some(p) => format!("{p} %"),
+                None => "en attente".into(),
+            };
+            let sw = if state.is_empty() { 0.0 } else { cv.width(&state, &SMALL) + 8.0 };
+            let side = if m.offer { 0.0 } else { 30.0 };
+            cv.text(&m.name, &SMALL, x + 22.0, y + 3.0, w - 22.0 - sw - side, self.t.fg);
+            if !m.offer {
+                cv.text(&state, &SMALL, x + w - side - sw + 8.0, y + 3.0, sw, self.t.fg2);
+                self.icon_button(cv, Act::Friend(FriendDo::Cancel(m.id.clone())), &Rect::new(x + w - 26.0, y - 2.0, 26.0, 26.0), "x", 0.0);
+                let bar = Rect::new(x + 22.0, y + 22.0, w - 22.0 - side, 3.0);
+                cv.fill(&bar, 1.5, self.t.field);
+                let done = m.pct.unwrap_or(0) as f32 / 100.0;
+                if done > 0.0 {
+                    cv.fill(&Rect::new(bar.x, bar.y, (bar.w * done).max(3.0), bar.h), 1.5, ink);
+                }
+            } else {
+                let bw = ((w - 6.0) / 2.0).min(150.0);
+                let b = Rect::new(x, y + 22.0, bw, 28.0);
+                self.ghost(cv, Act::Friend(FriendDo::Take(m.id.clone())), "Accepter", &b);
+                self.ghost(cv, Act::Friend(FriendDo::Decline(m.id.clone())), "Refuser", &Rect::new(b.right() + 6.0, b.y, bw, b.h));
+            }
+            y += m.h();
+        }
+        y
     }
 
     /// Chaque seconde : un toc toc sans réponse devient une trace, une demande quitte la pastille.
@@ -220,10 +656,14 @@ impl Ui {
             return;
         }
         self.read_mail();
+        self.drop_lost();
+        self.send_queue();
         let f = &mut self.friends;
         let now = self.now;
         let old = f.circle.iter().flat_map(|c| &c.requests).filter(|p| f.seen.get(&p.uid).is_some_and(|t| now - t > REQUEST));
         f.hushed.extend(old.map(|p| p.uid.clone()));
+        let offer = |m: &&Letter| matches!(m.msg, Msg::Offer(_)) && f.seen.get(&m.id).is_some_and(|t| now - t > REQUEST);
+        f.hushed.extend(f.circle.iter().flat_map(|c| &c.mail).filter(offer).map(|m| m.id.clone()));
         if f.confirm.as_ref().is_some_and(|c| now >= c.1) {
             f.confirm = None;
         }
@@ -235,7 +675,17 @@ impl Ui {
         let f = &mut self.friends;
         match (want, r) {
             (Want::Quiet, Err(e)) => return eprintln!("Toc toc : message non effacé : {e}"),
-            (Want::Quiet | Want::Other | Want::Knock(_), Ok(_)) => {}
+            (Want::Quiet | Want::Other | Want::Knock(_) | Want::Offer(_), Ok(_)) => {}
+            (Want::Out(n), Ok(_)) => {
+                f.queue.retain(|q| q.n != n);
+                self.save_queue();
+            }
+            (Want::Out(_), Err(e)) => return eprintln!("Toc toc : message pas encore remis : {e}"),
+            (Want::Offer(id), Err(e)) => {
+                if let Some((_, label, _)) = self.forget_pass(&id) {
+                    self.tell(format!("{} non proposé : {e}", super::shelf::short(&label)));
+                }
+            }
             (Want::Name, r) => {
                 f.busy = false;
                 f.note = r.as_ref().err().map(|e| (sentence(e), true));
@@ -288,6 +738,8 @@ impl Ui {
                 self.click(Act::Page(settings::first_page("devices")));
                 self.open_tab(Tab::Settings);
             }
+            FriendDo::Photo => self.cmds.push(Cmd::Photo),
+            FriendDo::NoPhoto => self.set_photo(None),
             FriendDo::Rename => {
                 let f = &mut self.friends;
                 (f.renaming, f.note) = (!f.renaming, None);
@@ -356,8 +808,36 @@ impl Ui {
                 if self.friends.missed.remove(&uid).is_some() {
                     self.save_missed();
                 }
+                self.use_friend(&uid);
                 self.friends.knocked.insert(uid, self.now);
             }
+            FriendDo::Take(id) => {
+                let Some((from, bundle)) = self.offers().into_iter().find(|o| o.0.id == id).map(|(l, b)| (l.from.clone(), b.clone())) else { return };
+                // Retenu d'abord : à partir d'ici, un arrêt du dock ne perd plus rien.
+                let i = In { bundle, from: from.clone(), t: crate::clock::now_ms() };
+                self.friends.ins.push(i.clone());
+                self.save_ins();
+                self.post(&from, Msg::Take(i.bundle.id.clone()));
+                self.erase(&id);
+                self.cmds.push(Cmd::Pass(pass::Do::Get(i)));
+            }
+            FriendDo::Decline(id) => {
+                let Some((from, b)) = self.offers().into_iter().find(|o| o.0.id == id).map(|(l, b)| (l.from.clone(), b.id.clone())) else { return };
+                self.post(&from, Msg::Refuse(b));
+                self.erase(&id);
+            }
+            FriendDo::Cancel(id) => {
+                let Some((uid, _, on)) = self.forget_pass(&id) else { return };
+                self.post(&uid, Msg::Stop(id.clone()));
+                if on {
+                    self.social("DELETE", format!("/v1/pass/{id}"), Value::Null, Want::Quiet);
+                }
+            }
+            FriendDo::Give(uid) => {
+                let paths = std::mem::take(&mut self.friends.parcel);
+                self.offer_files(&uid, &paths);
+            }
+            FriendDo::GiveUp => self.friends.parcel.clear(),
             FriendDo::Reply(id, a) => {
                 let from = self.knocks().into_iter().find(|l| l.id == id).map(|l| l.from.clone());
                 let Some(from) = from else { return };
@@ -389,39 +869,53 @@ impl Ui {
         f.circle.iter().flat_map(|c| &c.requests).filter(|p| f.seen.contains_key(&p.uid) && !f.hushed.contains(&p.uid)).collect()
     }
 
-    /// La pastille montre un ami qui toque ou une demande.
+    /// Propositions de fichiers encore dans la pastille.
+    fn givers(&self) -> Vec<(&Letter, &Bundle)> {
+        self.offers().into_iter().filter(|o| !self.friends.hushed.contains(&o.0.id)).collect()
+    }
+
+    /// La pastille montre un ami qui toque, des fichiers proposés ou une demande.
     pub(super) fn friend_shown(&self) -> bool {
-        self.notice.is_none() && !self.writing() && (!self.knocks().is_empty() || !self.callers().is_empty())
+        self.notice.is_none() && !self.writing() && (!self.knocks().is_empty() || !self.givers().is_empty() || !self.callers().is_empty())
     }
     /// Il vient d'arriver : la pastille se montre même devant une appli en plein écran.
     pub(super) fn friend_new(&self) -> bool {
-        let ids = self.knocks().into_iter().map(|l| &l.id).chain(self.callers().into_iter().map(|p| &p.uid));
+        let ids = self.knocks().into_iter().chain(self.givers().into_iter().map(|g| g.0)).map(|l| &l.id).chain(self.callers().into_iter().map(|p| &p.uid));
         self.friend_shown() && ids.filter_map(|id| self.friends.seen.get(id)).any(|t| self.now - t < NEW)
     }
 
     pub(super) fn friend_ask(&self) -> Option<Ask> {
-        let (knocks, callers) = (self.knocks(), self.callers());
-        let more = match knocks.len() + callers.len() {
+        let (knocks, givers, callers) = (self.knocks(), self.givers(), self.callers());
+        let more = match knocks.len() + givers.len() + callers.len() {
             0 | 1 => String::new(),
             2 => " · + 1 autre".into(),
             n => format!(" · + {} autres", n - 1),
         };
-        let ask = |id: &str, icon, title, detail: &str, buttons| {
-            Some(Ask { key: key("alarm-in", id), icon, title, detail: format!("{detail}{more}"), red: false, buttons, left: None, level: None })
+        let ask = |id: &str, icon, (uid, pseudo): (&str, &str), detail: &str, buttons| {
+            let (face, title) = (Some((uid.to_string(), pseudo.to_string())), at(pseudo));
+            Some(Ask { key: key("alarm-in", id), icon, face, title, detail: format!("{detail}{more}"), red: false, buttons, left: None, level: None })
         };
         if let Some(l) = knocks.first() {
-            let who = at(&self.friends.circle.as_ref()?.friend(&l.from)?.pseudo);
+            let who = (l.from.as_str(), self.friends.circle.as_ref()?.friend(&l.from)?.pseudo.as_str());
             let buttons = Answer::ALL.map(|a| (a.label(), Act::Friend(FriendDo::Reply(l.id.clone(), a)))).to_vec();
             return ask(&l.id, "users", who, "Toc toc !", buttons);
         }
+        if let Some((l, b)) = givers.first() {
+            let who = (l.from.as_str(), self.friends.circle.as_ref()?.friend(&l.from)?.pseudo.as_str());
+            let buttons = vec![("Accepter", Act::Friend(FriendDo::Take(l.id.clone()))), ("Refuser", Act::Friend(FriendDo::Decline(l.id.clone())))];
+            let detail = format!("{} · {}", super::shelf::short(&b.label()), crate::shelf::size(b.size() as i64));
+            return ask(&l.id, "download", who, &detail, buttons);
+        }
         let p = callers.first()?;
         let buttons = vec![("Accepter", FriendDo::Accept(p.uid.clone())), ("Refuser", FriendDo::Refuse(p.uid.clone()))];
-        ask(&p.uid, "user", at(&p.pseudo), "Veut être ton ami", buttons.into_iter().map(|(t, d)| (t, Act::Friend(d))).collect())
+        ask(&p.uid, "user", (&p.uid, &p.pseudo), "Veut être ton ami", buttons.into_iter().map(|(t, d)| (t, Act::Friend(d))).collect())
     }
 
     /// Clic à côté des boutons : le dock s'ouvre là où l'on peut répondre plus tard.
     pub(super) fn friend_click(&mut self) {
-        if !self.knocks().is_empty() {
+        let files: Vec<String> = self.givers().iter().map(|g| g.0.id.clone()).collect();
+        if !self.knocks().is_empty() || !files.is_empty() {
+            self.friends.hushed.extend(files);
             return self.open_tab(Tab::Today);
         }
         let ids: Vec<String> = self.callers().iter().map(|p| p.uid.clone()).collect();
@@ -431,13 +925,25 @@ impl Ui {
 
     // -------------------------------------------------------------- dessin
 
-    /// Rond de couleur avec l'initiale.
-    fn face(&self, cv: &mut Canvas, p: &str, r: &Rect) {
-        let n = p.bytes().fold(7usize, |h, b| h.wrapping_mul(31).wrapping_add(b as usize)) % FACES.len();
-        let (a, b) = FACES[n];
-        cv.fill(r, r.w / 2.0, linear(*r, 135.0, Color::hex(a), Color::hex(b)));
+    /// Sa photo dans un rond ; à défaut, un rond de couleur avec l'initiale. `id` : `uid` de l'ami, ou `me`.
+    pub(super) fn face(&self, cv: &mut Canvas, id: &str, p: &str, r: &Rect) {
+        if let Some(i) = self.photo(id, r.w > 36.0) {
+            return cv.fill(r, r.w / 2.0, Paint::Image(i, *r, 1.0));
+        }
+        let (a, b) = tint(p);
+        cv.fill(r, r.w / 2.0, linear(*r, 135.0, a, b));
         let size = r.w * 0.46;
         cv.text_in(&p.chars().next().unwrap_or('?').to_uppercase().to_string(), &display(size, 700, size), r, Color::WHITE);
+    }
+
+    /// Photo décodée une fois, à la taille de son usage (nette jusqu'à 200 %).
+    fn photo(&self, id: &str, big: bool) -> Option<Image> {
+        let d = self.m.face(id)?;
+        let mut c = self.friends.faces.borrow_mut();
+        if c.0 != self.m.faces_rev {
+            *c = (self.m.faces_rev, HashMap::new());
+        }
+        c.1.entry((id.into(), big)).or_insert_with(|| crate::photo::image(d, if big { 128 } else { 68 })).clone()
     }
 
     /// Ce qu'il y a à dire d'un ami, et si c'est important.
@@ -448,6 +954,9 @@ impl Ui {
         }
         if self.knocks().iter().any(|l| l.from == p.uid) {
             return ("Toque chez toi".into(), true);
+        }
+        if self.offers().iter().any(|o| o.0.from == p.uid) {
+            return ("Veut t'envoyer :".into(), true);
         }
         let fresh = |t: i64, max: i64| self.wall - t < max;
         if let Some((a, t)) = f.told.get(&p.uid).filter(|x| fresh(x.1, FRESH)) {
@@ -470,11 +979,11 @@ impl Ui {
     /// Carte Amis d'Aujourd'hui ; `None` sans ami. Renvoie sa hauteur.
     pub(super) fn friends_card(&mut self, cv: &mut Canvas, x: f32, y: f32, w: f32) -> Option<f32> {
         let c = self.friends.circle.as_ref()?;
-        let mut rows: Vec<(Person, String, bool, Option<String>)> = (c.friends.iter())
+        let mut rows: Vec<(Person, String, bool, Option<String>, Vec<Moving>)> = (c.friends.iter())
             .map(|p| {
                 let (say, lit) = self.about(p);
                 let knock = self.knocks().iter().find(|l| l.from == p.uid).map(|l| l.id.clone());
-                (p.clone(), say, lit, knock)
+                (p.clone(), say, lit, knock, self.moving(&p.uid))
             })
             .collect();
         let asked = c.requests.len();
@@ -482,10 +991,10 @@ impl Ui {
             return None;
         }
         // Ceux qui toquent, puis ceux dont il y a quelque chose à dire, puis les autres.
-        rows.sort_by_key(|r| (r.3.is_none(), !r.2, r.1.is_empty()));
+        rows.sort_by_key(|r| (r.3.is_none(), r.4.is_empty(), !r.2, r.1.is_empty()));
         let extra = rows.len().saturating_sub(MAX_ROWS);
         rows.truncate(MAX_ROWS);
-        let body: f32 = rows.iter().map(|r| CARD_ROW + if r.3.is_some() { REPLY } else { 0.0 }).sum();
+        let body: f32 = rows.iter().map(|r| CARD_ROW + if r.3.is_some() { REPLY } else { 0.0 } + r.4.iter().map(Moving::h).sum::<f32>()).sum();
         let line = if extra > 0 || asked > 0 { 24.0 } else { 0.0 };
         let h = 41.0 + body + line + 13.0;
         let r = Rect::new(x, y, w, h);
@@ -498,9 +1007,9 @@ impl Ui {
         self.button(cv, open.clone(), &Rect::new(x + 13.0, y + 11.0, tw + 30.0, 24.0));
         let (ix, iw) = (x + 13.0, w - 26.0);
         let mut top = y + 41.0;
-        for (p, say, lit, knock) in rows {
+        for (p, say, lit, knock, moving) in rows {
             let cy = top + CARD_ROW / 2.0;
-            self.face(cv, &p.pseudo, &Rect::new(ix, cy - 14.0, 28.0, 28.0));
+            self.face(cv, &p.uid, &p.pseudo, &Rect::new(ix, cy - 14.0, 28.0, 28.0));
             let mut right = ix + iw;
             if knock.is_none() && !p.odd {
                 let b = Rect::new(right - 30.0, cy - 15.0, 30.0, 30.0);
@@ -525,6 +1034,7 @@ impl Ui {
                 }
                 top += REPLY;
             }
+            top = self.moving_rows(cv, &moving, ix, top, iw);
         }
         if line > 0.0 {
             let t = match (asked, extra) {
@@ -577,14 +1087,26 @@ impl Ui {
             }
             y += 34.0;
         } else if let Some(p) = pseudo.filter(|p| !p.is_empty()) {
-            self.face(cv, &p, &Rect::new(c.x, y, 44.0, 44.0));
+            let me = Rect::new(c.x, y, 44.0, 44.0);
+            self.face(cv, ME, &p, &me);
+            self.button(cv, Act::Friend(FriendDo::Photo), &me);
             let mut right = c.right();
             for (label, d) in [("Modifier", FriendDo::Rename), ("Copier mon code", FriendDo::Code)] {
                 let bw = cv.width(label, &BUTTON) + 24.0;
                 self.ghost(cv, Act::Friend(d), label, &Rect::new(right - bw, y + 7.0, bw, 30.0));
                 right -= bw + 6.0;
             }
-            cv.text(&at(&p), &text(15.0, 650), c.x + 56.0, y + 22.0 - text(15.0, 650).line / 2.0, right - c.x - 62.0, self.t.fg);
+            cv.text(&at(&p), &text(15.0, 650), c.x + 56.0, y + 2.0, right - c.x - 62.0, self.t.fg);
+            let mut x = c.x + 56.0;
+            let has = self.m.face(ME).is_some();
+            let links = [(if has { "Changer la photo" } else { "Ajouter une photo" }, FriendDo::Photo), ("Enlever", FriendDo::NoPhoto)];
+            for (label, d) in links.into_iter().take(1 + has as usize) {
+                let a = Act::Friend(d);
+                let color = self.t.fg.mix(self.hover(&a), self.lead_color());
+                let w = cv.text(label, &SMALL, x, y + 25.0, 160.0, color);
+                self.button(cv, a, &Rect::new(x - 3.0, y + 22.0, w + 6.0, 22.0));
+                x += w + 14.0;
+            }
         }
         if let Some((e, bad)) = err {
             cv.text(&e, &HINT, c.x, y + 7.0, c.w, if bad { RED } else { self.t.fg2 });
@@ -597,13 +1119,19 @@ impl Ui {
     }
 
     fn friends_list(&mut self, cv: &mut Canvas, r: &Rect, note: Option<(String, bool)>) -> f32 {
-        type Line = (Person, String, bool, Vec<(&'static str, FriendDo)>);
+        type Line = (Person, String, bool, Vec<(&'static str, FriendDo)>, Vec<Moving>);
+        let parcel = match &self.friends.parcel[..] {
+            [] => None,
+            [p] => Some(super::shelf::short(&crate::shelf::names(&p.to_string_lossy()).0)),
+            l => Some(format!("{} fichiers", l.len())),
+        };
+        let giving = parcel.is_some();
         let Some(c) = &self.friends.circle else { return 0.0 };
         let mut rows: Vec<Line> = Vec::new();
         for p in &c.requests {
             let u = || p.uid.clone();
             let acts = vec![("Bloquer", FriendDo::Block(u())), ("Refuser", FriendDo::Refuse(u())), ("Accepter", FriendDo::Accept(u()))];
-            rows.push((p.clone(), "Veut être ton ami".into(), true, acts));
+            rows.push((p.clone(), "Veut être ton ami".into(), true, acts, vec![]));
         }
         for p in &c.friends {
             let (say, lit) = self.about(p);
@@ -611,36 +1139,46 @@ impl Ui {
             if !p.odd {
                 acts.push((if self.waits(&p.uid) { "Toqué" } else { "Toquer" }, FriendDo::Knock(p.uid.clone())));
             }
-            rows.push((p.clone(), say, lit, acts));
+            if giving {
+                acts = if p.odd { vec![] } else { vec![("Envoyer", FriendDo::Give(p.uid.clone()))] };
+            }
+            rows.push((p.clone(), say, lit, acts, self.moving(&p.uid)));
         }
         for p in &c.sent {
-            rows.push((p.clone(), "Demande envoyée".into(), false, vec![("Annuler", FriendDo::Remove(p.uid.clone()))]));
+            rows.push((p.clone(), "Demande envoyée".into(), false, vec![("Annuler", FriendDo::Remove(p.uid.clone()))], vec![]));
         }
         for p in &c.blocked {
-            rows.push((p.clone(), "Bloqué".into(), false, vec![("Débloquer", FriendDo::Unblock(p.uid.clone()))]));
+            rows.push((p.clone(), "Bloqué".into(), false, vec![("Débloquer", FriendDo::Unblock(p.uid.clone()))], vec![]));
         }
         let note_h = if note.is_some() { 24.0 } else { 0.0 };
-        let h = 42.4 + 34.0 + note_h + 8.0 + rows.len() as f32 * ROW + 40.0 + FOOT;
+        let moving: f32 = rows.iter().flat_map(|r| &r.4).map(Moving::h).sum();
+        let h = 42.4 + 34.0 + note_h + 8.0 + rows.len() as f32 * ROW + moving + 40.0 + FOOT;
         let c = self.section(cv, Rect::new(r.x, r.y, r.w, h), "Amis");
         let mut y = r.y + 42.4;
         let label = if self.friends.busy { "Un instant…" } else { "Ajouter" };
         let pw = cv.width("Un instant…", &text(13.0, 600)) + 24.0;
-        let b = Rect::new(c.x, y, (c.w - pw - 8.0).min(300.0), 34.0);
-        self.field_box(cv, &b, FRIEND, self.focus == Some(FRIEND));
-        self.input(cv, FRIEND, &Rect::new(b.x + 11.0, b.y + 8.0, b.w - 22.0, b.h - 16.0), &text(12.5, 400));
-        self.primary_text(cv, Act::Friend(FriendDo::Ask), label, &Rect::new(b.right() + 8.0, y, pw, 34.0));
+        if let Some(p) = parcel {
+            let cw = cv.width("Annuler", &BUTTON) + 24.0;
+            cv.text(&format!("À qui envoyer {p} ?"), &NAME, c.x, y + 17.0 - NAME.line / 2.0, c.w - cw - 8.0, self.t.fg);
+            self.ghost(cv, Act::Friend(FriendDo::GiveUp), "Annuler", &Rect::new(c.right() - cw, y + 2.0, cw, 30.0));
+        } else {
+            let b = Rect::new(c.x, y, (c.w - pw - 8.0).min(300.0), 34.0);
+            self.field_box(cv, &b, FRIEND, self.focus == Some(FRIEND));
+            self.input(cv, FRIEND, &Rect::new(b.x + 11.0, b.y + 8.0, b.w - 22.0, b.h - 16.0), &text(12.5, 400));
+            self.primary_text(cv, Act::Friend(FriendDo::Ask), label, &Rect::new(b.right() + 8.0, y, pw, 34.0));
+        }
         y += 34.0;
         if let Some((e, bad)) = note {
             cv.text(&e, &HINT, c.x, y + 7.0, c.w, if bad { RED } else { self.t.fg2 });
         }
         y += note_h + 8.0;
         let confirm = self.friends.confirm.clone();
-        for (i, (p, say, lit, acts)) in rows.into_iter().enumerate() {
+        for (i, (p, say, lit, acts, moving)) in rows.into_iter().enumerate() {
             if i > 0 {
                 cv.rule(c.x, y, c.w, self.t.stroke);
             }
             let cy = y + ROW / 2.0;
-            self.face(cv, &p.pseudo, &Rect::new(c.x, cy - 14.0, 28.0, 28.0));
+            self.face(cv, &p.uid, &p.pseudo, &Rect::new(c.x, cy - 14.0, 28.0, 28.0));
             let mut right = c.right();
             for (label, d) in acts {
                 let sure = confirm.as_ref().is_some_and(|x| x.0 == d && self.now < x.1);
@@ -656,9 +1194,9 @@ impl Ui {
                 cv.text(&p.pseudo, &NAME, bx, cy - 18.0, room, self.t.fg);
                 cv.text(&say, &SMALL, bx, cy + 1.0, room, if lit { self.lead_color() } else { self.t.fg3 });
             }
-            y += ROW;
+            y = self.moving_rows(cv, &moving, c.x, y + ROW, c.w);
         }
-        let hint = "désactivé : tu vois seulement qu'ils sont passés";
+        let hint = "désactivé : tu vois seulement qu'ils sont passés ; leurs fichiers te sont toujours proposés";
         self.switch(cv, "friendKnock", "Laisser mes amis toquer", hint, self.m.settings.friend_knock, &c, y);
         h
     }
@@ -668,6 +1206,12 @@ impl Ui {
 fn sentence(s: &str) -> String {
     let mut c = s.chars();
     c.next().map_or(String::new(), |f| f.to_uppercase().collect::<String>() + c.as_str())
+}
+
+#[cfg(any(test, feature = "shot"))]
+fn demo_files(id: &str, l: &[(&str, u64)]) -> Bundle {
+    let files = l.iter().map(|f| pass::Item { name: f.0.into(), size: f.1 }).collect();
+    Bundle { id: id.repeat(32), key: [5; 32], files }
 }
 
 /// Amis inventés, pour les captures et les tests.
@@ -688,9 +1232,25 @@ impl Ui {
         let friends = json!([who("ca", "camille", 2), who("no", "noe_44", 3), who("in", "ines", 4)]);
         let mut v = json!({"ver": 9, "pseudo": "leo", "friends": friends, "requests": [], "sent": [], "blocked": [], "mail": []});
         match name {
+            "friends-photos" => {
+                self.m.set_face(ME, Some(&crate::photo::demo(300, 300, false)));
+                self.m.set_face("ca", Some(&crate::photo::demo(200, 300, false)));
+                v["mail"] = json!([mail("m1", "ca", 2, Msg::Knock, 2000)]);
+            }
             "friends-new" => v = json!({"ver": 0, "pseudo": null}),
             "friends-ask" => v["requests"] = json!([who("sa", "sacha", 5)]),
             "friends-knock" => v["mail"] = json!([mail("m1", "ca", 2, Msg::Knock, 2000)]),
+            "friends-offer" => v["mail"] = json!([mail("m3", "ca", 2, Msg::Offer(demo_files("a", &[("Photos du lac.zip", 38_400_000)])), 2000)]),
+            "friends-files" => {
+                let out = |id: &str, to: &str, on: bool, f: &[(&str, u64)]| {
+                    let bundle = demo_files(id, f);
+                    let paths = f.iter().map(|f| (PathBuf::from(f.0), 0)).collect();
+                    Out { bundle, to: to.into(), t: wall, on, paths }
+                };
+                self.friends.outs = vec![out("b", "in", true, &[("Exposé final.pptx", 52_000_000)]), out("c", "no", false, &[("a", 1), ("b", 2), ("c", 3)])];
+                self.friends.pct.insert("b".repeat(32), 62);
+                v["mail"] = json!([mail("m3", "ca", 2, Msg::Offer(demo_files("a", &[("Photos du lac.zip", 38_400_000)])), 2000)]);
+            }
             "friends-answer" => v["mail"] = json!([mail("m2", "ca", 2, Msg::Answer(Answer::Soon), 1000)]),
             "friends-page" => {
                 v["requests"] = json!([who("sa", "sacha", 5)]);
@@ -724,6 +1284,9 @@ mod tests {
             let _ = std::fs::remove_dir_all(&dir);
             let mut ui = Ui::new(Model::load(Store::at(dir.clone())));
             ui.m.sync_start(false);
+            // Photos déjà demandées : elles ont leur propre test.
+            let t = crate::clock::now_ms();
+            ui.m.save_key("friendLooked", &json!({"ca": t, "no": t, "in": t}));
             ui.set_state(State::Mini, 1e5);
             Bench { ui, cv: Canvas::new(1.0).unwrap(), s: Surface::new(1000, 1400).unwrap(), now: 1e5, dir }
         }
@@ -772,12 +1335,12 @@ mod tests {
         b.news("friends");
         assert!(!b.ui.wants_mini() && !b.ui.has_notice());
         b.news("friends-knock");
-        assert!(b.ui.cmds.contains(&Cmd::Chime));
+        assert!(b.ui.cmds.contains(&Cmd::Knock) && !b.ui.cmds.contains(&Cmd::Chime));
         assert!(b.ui.wants_mini() && b.ui.pill_has_buttons() && b.ui.has_notice());
         b.asked();
         // Le même état, reçu encore : pas de second son. Plein écran : plus rien après quelques secondes.
         b.news("friends-knock");
-        assert!(!b.ui.cmds.contains(&Cmd::Chime));
+        assert!(!b.ui.cmds.contains(&Cmd::Knock));
         b.now += 10_000.0;
         b.ui.tick(b.now);
         assert!(b.ui.wants_mini() && !b.ui.has_notice());
@@ -857,6 +1420,192 @@ mod tests {
         assert_eq!(b.asked(), ["DELETE /v1/friends/no"]);
     }
 
+    impl Bench {
+        /// Messages en attente d'envoi.
+        fn queued(&self) -> Vec<String> {
+            self.ui.friends.queue.iter().map(|q| serde_json::from_str::<Value>(&q.text).unwrap()["k"].as_str().unwrap().into()).collect()
+        }
+        fn passes(&mut self) -> Vec<pass::Do> {
+            let c = std::mem::take(&mut self.ui.cmds);
+            c.into_iter().filter_map(|c| if let Cmd::Pass(d) = c { Some(d) } else { None }).collect()
+        }
+        /// Camille envoie ces messages.
+        fn mail(&mut self, l: &[(&str, Msg)]) {
+            if self.ui.friends.keys.is_none() {
+                self.ui.friends_start(Keys::of(&[1; 32]));
+            }
+            let mine = read_key(&Keys::of(&[1; 32]).public()).unwrap();
+            let his = Keys::of(&[2; 32]);
+            let t = crate::clock::now_ms();
+            let mail: Vec<Value> = l.iter().map(|(id, m)| json!({"id": id, "from": "ca", "t": t, "blob": his.seal(&mine, m.json().as_bytes())})).collect();
+            let friends = json!([{"uid": "ca", "pseudo": "camille", "key": his.public(), "t": 1}]);
+            self.ui.friends_news(&json!({"ver": 3, "pseudo": "leo", "friends": friends, "mail": mail}), self.now);
+        }
+    }
+
+    #[test]
+    fn photos_du_compte_et_des_amis() {
+        let mut b = Bench::new("photos");
+        b.ui.m.save_key("friendLooked", &json!({}));
+        let (mine, hers) = (crate::photo::demo(200, 200, false), crate::photo::demo(90, 90, true));
+        // Nouvel ami : sa photo est demandée une fois, pas à chaque nouvelle du relais.
+        b.mail(&[]);
+        assert_eq!(b.queued(), ["look"]);
+        b.mail(&[]);
+        b.ui.friends_start(Keys::of(&[1; 32]));
+        b.mail(&[]);
+        assert_eq!(b.queued(), ["look"]);
+        b.ui.friends.queue.clear();
+        b.asked();
+        // Elle arrive : rangée dans le compte, donc transmise à ses autres PC, et le message est effacé.
+        b.ui.m.sync_fresh();
+        b.mail(&[("p1", Msg::Photo(hers.clone()))]);
+        assert_eq!(b.asked(), ["DELETE /v1/mail/p1"]);
+        assert_eq!(b.ui.m.face("ca"), Some(&hers[..]));
+        assert!(matches!(&b.ui.m.sync_fresh()[..], [c] if c.kind == "faces" && c.id == "ca" && c.data.is_some()));
+        assert!(b.ui.photo("ca", false).is_some_and(|i| i.w == i.h && i.w <= 68));
+        // Sans photo ici, rien à répondre ; ensuite, elle part à ceux qui la demandent.
+        b.mail(&[("l1", Msg::Look)]);
+        assert!(b.queued().is_empty());
+        b.ui.friend_photo(Err("Ce fichier n'est pas une image".into()), b.now);
+        assert!(b.ui.m.face(ME).is_none());
+        b.page();
+        assert!(!b.has(&FriendDo::NoPhoto));
+        b.click(FriendDo::Photo);
+        assert!(b.ui.cmds.contains(&Cmd::Photo));
+        b.ui.friend_photo(Ok(mine.clone()), b.now);
+        assert_eq!((b.queued(), b.ui.m.face(ME)), (vec!["photo".to_string()], Some(&mine[..])));
+        // Changée avant d'être partie : une seule est envoyée.
+        b.ui.friend_photo(Ok(hers.clone()), b.now);
+        b.mail(&[("l2", Msg::Look)]);
+        assert_eq!(b.queued(), ["photo"]);
+        // Enlevée ici, puis par l'ami.
+        b.click(FriendDo::NoPhoto);
+        assert!(b.ui.m.face(ME).is_none() && b.ui.friends.queue[0].text.len() < 30);
+        b.mail(&[("p2", Msg::Photo(String::new()))]);
+        assert!(b.ui.m.face("ca").is_none() && b.ui.photo("ca", false).is_none());
+        // Plus ami : sa photo s'en va. Compte quitté : toutes, sans les effacer du compte.
+        b.mail(&[("p3", Msg::Photo(hers.clone()))]);
+        b.ui.friends_news(&json!({"ver": 9, "pseudo": "leo"}), b.now);
+        assert!(b.ui.m.face("ca").is_none());
+        b.mail(&[]);
+        b.ui.friend_photo(Ok(mine), b.now);
+        b.ui.m.sync_stop();
+        b.ui.friends_stop();
+        assert!(b.ui.m.face(ME).is_none() && b.ui.m.sync_fresh().is_empty());
+    }
+
+    #[test]
+    fn fichiers_recus() {
+        let mut b = Bench::new("fichier-recu");
+        b.news("friends-offer");
+        assert!(b.ui.cmds.contains(&Cmd::Chime) && b.ui.has_notice() && b.ui.pill_has_buttons());
+        // Sans réponse, la proposition quitte la pastille et reste dans la carte.
+        b.now += REQUEST + 1000.0;
+        b.ui.tick(b.now);
+        assert!(!b.ui.wants_mini());
+        b.ui.open_tab(Tab::Today);
+        b.ui.set_state(State::Panel, b.now);
+        b.ui.cmds.clear();
+        b.click(FriendDo::Take("m3".into()));
+        let id = "a".repeat(32);
+        assert_eq!(b.queued(), ["take"]);
+        assert_eq!(b.ui.friends.ins.len(), 1);
+        assert!(matches!(&b.passes()[..], [pass::Do::Get(i)] if i.bundle.id == id && i.from == "ca"));
+        b.draw();
+        assert!(b.has(&FriendDo::Cancel(id.clone())) && !b.has(&FriendDo::Take("m3".into())));
+        // Dock relancé : la réception reprend, et la réponse non remise repart.
+        b.ui.friends_start(Keys::of(&[1; 32]));
+        assert!(matches!(&b.passes()[..], [pass::Do::Get(_)]));
+        assert_eq!(b.queued(), ["take"]);
+        b.news("friends");
+        let n = b.ui.friends.queue[0].n;
+        assert_eq!(b.asked(), ["POST /v1/mail/ca"]);
+        b.ui.friends_done(Want::Out(n), Err("coupure".into()), b.now);
+        b.now += RETRY + 1.0;
+        b.ui.tick(b.now);
+        assert_eq!(b.asked(), ["POST /v1/mail/ca"]);
+        b.ui.friends_done(Want::Out(n), Ok(json!({})), b.now);
+        assert!(b.queued().is_empty());
+        // Tout est là : l'ami le sait, et les fichiers sont rendus à l'étagère.
+        b.ui.friends_pass(&id, pass::News::Pct(40), b.now);
+        let got = b.ui.friends_pass(&id, pass::News::Done(vec!["x".into()]), b.now);
+        assert_eq!((got.len(), b.queued()), (1, vec!["got".to_string()]));
+        assert!(b.ui.friends.ins.is_empty() && b.ui.m.load_key("friendIns") == Some(json!([])));
+
+        // Toc toc refusés dans les réglages : aucun son ni pastille pour eux, mais les fichiers sont proposés comme avant.
+        let mut b = Bench::new("fichier-seulement");
+        b.ui.m.set("friendKnock", false);
+        b.news("friends-knock");
+        assert!(!b.ui.cmds.contains(&Cmd::Knock) && !b.ui.friend_shown() && b.ui.friends.missed.contains_key("ca"));
+        b.news("friends-offer");
+        assert!(b.ui.cmds.contains(&Cmd::Chime) && b.ui.friend_shown() && b.ui.pill_has_buttons());
+
+        // Refusé ; puis annulé par lui avant toute réponse : plus rien à l'écran.
+        let mut b = Bench::new("fichier-refus");
+        b.news("friends-offer");
+        b.click(FriendDo::Decline("m3".into()));
+        assert_eq!(b.queued(), ["refuse"]);
+        let mut b = Bench::new("fichier-annule");
+        let offer = ("o1", Msg::Offer(demo_files("d", &[("a.txt", 3)])));
+        b.mail(&[offer.clone()]);
+        assert!(b.ui.wants_mini());
+        b.asked();
+        b.mail(&[offer, ("o2", Msg::Stop("d".repeat(32)))]);
+        assert!(!b.ui.friend_shown());
+        assert_eq!(b.asked(), ["DELETE /v1/mail/o1", "DELETE /v1/mail/o2"]);
+    }
+
+    #[test]
+    fn fichiers_envoyes() {
+        let mut b = Bench::new("fichier-envoye");
+        b.mail(&[]);
+        let path = b.dir.join("devis.pdf");
+        std::fs::write(&path, "abc").unwrap();
+        // Une carte à son nom pendant le glisser ; à côté, rien ne part chez lui.
+        b.ui.open_tab(Tab::Today);
+        b.ui.set_state(State::Panel, b.now);
+        b.ui.set_dropping(true, b.now);
+        b.draw();
+        let zone = |ui: &Ui| (0..1000).step_by(10).flat_map(|x| (0..900).step_by(10).map(move |y| (x as f32, y as f32))).find(|p| ui.drop_to(*p) == DropTo::Friend(0));
+        assert!(zone(&b.ui).is_some());
+        assert!(!matches!(b.ui.drop_to((400.0, 2.0)), DropTo::Friend(_) | DropTo::Friends));
+        b.ui.set_dropping(false, b.now);
+        b.ui.friend_drop(Some(0), vec![path.clone()], b.now);
+        assert_eq!(b.asked(), ["POST /v1/mail/ca"]);
+        let id = b.ui.friends.outs[0].bundle.id.clone();
+        // Rien ne part avant son accord. La réponse d'un autre n'y change rien.
+        b.ui.friends_start(Keys::of(&[1; 32]));
+        assert!(b.passes().is_empty() && b.ui.friends.outs.len() == 1);
+        b.mail(&[("t0", Msg::Take("e".repeat(32)))]);
+        assert!(b.passes().is_empty() && b.asked().is_empty(), "un message pour un autre PC du compte reste en attente");
+        b.mail(&[("t1", Msg::Take(id.clone()))]);
+        assert!(matches!(&b.passes()[..], [pass::Do::Send(o)] if o.bundle.id == id && o.on));
+        b.ui.friends_pass(&id, pass::News::Pct(50), b.now);
+        assert_eq!(b.ui.moving("ca")[0].pct, Some(50));
+        b.mail(&[("t2", Msg::Got(id.clone()))]);
+        assert!(matches!(&b.passes()[..], [pass::Do::Stop(_)]) && b.ui.friends.outs.is_empty());
+        // Annulé ici en cours de route.
+        b.ui.friend_drop(Some(0), vec![path.clone()], b.now);
+        let id = b.ui.friends.outs[0].bundle.id.clone();
+        b.mail(&[("t3", Msg::Take(id.clone()))]);
+        b.asked();
+        b.ui.friend_do(FriendDo::Cancel(id.clone()));
+        assert_eq!((b.queued(), b.ui.friends.outs.len()), (vec!["stop".to_string()], 0));
+        // Refus du relais : la proposition est oubliée.
+        b.ui.friend_drop(Some(0), vec![path.clone()], b.now);
+        let id = b.ui.friends.outs[0].bundle.id.clone();
+        b.ui.friends_done(Want::Offer(id), Err("sa boîte est pleine".into()), b.now);
+        assert!(b.ui.friends.outs.is_empty());
+        // « Amis… » : on choisit dans la page Compte.
+        b.ui.friend_drop(None, vec![path], b.now);
+        b.click(FriendDo::Give("ca".into()));
+        assert!(b.ui.friends.parcel.is_empty() && b.ui.friends.outs.len() == 1);
+        // Il n'est plus ami : l'envoi n'a plus de sens.
+        b.ui.friends_news(&json!({"ver": 4, "pseudo": "leo"}), b.now);
+        assert!(b.ui.friends.outs.is_empty());
+    }
+
     #[test]
     fn pseudo_et_code() {
         let mut b = Bench::new("pseudo");
@@ -905,6 +1654,9 @@ mod tests {
             news: std::sync::mpsc::Receiver<News>,
             relay: Option<Relay>,
             now: f64,
+            passes: pass::Runner,
+            inbox: PathBuf,
+            got: Vec<PathBuf>,
         }
         impl Dock {
             /// Comme la boucle du dock : exécute les demandes, lit les nouvelles, jusqu'à ce que `ok` soit vrai.
@@ -912,8 +1664,11 @@ mod tests {
             fn until(&mut self, what: &str, ok: impl Fn(&Ui) -> bool) {
                 for _ in 0..200 {
                     for c in std::mem::take(&mut self.ui.cmds) {
-                        if let Cmd::Social { method, path, body, want } = c {
-                            relay::social(&self.feed, Account::load(self.ui.m.keys_dir()).unwrap(), method, path, body, want);
+                        let a = Account::load(self.ui.m.keys_dir());
+                        match c {
+                            Cmd::Social { method, path, body, want } => relay::social(&self.feed, a.unwrap(), method, path, body, want),
+                            Cmd::Pass(d) => self.passes.run(&self.feed, a, Some(self.inbox.clone()), d),
+                            _ => {}
                         }
                     }
                     while let Ok(n) = self.news.try_recv() {
@@ -927,6 +1682,12 @@ mod tests {
                                 self.relay = Some(Relay::start(a, 0, self.feed.clone()));
                             }
                             News::Sync(Event::Circle(v)) => self.ui.friends_news(&v, self.now),
+                            News::Sync(Event::Pass(id, n)) => {
+                                if !matches!(n, pass::News::Pct(_)) {
+                                    self.passes.stop(&id);
+                                }
+                                self.got.extend(self.ui.friends_pass(&id, n, self.now));
+                            }
                             News::Sync(Event::Social(w, r)) => self.ui.friends_done(w, r, self.now),
                             _ => {}
                         }
@@ -944,7 +1705,7 @@ mod tests {
         let dock = |name: &str| {
             let (feed, news) = Feed::new(std::sync::Arc::new(|| {}));
             let ui = Ui::new(Model::load(Store::at(root.join(name))));
-            let mut d = Dock { ui, feed, news, relay: None, now: 1e5 };
+            let mut d = Dock { ui, feed, news, relay: None, now: 1e5, passes: Default::default(), inbox: root.join(format!("{name}-recu")), got: vec![] };
             d.ui.set_state(State::Mini, 1e5);
             relay::join(&d.feed, host.clone(), format!("{name}.{run}@exemple.fr"), "mot de passe fictif".into(), true);
             d.until("page sans pseudo", |ui| ui.friends.circle.as_ref().is_some_and(|c| c.pseudo.is_empty()));
@@ -975,5 +1736,59 @@ mod tests {
         bob.until("réponse partie", |ui| ui.friends.circle.as_ref().unwrap().mail.is_empty());
         lea.until("réponse reçue", |ui| ui.friends.told.get(&uid).is_some_and(|t| t.0 == Answer::Soon));
         assert!(!bob.ui.friend_shown() && lea.ui.has_notice());
+
+        // Deux fichiers, dont un de 30 Mo : proposés, acceptés, reçus à l'identique.
+        let (big, small) = (root.join("Gros.bin"), root.join("é.txt"));
+        let data: Vec<u8> = (0..30_000_000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8).collect();
+        std::fs::write(&big, &data).unwrap();
+        std::fs::write(&small, "salut").unwrap();
+        lea.ui.drop_notice();
+        lea.ui.offer_files(&uid, &[big.clone(), small]);
+        lea.until("proposition partie", |ui| ui.cmds.is_empty());
+        bob.until("proposition reçue", |ui| !ui.offers().is_empty());
+        let mail = bob.ui.offers()[0].0.id.clone();
+        bob.ui.friend_do(FriendDo::Take(mail));
+        let start = std::time::Instant::now();
+        // Les deux docks tournent tour à tour.
+        let both = |lea: &mut Dock, bob: &mut Dock, what: &str, ok: &dyn Fn(&Dock, &Dock) -> bool| {
+            for _ in 0..600 {
+                lea.until("", |_| true);
+                bob.until("", |_| true);
+                if ok(lea, bob) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            panic!("rien au bout de 30 s : {what}");
+        };
+        both(&mut lea, &mut bob, "fichiers reçus", &|_, b| !b.got.is_empty());
+        println!("30 Mo arrivés en {} ms", start.elapsed().as_millis());
+        assert!(std::fs::read(&bob.got[0]).unwrap() == data);
+        assert_eq!(std::fs::read_to_string(&bob.got[1]).unwrap(), "salut");
+        both(&mut lea, &mut bob, "accusé", &|l, _| l.ui.friends.outs.is_empty());
+
+        // Photo changée : l'ami la voit, et la garde.
+        let photo = crate::photo::demo(500, 400, false);
+        lea.ui.friend_photo(Ok(photo.clone()), lea.now);
+        let lea_uid = bob.ui.friends.circle.as_ref().unwrap().friends[0].uid.clone();
+        both(&mut lea, &mut bob, "photo", &|_, b| b.ui.m.face(&lea_uid) == Some(&photo));
+
+        // Annulé par l'expéditeur : rien ne reste chez l'autre.
+        lea.ui.offer_files(&uid, &[big.clone()]);
+        both(&mut lea, &mut bob, "2e proposition", &|_, b| !b.ui.offers().is_empty());
+        let mail = bob.ui.offers()[0].0.id.clone();
+        bob.ui.friend_do(FriendDo::Take(mail));
+        both(&mut lea, &mut bob, "2e envoi en route", &|l, _| l.ui.friends.outs.iter().any(|o| o.on));
+        let id = lea.ui.friends.outs[0].bundle.id.clone();
+        lea.ui.friend_do(FriendDo::Cancel(id));
+        both(&mut lea, &mut bob, "annulation", &|_, b| b.ui.friends.ins.is_empty() && std::fs::read_dir(&b.inbox).unwrap().count() == 2);
+
+        // Laisse un envoi de 100 Mo tout juste accepté, que de vrais docks d'essai feront passer.
+        let cent = root.join("Cent.bin");
+        std::fs::write(&cent, data.iter().cycle().take(100_000_000).copied().collect::<Vec<u8>>()).unwrap();
+        lea.ui.offer_files(&uid, &[cent]);
+        both(&mut lea, &mut bob, "3e proposition", &|_, b| !b.ui.offers().is_empty());
+        let mail = bob.ui.offers()[0].0.id.clone();
+        bob.ui.friend_do(FriendDo::Take(mail)); // les demandes au relais, elles, ne partent pas d'ici
     }
 }

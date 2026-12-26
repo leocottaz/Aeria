@@ -277,6 +277,8 @@ pub enum Cmd {
     /// télécharger et installer cette version
     Update(String),
     Chime,
+    /// son du toc toc
+    Knock,
     Open,
     Bar,
     Hide,
@@ -318,6 +320,8 @@ pub enum Cmd {
     Pick,
     /// choisir des fichiers à joindre
     Attach,
+    /// choisir sa photo de profil
+    Photo,
     /// emporter ces fichiers de l'étagère avec la souris
     DragOut(Vec<String>),
     /// créer un compte de synchro (`new`) ou s'y connecter
@@ -327,6 +331,8 @@ pub enum Cmd {
     /// liste des appareils du compte, après avoir retiré celui-ci s'il est donné
     SyncDevices(Option<String>),
     SyncStop,
+    /// fichiers échangés avec un ami
+    Pass(crate::pass::Do),
     /// demande au relais sur le profil ou les amis
     Social { method: &'static str, path: String, body: serde_json::Value, want: crate::relay::Want },
     Quit,

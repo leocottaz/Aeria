@@ -124,6 +124,23 @@ pub fn chime() {
     });
 }
 
+/// Joue un son WAV, avec le premier lecteur présent (PulseAudio, PipeWire, ALSA). À défaut, le son de notification.
+pub fn play(wav: &'static [u8]) {
+    std::thread::spawn(move || {
+        let dir = std::env::var_os("XDG_RUNTIME_DIR").map_or_else(std::env::temp_dir, std::path::PathBuf::from);
+        let file = dir.join(format!("aeria-{}.wav", std::process::id()));
+        let quiet = |c: &str| {
+            let c = std::process::Command::new(c).arg(&file).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
+            c.is_ok_and(|s| s.success())
+        };
+        let played = std::fs::write(&file, wav).is_ok() && ["paplay", "pw-play", "aplay"].into_iter().any(quiet);
+        let _ = std::fs::remove_file(&file);
+        if !played {
+            chime();
+        }
+    });
+}
+
 /// Orbe de l'icône, en RVBA non prémultiplié.
 pub fn orb_icon(size: i32) -> Vec<u8> {
     let n = size as f64;

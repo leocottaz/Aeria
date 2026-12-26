@@ -36,6 +36,8 @@ pub enum News {
     Files(Vec<Result<Attachment, String>>),
     /// fichier choisi pour une étape d'un mode
     Picked(String),
+    /// photo de profil choisie, prête à servir
+    Photo(Result<String, String>),
     /// des fichiers survolent le dock (vrai) ou s'en vont (faux)
     Dropping(bool),
     /// où ils en sont (px, dans la fenêtre du dock)

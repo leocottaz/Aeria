@@ -4,6 +4,7 @@
 //! secondes montrent le nom de la fonctionnalité (`card`).
 
 mod dis_le;
+mod toc_toc;
 
 use super::*;
 use crate::updater;
@@ -18,7 +19,10 @@ pub(super) struct Film {
 }
 
 /// Le plus récent d'abord.
-pub(super) const FILMS: &[Film] = &[Film { version: "2.4.2", title: "Dis-le, c'est écrit", secs: dis_le::SECS, draw: dis_le::draw }];
+pub(super) const FILMS: &[Film] = &[
+    Film { version: "2.5.0", title: "Toc toc", secs: toc_toc::SECS, draw: toc_toc::draw },
+    Film { version: "2.4.2", title: "Dis-le, c'est écrit", secs: dis_le::SECS, draw: dis_le::draw },
+];
 
 /// Ce qu'un film emprunte à l'utilisateur : ses couleurs et ses réglages.
 pub(super) struct Scene {
@@ -102,7 +106,7 @@ impl Player {
 
 impl Ui {
     /// Image courante du film dans `r` (16:9), avec sa barre de progression.
-    pub(super) fn film_frame(&mut self, cv: &mut Canvas, r: &Rect) {
+    pub fn film_frame(&mut self, cv: &mut Canvas, r: &Rect) {
         let scene = Scene {
             accent: self.t.accent,
             accent2: self.t.accent2,

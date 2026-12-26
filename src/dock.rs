@@ -114,6 +114,8 @@ pub struct Dock {
     relay: Option<crate::relay::Relay>,
     /// fichiers du téléphone en train d'arriver (identifiants)
     getting: Vec<String>,
+    /// fichiers échangés avec des amis
+    passes: crate::pass::Runner,
     /// questions du téléphone, répondues par Claude Code
     remote: crate::remote::Remote,
     monitor: isize,
@@ -174,6 +176,7 @@ impl Dock {
             engine: Engine::new(feed.clone(), ui.m.keys_dir()),
             relay: None,
             getting: Vec::new(),
+            passes: Default::default(),
             remote: Default::default(),
             feed,
             news,
@@ -416,9 +419,14 @@ impl Dock {
                     match to {
                         DropTo::Keep => self.ui.open_tab(Tab::Shelf),
                         DropTo::Ask => self.ui.open_tab(Tab::Chat),
+                        DropTo::Friend(i) => self.ui.friend_drop(Some(i), list.clone(), now),
+                        DropTo::Friends => self.ui.friend_drop(None, list.clone(), now),
                         DropTo::Phone => {}
                     }
                     self.open_panel();
+                    if matches!(to, DropTo::Friend(_) | DropTo::Friends) {
+                        continue;
+                    }
                     if to == DropTo::Phone {
                         match crate::relay::Account::load(self.ui.m.keys_dir()) {
                             Some(a) => crate::relay::send_files(&self.feed, a, list),
@@ -434,6 +442,7 @@ impl Dock {
                     });
                 }
                 News::Kept(items) => self.ui.kept(items, now),
+                News::Photo(r) => self.ui.friend_photo(r, now),
                 News::Picked(path) => self.ui.picked(now, path),
                 News::AppStarted(app) => self.ui.app_started(now, &app),
                 News::Voice(m) => self.ui.voice_news(now, m),
@@ -502,6 +511,11 @@ impl Dock {
                         platform::chime();
                     }
                 }
+                Cmd::Knock => {
+                    if self.ui.m.settings.sound {
+                        platform::play(crate::sound::knock());
+                    }
+                }
                 Cmd::Voice(v) => match v {
                     VoiceDo::Listen => self.voice.listen(),
                     VoiceDo::Cancel => self.voice.cancel(),
@@ -539,6 +553,7 @@ impl Dock {
                 }
                 Cmd::DragOut(ids) => self.drag_out(ids),
                 Cmd::Attach => pc::pick_files(&self.feed, self.host.owner()),
+                Cmd::Photo => pc::pick_photo(&self.feed, self.host.owner()),
                 Cmd::Pick => pc::pick(&self.feed, self.host.owner()),
                 Cmd::SyncJoin { email, password, new } => crate::relay::join(&self.feed, crate::relay::HOST.into(), email, password, new),
                 Cmd::SyncPair => match crate::relay::Account::load(self.ui.m.keys_dir()) {
@@ -549,6 +564,10 @@ impl Dock {
                     Some(a) => crate::relay::devices(&self.feed, a, remove),
                     None => self.sync_news(crate::relay::Event::Devices(Err("accès à la synchro introuvable".into()))),
                 },
+                Cmd::Pass(d) => {
+                    let a = crate::relay::Account::load(self.ui.m.keys_dir());
+                    self.passes.run(&self.feed, a, platform::downloads().map(|d| d.join("Aeria")), d);
+                }
                 Cmd::Social { method, path, body, want } => match crate::relay::Account::load(self.ui.m.keys_dir()) {
                     Some(a) => crate::relay::social(&self.feed, a, method, path, body, want),
                     None => self.sync_news(crate::relay::Event::Social(want, Err("accès à la synchro introuvable".into()))),
@@ -601,7 +620,7 @@ impl Dock {
         let s = &mut self.ui.sync;
         match e {
             // Réponses arrivées après « Désactiver » : elles ne concernent plus personne.
-            Event::Refused | Event::Devices(_) | Event::Removed(_) | Event::Circle(_) | Event::Social(..) if !self.ui.m.sync_on() => {}
+            Event::Refused | Event::Devices(_) | Event::Removed(_) | Event::Circle(_) | Event::Social(..) | Event::Pass(..) if !self.ui.m.sync_on() => {}
             Event::Sent(c) => self.ui.m.sync_sent(&c),
             Event::Got(c, last) => {
                 if self.ui.m.absorb(&c, last) {
@@ -651,6 +670,17 @@ impl Dock {
                         self.ui.m.shelf_add(kept);
                         self.refresh_mini();
                     }
+                }
+            }
+            Event::Pass(id, n) => {
+                if !matches!(n, crate::pass::News::Pct(_)) {
+                    self.passes.stop(&id);
+                }
+                let paths = self.ui.friends_pass(&id, n, now);
+                if crate::shelf::ON && !paths.is_empty() {
+                    let kept = crate::shelf::read(&paths);
+                    self.ui.m.shelf_add(kept);
+                    self.refresh_mini();
                 }
             }
             Event::Circle(v) => self.ui.friends_news(&v, now),

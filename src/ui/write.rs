@@ -161,7 +161,7 @@ impl Ui {
         let left = time(&w.phase).zip(w.left).filter(|_| !labels.is_empty()).map(|(all, l)| (l / all).clamp(0.0, 1.0) as f32);
         let level = matches!(w.phase, Phase::Hearing).then_some(w.level);
         let buttons = labels.iter().map(|l| (*l, Act::Write(l))).collect();
-        Some(Ask { key: key("alarm-in", "ecrire"), icon, title, detail, red: false, buttons, left, level })
+        Some(Ask { key: key("alarm-in", "ecrire"), icon, face: None, title, detail, red: false, buttons, left, level })
     }
 
     /// Étapes inventées, pour les captures.

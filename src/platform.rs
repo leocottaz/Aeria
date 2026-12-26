@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{ERROR_SUCCESS, HANDLE, HGLOBAL, HWND};
 use windows::Win32::Graphics::Gdi::*;
-use windows::Win32::Media::Audio::{PlaySoundW, SND_ALIAS, SND_ASYNC, SND_NODEFAULT};
+use windows::Win32::Media::Audio::{PlaySoundW, SND_ALIAS, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
 use windows::Win32::System::DataExchange::*;
 use windows::Win32::System::Memory::*;
 use windows::Win32::System::Ole::CF_UNICODETEXT;
@@ -170,6 +170,13 @@ pub fn set_autostart(on: bool) {
 pub fn chime() {
     unsafe {
         let _ = PlaySoundW(w!("Notification.Default"), None, SND_ALIAS | SND_ASYNC | SND_NODEFAULT);
+    }
+}
+
+/// Joue un son WAV ; il doit rester en mémoire, Windows le lit pendant qu'il joue.
+pub fn play(wav: &'static [u8]) {
+    unsafe {
+        let _ = PlaySoundW(PCWSTR(wav.as_ptr() as _), None, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
     }
 }
 

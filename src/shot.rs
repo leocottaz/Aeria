@@ -9,9 +9,32 @@ use std::time::Instant;
 
 const SCALE: f32 = 1.25;
 
+/// Film des nouveautés, image par image (1280 × 720, BGRA) sur la sortie standard, pour en faire une vidéo :
+/// `AERIA_FILM_RAW=1 aeria <dossier> | ffmpeg -f rawvideo -pix_fmt bgra -s 1280x720 -r 30 -i - -pix_fmt yuv420p film.mp4`.
+fn film_raw(ui: &mut Ui) {
+    use std::io::Write;
+    let (w, h) = (1280, 720);
+    let mut out = std::io::stdout().lock();
+    let mut cv = Canvas::new(1.0).expect("Direct2D");
+    let s = Surface::new(w, h).expect("bitmap");
+    let r = crate::gfx::Rect::new(0.0, 0.0, w as f32, h as f32);
+    ui.film_demo(0.0);
+    let secs = ui.film_left() / 1000.0 - 3.0;
+    for i in 0..=(secs * 30.0) as usize {
+        ui.film_seek(i as f64 / 30.0);
+        cv.begin(&s, &crate::gfx::Px { left: 0, top: 0, right: w, bottom: h }).expect("begin");
+        ui.film_frame(&mut cv, &r);
+        cv.end().expect("end");
+        out.write_all(s.pixels()).expect("écriture");
+    }
+}
+
 pub fn run(dir: &str) {
     std::fs::create_dir_all(dir).expect("dossier de sortie");
     let mut ui = Ui::new(Model::load(Store::open()));
+    if std::env::var("AERIA_FILM_RAW").is_ok() {
+        return film_raw(&mut ui);
+    }
     let panel_h = ui.m.settings.panel_h;
     let mut cv = Canvas::new(SCALE).expect("Direct2D");
     ui.tick(0.0);
@@ -132,8 +155,14 @@ pub fn run(dir: &str) {
         ("friends-narrow", State::Panel, Tab::Settings, vec![Ui::page("devices")]),
         ("friends-today", State::Panel, Tab::Today, vec![]),
         ("friends-knock-today", State::Panel, Tab::Today, vec![]),
+        ("friends-files-today", State::Panel, Tab::Today, vec![]),
+        ("friends-files", State::Panel, Tab::Settings, vec![Ui::page("devices")]),
+        ("friends-drop", State::Panel, Tab::Today, vec![]),
         ("friends-light", State::Panel, Tab::Settings, vec![Act::Dark(false), Ui::page("devices")]),
         ("friends-knock", State::Mini, Tab::Today, vec![Act::Dark(true)]),
+        ("friends-offer", State::Mini, Tab::Today, vec![]),
+        ("friends-photo-knock", State::Mini, Tab::Today, vec![]),
+        ("friends-photo-page", State::Panel, Tab::Settings, vec![Ui::page("devices")]),
         ("friends-ask", State::Mini, Tab::Today, vec![]),
         ("friends-answer", State::Mini, Tab::Today, vec![]),
     ];
@@ -228,8 +257,19 @@ pub fn run(dir: &str) {
                 ui.friends_demo("friends-page", now);
             }
             "friends-knock-today" => ui.friends_demo("friends-knock", now),
+            "friends-files-today" => ui.friends_demo("friends-files", now),
+            "friends-drop" => ui.set_dropping(true, now),
+            "friends-files" => ui.set_dropping(false, now),
             "friends-light" => ui.friends_demo("friends-page", now),
-            "friends-knock" | "friends-ask" | "friends-answer" => {
+            "friends-photo-page" => {
+                ui.set_dropping(false, now);
+                ui.friends_demo("friends-photos", now);
+            }
+            "friends-photo-knock" => {
+                ui.set_state(State::Mini, now);
+                ui.friends_demo("friends-photos", now);
+            }
+            "friends-knock" | "friends-offer" | "friends-ask" | "friends-answer" => {
                 ui.set_state(State::Mini, now);
                 ui.friends_demo(name, now);
             }
@@ -293,6 +333,9 @@ fn film_cost(ui: &mut Ui, cv: &mut Canvas) {
         cv.end().expect("end");
         times.push(t.elapsed().as_secs_f64() * 1000.0);
         now += 33.0;
+    }
+    for (i, ms) in times.iter().enumerate().filter(|t| *t.1 > 33.0) {
+        println!("film seul, à {:.1} s : {ms:.0} ms", i as f64 * 0.1);
     }
     times.sort_by(f64::total_cmp);
     if let (Some(max), n) = (times.last(), times.len()) {

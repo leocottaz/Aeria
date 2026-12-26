@@ -34,10 +34,13 @@ mod offer;
 mod pc;
 #[cfg_attr(not(windows), path = "linux/platform.rs")]
 mod platform;
+mod pass;
+mod photo;
 mod review;
 mod screen;
 #[cfg(feature = "shot")]
 mod shot;
+mod sound;
 mod stop;
 mod relay;
 mod remote;

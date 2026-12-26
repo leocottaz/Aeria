@@ -2,6 +2,7 @@
 //! clé commune que le relais ne peut pas calculer. Il ne voit donc que des messages illisibles (voir `server/`).
 //! Ce module ne touche ni au réseau (`relay::social`) ni à l'écran (`ui::friends`).
 
+use crate::pass::Bundle;
 use crate::{sha256, sync};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -114,15 +115,35 @@ impl Answer {
 }
 
 /// Contenu d'un message.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub enum Msg {
     Knock,
     Answer(Answer),
+    /// fichiers proposés ; les messages suivants portent l'identifiant de l'envoi
+    Offer(Bundle),
+    /// accepté : l'envoi peut commencer
+    Take(String),
+    Refuse(String),
+    /// annulé, par l'un ou l'autre
+    Stop(String),
+    /// tout est arrivé
+    Got(String),
+    /// sa photo de profil ; vide : enlevée
+    Photo(String),
+    /// demande la photo de l'autre
+    Look,
 }
 
 impl Msg {
-    pub fn json(self) -> String {
+    pub fn json(&self) -> String {
         match self {
+            Msg::Offer(b) => json!({"k": "offer", "b": b.json()}),
+            Msg::Take(id) => json!({"k": "take", "id": id}),
+            Msg::Refuse(id) => json!({"k": "refuse", "id": id}),
+            Msg::Stop(id) => json!({"k": "stop", "id": id}),
+            Msg::Got(id) => json!({"k": "got", "id": id}),
+            Msg::Photo(d) => json!({"k": "photo", "d": d}),
+            Msg::Look => json!({"k": "look"}),
             Msg::Knock => json!({"k": "knock"}),
             Msg::Answer(a) => json!({"k": "answer", "a": a.id()}),
         }
@@ -131,7 +152,15 @@ impl Msg {
     /// `None` : genre inconnu, d'une version plus récente. Le message reste chez le relais, qui l'oubliera.
     fn read(plain: &[u8]) -> Option<Msg> {
         let v: Value = serde_json::from_slice(plain).ok()?;
+        let id = || v["id"].as_str().map(String::from);
         match v["k"].as_str()? {
+            "offer" => Bundle::read(&v["b"]).map(Msg::Offer),
+            "take" => id().map(Msg::Take),
+            "refuse" => id().map(Msg::Refuse),
+            "stop" => id().map(Msg::Stop),
+            "got" => id().map(Msg::Got),
+            "photo" => v["d"].as_str().filter(|d| d.is_empty() || crate::photo::valid(d)).map(|d| Msg::Photo(d.into())),
+            "look" => Some(Msg::Look),
             "knock" => Some(Msg::Knock),
             "answer" => Answer::ALL.into_iter().find(|a| Some(a.id()) == v["a"].as_str()).map(Msg::Answer),
             _ => None,
@@ -151,6 +180,7 @@ pub struct Person {
     pub odd: bool,
 }
 
+#[derive(Clone)]
 pub struct Letter {
     pub id: String,
     /// `uid` de l'ami
@@ -255,10 +285,17 @@ mod tests {
         for bad in ["", "ab", "léa", "bob#", "bob#1234", "a b c", "bob/../x"] {
             assert_eq!(read_code(bad), None, "{bad}");
         }
-        for m in [Msg::Knock, Msg::Answer(Answer::Yes), Msg::Answer(Answer::Soon), Msg::Answer(Answer::Busy)] {
+        let files = vec![crate::pass::Item { name: "é.txt".into(), size: 3 }];
+        let id = || "ab".repeat(16);
+        let b = Bundle { id: id(), key: [3; 32], files };
+        for m in [Msg::Look, Msg::Photo(String::new()), Msg::Photo(crate::photo::demo(300, 200, true)), Msg::Offer(b), Msg::Take(id()), Msg::Refuse(id()), Msg::Stop(id()), Msg::Got(id()), Msg::Knock, Msg::Answer(Answer::Yes), Msg::Answer(Answer::Soon), Msg::Answer(Answer::Busy)] {
             assert_eq!(Msg::read(m.json().as_bytes()), Some(m));
         }
-        assert_eq!(Msg::read(br#"{"k":"file"}"#), None);
+        assert_eq!(Msg::read(br#"{"k":"photo","d":"AAAA"}"#), None);
+        assert_eq!(Msg::read(br#"{"k":"plus tard"}"#), None);
+        // La plus lourde des photos tient dans un message du relais (32 Kio).
+        let photo = Msg::Photo(sync::b64(&[7; 14_000])).json();
+        assert!(Keys::of(&[1; 32]).seal(&Keys::of(&[2; 32]).public, photo.as_bytes()).unwrap().len() < 32 << 10);
     }
 
     #[test]
@@ -273,7 +310,7 @@ mod tests {
         let mut pins = BTreeMap::new();
         let c = Circle::read(&v(&bob.public()), &lea, &mut pins);
         assert_eq!((c.friends.len(), c.requests.len(), c.mail.len()), (1, 0, 1));
-        assert_eq!((c.mail[0].id.as_str(), c.mail[0].msg), ("1", Msg::Knock));
+        assert_eq!((c.mail[0].id.as_str(), &c.mail[0].msg), ("1", &Msg::Knock));
         assert_eq!(pins["b0b"], bob.public());
         // Le relais donne une autre clé pour Bob : on ne le croit pas.
         let c = Circle::read(&v(&Keys::of(&[9; 32]).public()), &lea, &mut pins);

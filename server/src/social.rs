@@ -176,6 +176,14 @@ impl Social {
         self.people.get(space).map_or(0, |p| p.ver)
     }
 
+    /// Espaces des amis d'un compte, et espace d'une personne : pour les fichiers en direct (`pass`).
+    pub fn friends(&self, space: &str) -> Vec<String> {
+        self.people.get(space).map_or(Vec::new(), |p| p.friends.keys().cloned().collect())
+    }
+    pub fn space_of(&self, uid: &str) -> Option<String> {
+        self.people.iter().find(|(_, p)| p.uid == uid).map(|(s, _)| s.clone())
+    }
+
     /// Tout ce qu'un appareil doit savoir : son profil, ses amis, les demandes et les messages en attente.
     pub fn view(&self, space: &str) -> Value {
         let Some(me) = self.people.get(space) else { return json!({"ver": 0, "pseudo": null}) };

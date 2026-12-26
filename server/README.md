@@ -53,6 +53,11 @@ Les requêtes d'un appareil portent `Authorization: Bearer <jeton>` ; corps et r
 | `DELETE /v1/friends/<uid>` | appareil | retire un ami, ou annule une demande envoyée |
 | `POST /v1/mail/<uid>` `{"blob"}` | appareil | `{"id"}` : message chiffré pour un ami (32 Kio au plus) |
 | `DELETE /v1/mail/<id>` | appareil | message traité : effacé pour tous les appareils du compte |
+| `POST /v1/pass/<id>` `{"uid","next"}` | appareil | fichier d'un ami accepté : ouvre le passage, à partir du morceau `next` |
+| `GET /v1/pass/<id>?wait=S` | appareil | expéditeur : `{"want"}`, le morceau à déposer (`null` : pas de place) |
+| `POST /v1/pass/<id>/<n>` (octets) | appareil | expéditeur : dépose le morceau `n` ; `{"want"}` |
+| `GET /v1/pass/<id>/<n>?wait=S` | appareil | destinataire : les octets du morceau ; efface ceux d'avant |
+| `DELETE /v1/pass/<id>` | appareil | l'un ou l'autre : terminé ou annulé |
 | `GET /v1/health` | aucun | `{"ok": true}` |
 
 Le serveur ne garde que l'empreinte SHA-256 des jetons. Limites : 8 Mio par requête, 4 Mio par réponse
@@ -77,6 +82,11 @@ Un appareil qui ajoute `&mail=<version>` à `GET /v1/changes` reçoit aussi, dè
 - **Données** : `social.json` et `mail/<espace>.json`. Si `social.json` est abîmé, le relais refuse de démarrer
   plutôt que d'écraser les amis de tout le monde.
 
+**Fichiers entre amis** (`src/pass.rs`) : rien n'est écrit sur le disque. La proposition (noms, tailles, clé tirée au
+hasard) est un message chiffré ; tant que l'autre n'a pas ouvert le passage, rien ne part. Ensuite 4 morceaux de 2 Mio
+d'avance au plus, 128 Mio en mémoire en tout, 5 passages ouverts par compte. Sans nouvelles du destinataire pendant
+2 minutes, le passage se ferme ; il le rouvre là où il en était.
+
 Code : `src/social.rs` (serveur), `src/friends.rs` (dock). Essai complet : voir `echange_par_un_vrai_relais`.
 
 ### Mot de passe
@@ -97,7 +107,7 @@ pas (les données restent sur les appareils, mais celles du serveur ne sont plus
 
 Texte clair : `{"dev": "pc", "changes": [{"k": "todos", "id": "…", "t": 1734…, "d": {…} | null}]}`
 
-- `k` : `todos`, `reminders`, `notes`, `noteFolders`, `modes`, `phoneChat` (questions du téléphone et réponses du PC), `phoneFiles` et `pcFiles` (fichiers à prendre par le téléphone, par un PC), `phoneLinks` (liens, numéros et adresses à montrer sur le téléphone), ou `settings` (alors `id` = nom du réglage et
+- `k` : `todos`, `reminders`, `notes`, `noteFolders`, `modes`, `phoneChat` (questions du téléphone et réponses du PC), `phoneFiles` et `pcFiles` (fichiers à prendre par le téléphone, par un PC), `phoneLinks` (liens, numéros et adresses à montrer sur le téléphone), `faces` (photos de profil : la sienne et celles des amis, ignorées du téléphone), ou `settings` (alors `id` = nom du réglage et
   `d` = `{"v": valeur}` ; seuls `theme`, `accent` et `customInstr` passent).
 - `t` : heure de la modification (ms). Le plus récent l'emporte, élément par élément ; à égalité, la plus grande
   empreinte. `d: null` = supprimé (pierre tombale, gardée pour qu'un appareil en retard ne fasse pas revenir

@@ -392,6 +392,10 @@ pub struct Model {
     pub pc_files: Vec<Map<String, Value>>,
     /// liens envoyés, que le téléphone n'a pas encore montrés (synchronisée)
     pub phone_links: Vec<Map<String, Value>>,
+    /// photos de profil : `me` et les amis
+    faces: Vec<Map<String, Value>>,
+    /// change avec elles
+    pub faces_rev: u64,
     /// change à chaque modification des notes ou des dossiers
     pub notes_rev: u64,
     /// registre de la synchro avec les autres appareils ; `None` tant qu'elle n'est pas activée
@@ -428,6 +432,8 @@ impl Model {
             phone_files: list(store.load("phoneFiles")),
             pc_files: list(store.load("pcFiles")),
             phone_links: list(store.load("phoneLinks")),
+            faces: list(store.load("faces")),
+            faces_rev: 0,
             notes_rev: 0,
             ledger: RefCell::new(match store.load("sync") {
                 v @ Some(Value::Object(_)) => Some(Ledger::read(v)),
@@ -473,6 +479,7 @@ impl Model {
             "phoneFiles" => objects(&self.phone_files),
             "pcFiles" => objects(&self.pc_files),
             "phoneLinks" => objects(&self.phone_links),
+            "faces" => objects(&self.faces),
             "activeMode" => self.active.as_ref().map_or(Value::Null, |(id, t)| json!({"id": id, "since": t})),
             _ => Value::Object(self.raw_settings.clone()),
         }
@@ -578,6 +585,7 @@ impl Model {
                     "phoneFiles" => sync::apply_list(&mut self.phone_files, c),
                     "pcFiles" => sync::apply_list(&mut self.pc_files, c),
                     "phoneLinks" => sync::apply_list(&mut self.phone_links, c),
+                    "faces" => sync::apply_list(&mut self.faces, c),
                     "settings" => sync::apply_setting(&mut self.raw_settings, c),
                     _ => continue,
                 }
@@ -595,6 +603,7 @@ impl Model {
         if touched.iter().any(|k| *k == "notes" || *k == "noteFolders") {
             self.notes_rev += 1;
         }
+        self.faces_rev += touched.contains(&"faces") as u64;
         if touched.contains(&"reminders") {
             // Un rappel arrêté ou supprimé ailleurs ne sonne plus ici.
             let (r, gone) = (&self.reminders, |id: &str| changes.iter().any(|c| c.kind == "reminders" && c.id == id));
@@ -626,6 +635,27 @@ impl Model {
         let v = json!({"id": uid(), "url": url, "created": now_ms()});
         self.phone_links.extend(list(Some(Value::Array(vec![v]))));
         self.save("phoneLinks");
+    }
+
+    /// Photo de profil (JPEG en base64) : `me`, ou l'`uid` d'un ami.
+    pub fn face(&self, id: &str) -> Option<&str> {
+        self.faces.iter().find(|f| f.s("id") == id).and_then(|f| f.get("d")?.as_str())
+    }
+    /// Range une photo dans le compte, ou l'enlève.
+    pub fn set_face(&mut self, id: &str, photo: Option<&str>) {
+        if self.face(id) == photo {
+            return;
+        }
+        self.faces.retain(|f| f.s("id") != id);
+        self.faces.extend(photo.map(|d| list(Some(json!([{"id": id, "d": d}]))).remove(0)));
+        self.faces_rev += 1;
+        self.save("faces");
+    }
+    /// Compte quitté sur ce PC : ses photos n'ont plus rien à y faire.
+    pub fn drop_faces(&mut self) {
+        self.faces.clear();
+        self.faces_rev += 1;
+        self.save("faces");
     }
 
     /// Fichier du téléphone rangé ici (ou perdu) : plus aucun appareil n'a à le prendre.

@@ -153,6 +153,8 @@ pub enum Event {
     FileLater(String),
     /// amis, demandes et messages en attente, tels que le relais les donne (voir `friends::Circle`)
     Circle(Value),
+    /// où en est un fichier échangé avec un ami (son identifiant)
+    Pass(String, crate::pass::News),
     /// réponse à une demande de `social`
     Social(Want, Result<Value, String>),
 }
@@ -166,6 +168,10 @@ pub enum Want {
     Ask(Option<String>),
     /// toc toc envoyé à cet ami (`uid`)
     Knock(String),
+    /// fichiers proposés (identifiant de l'envoi)
+    Offer(String),
+    /// message de la file d'attente (son numéro)
+    Out(u64),
     /// message effacé : un échec est sans gravité, il sera repris
     Quiet,
     Other,
@@ -203,23 +209,55 @@ fn call_raw(host: &str, token: &str, method: &str, path: &str, kind: &str, body:
 
 /// Relais lancé sur cet ordinateur, sans HTTPS : dock d'essai (`AERIA_DATA`) seulement.
 fn call_local(host: &str, method: &str, path: &str, headers: &str, body: &[u8]) -> Result<Value, Fail> {
-    use std::io::Write;
-    let run = || -> std::io::Result<Vec<u8>> {
-        let mut c = std::net::TcpStream::connect(host)?;
-        c.write_all(format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\n{headers}Content-Length: {}\r\n\r\n", body.len()).as_bytes())?;
-        c.write_all(body)?;
-        let mut out = Vec::new();
-        c.read_to_end(&mut out)?;
-        Ok(out)
-    };
-    let out = String::from_utf8(run().map_err(|e| Fail::Net(e.to_string()))?).unwrap_or_default();
-    let (head, text) = out.split_once("\r\n\r\n").unwrap_or_default();
-    let v: Value = serde_json::from_str(text).map_err(|_| Fail::Net("réponse illisible".into()))?;
-    match (head.split(' ').nth(1), v["error"].as_str()) {
-        (Some("200"), _) => Ok(v),
-        (Some("401" | "403"), e) => Err(Fail::Refused(e.unwrap_or("refusé").into())),
+    let (status, out) = raw_local(host, method, path, headers, body).map_err(|e| Fail::Net(e.to_string()))?;
+    let v: Value = serde_json::from_slice(&out).map_err(|_| Fail::Net("réponse illisible".into()))?;
+    match (status, v["error"].as_str()) {
+        (200, _) => Ok(v),
+        (401 | 403, e) => Err(Fail::Refused(e.unwrap_or("refusé").into())),
         (_, e) => Err(Fail::Net(e.unwrap_or("erreur").into())),
     }
+}
+
+/// Requêtes d'octets d'un même transfert, avec l'accès de ce compte : la connexion reste ouverte de l'une à l'autre.
+pub struct Wire {
+    a: Account,
+    link: Option<http::Link>,
+}
+
+impl Wire {
+    pub fn new(a: Account) -> Wire {
+        Wire { a, link: None }
+    }
+    /// Code et contenu de la réponse ; erreur si le serveur est injoignable (la prochaine requête se reconnecte).
+    pub fn ask(&mut self, method: &str, path: &str, body: &[u8]) -> Result<(u16, Vec<u8>), String> {
+        let headers = format!("Authorization: Bearer {}\r\nContent-Type: application/octet-stream\r\n", self.a.token);
+        if crate::store::trial() && self.a.host.starts_with("127.0.0.1:") {
+            return raw_local(&self.a.host, method, path, &headers, body).map_err(|e| e.to_string());
+        }
+        let mut link = match self.link.take() {
+            Some(l) => l,
+            None => http::Link::open(&self.a.host)?,
+        };
+        let (status, got) = link.ask(method, path, &headers, body)?;
+        self.link = Some(link);
+        Ok((status as u16, got))
+    }
+}
+
+fn raw_local(host: &str, method: &str, path: &str, headers: &str, body: &[u8]) -> std::io::Result<(u16, Vec<u8>)> {
+    use std::io::Write;
+    let mut c = std::net::TcpStream::connect(host)?;
+    c.write_all(format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\n{headers}Content-Length: {}\r\n\r\n", body.len()).as_bytes())?;
+    c.write_all(body)?;
+    let mut out = Vec::new();
+    c.read_to_end(&mut out)?;
+    let cut = || std::io::Error::other("réponse coupée");
+    let end = out.windows(4).position(|w| w == b"\r\n\r\n").ok_or_else(cut)?;
+    let head = String::from_utf8_lossy(&out[..end]).to_lowercase();
+    let len = head.lines().find_map(|l| l.strip_prefix("content-length:")?.trim().parse::<usize>().ok());
+    let status = head.split(' ').nth(1).and_then(|s| s.parse().ok()).ok_or_else(cut)?;
+    let body = out.split_off(end + 4);
+    if len != Some(body.len()) { Err(cut()) } else { Ok((status, body)) }
 }
 
 /// Demande au relais sur le profil ou les amis. Fil de fond ; l'état qui en résulte arrive à part (`Event::Circle`).
@@ -440,7 +478,7 @@ fn valid_file_id(id: &str) -> bool {
 }
 
 /// Nom utilisable sous Windows comme sous Linux, sans chemin.
-fn safe_name(name: &str) -> String {
+pub fn safe_name(name: &str) -> String {
     let last = name.rsplit(['/', '\\']).next().unwrap_or("");
     let n: String = last.chars().map(|c| if c.is_control() || "<>:\"|?*".contains(c) { '_' } else { c }).collect();
     let n = n.trim().trim_end_matches(['.', ' ']);
@@ -460,7 +498,7 @@ fn safe_name(name: &str) -> String {
 }
 
 /// Crée un fichier de ce nom, ou « nom (2).ext »… s'il est pris : rien n'est jamais remplacé.
-fn create_new(dir: &Path, name: &str) -> std::io::Result<(PathBuf, std::fs::File)> {
+pub fn create_new(dir: &Path, name: &str) -> std::io::Result<(PathBuf, std::fs::File)> {
     let (stem, ext) = match name.rfind('.') {
         Some(i) if i > 0 => name.split_at(i),
         _ => (name, ""),

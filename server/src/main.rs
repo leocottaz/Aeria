@@ -15,6 +15,7 @@
 
 #[path = "../../src/sha256.rs"]
 mod sha256;
+mod pass;
 mod social;
 
 use serde_json::{json, Map, Value};
@@ -137,6 +138,8 @@ struct State {
     fails: HashMap<String, Vec<i64>>,
     /// pseudos, amis et messages
     social: social::Social,
+    /// fichiers entre amis, en train de passer
+    pass: Arc<pass::Pass>,
 }
 
 /// Requête lue.
@@ -195,6 +198,8 @@ enum Route {
     Now(Reply),
     /// `mail` : dernière version connue des amis et messages ; absent, l'appareil n'en veut pas (téléphone, vieux dock)
     Wait { space: String, since: u64, wait: u64, mail: Option<u64> },
+    /// fichier entre amis : traité hors de l'état commun, qui ne reste pas bloqué pendant l'attente
+    Pass(pass::Ask),
 }
 
 impl State {
@@ -212,6 +217,7 @@ impl State {
             signups: HashMap::new(),
             fails: HashMap::new(),
             social: social::Social::open(dir),
+            pass: Arc::default(),
         };
         if let Ok(text) = fs::read_to_string(dir.join("accounts.json")) {
             let v: Value = serde_json::from_str(&text).unwrap_or_default();
@@ -464,6 +470,21 @@ impl State {
         if let Some(rest) = path.strip_prefix("/v1/files/") {
             return now(self.files(method, rest, &me.space, &r.body));
         }
+        if let Some(rest) = path.strip_prefix("/v1/pass/") {
+            let (id, part) = rest.split_once('/').map_or((rest, None), |(i, n)| (i, Some(n)));
+            let part = part.map(str::parse::<usize>).transpose();
+            let (true, Ok(part)) = (valid_id(id), part) else { return now(error(400, "fichier invalide")) };
+            return Route::Pass(pass::Ask {
+                friends: self.social.friends(&me.space),
+                other: body["uid"].as_str().and_then(|u| self.social.space_of(u)),
+                me: me.space,
+                method: method.into(),
+                id: id.to_lowercase(),
+                part,
+                next: body["next"].as_u64().unwrap_or(0) as usize,
+                wait: param("wait").parse().unwrap_or(0),
+            });
+        }
         if let Some(r) = self.social.route(method, path, &me.space, &body) {
             return now(r);
         }
@@ -649,6 +670,12 @@ fn serve(mut s: TcpStream, shared: Shared) {
     let (lock, cv) = &*shared;
     let mut st = lock.lock().unwrap_or_else(|e| e.into_inner());
     let r = match st.route(&req) {
+        Route::Pass(ask) => {
+            let pass = st.pass.clone();
+            drop(st);
+            let r = pass.serve(ask, req.body);
+            return write_reply(&mut s, &r);
+        }
         Route::Now(r) => {
             if method != "GET" && r.status == 200 && !target.starts_with("/v1/files/") {
                 cv.notify_all();
@@ -809,6 +836,11 @@ fn main() {
         tidy.0.lock().unwrap_or_else(|e| e.into_inner()).social.purge();
         std::thread::sleep(Duration::from_secs(3600));
     });
+    let pass = shared.0.lock().unwrap_or_else(|e| e.into_inner()).pass.clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(30));
+        pass.purge();
+    });
     let listener = TcpListener::bind(&addr).expect("adresse d'écoute indisponible");
     for s in listener.incoming().flatten() {
         let shared = shared.clone();
@@ -835,6 +867,7 @@ mod tests {
     fn go(s: &mut State, method: &str, target: &str, token: &str, body: Value) -> Reply {
         match s.route(&req(method, target, token, body)) {
             Route::Now(r) => r,
+            Route::Pass(a) => s.pass.serve(a, Vec::new()),
             Route::Wait { .. } => panic!("attente inattendue"),
         }
     }
@@ -847,7 +880,7 @@ mod tests {
         r.from = None;
         match s.route(&r) {
             Route::Now(r) => r,
-            Route::Wait { .. } => unreachable!(),
+            _ => unreachable!(),
         }
     }
 
@@ -921,7 +954,7 @@ mod tests {
             r.body = body.to_vec();
             match s.route(&r) {
                 Route::Now(r) => r,
-                Route::Wait { .. } => unreachable!(),
+                _ => unreachable!(),
             }
         };
         let bytes = [0u8, 255, 10, 13];
@@ -1101,6 +1134,23 @@ mod tests {
         // Compte effacé : il disparaît chez les autres.
         admin(&mut s, "POST", "/v1/admin/delete", json!({"email": "zoe@x.fr"}));
         assert!(names(&State::open(&dir, 50).social.view(&sa)["friends"]).is_empty());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn fichier_entre_amis() {
+        let (mut s, dir) = state();
+        let ((_, a), (_, b)) = (person(&mut s, "lea"), person(&mut s, "bob"));
+        let bob = ask(&mut s, &a, "bob");
+        let lea = go(&mut s, "POST", "/v1/friends", &b, json!({"pseudo": "lea"})).body["uid"].as_str().unwrap().to_string();
+        assert_eq!(go(&mut s, "POST", "/v1/pass/f00d", "faux", json!({"uid": lea})).status, 401);
+        assert_eq!(go(&mut s, "POST", "/v1/pass/../x", &b, json!({"uid": lea})).status, 400);
+        assert_eq!(go(&mut s, "POST", "/v1/pass/f00d", &b, json!({"uid": "zz"})).status, 403);
+        assert_eq!(go(&mut s, "POST", "/v1/pass/f00d", &b, json!({"uid": lea, "next": 2})).status, 200);
+        assert_eq!(go(&mut s, "GET", "/v1/pass/f00d", &a, Value::Null).body["want"], 2);
+        // Bloqué en cours de route : le passage se ferme.
+        assert_eq!(go(&mut s, "POST", &format!("/v1/friends/{bob}/block"), &a, Value::Null).status, 200);
+        assert_eq!(go(&mut s, "GET", "/v1/pass/f00d/2", &b, Value::Null).body["error"], "passage fermé");
         let _ = fs::remove_dir_all(dir);
     }
 

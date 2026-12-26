@@ -1,5 +1,5 @@
 //! Étagère : sa carte dans Aujourd'hui, son écran, et les zones de dépôt montrées pendant un glisser (étagère,
-//! téléphone, conversation).
+//! téléphone, conversation, amis).
 
 use super::*;
 use crate::shelf::{icon, names, size};
@@ -23,7 +23,16 @@ pub enum DropTo {
     Phone,
     /// dans la conversation
     Ask,
+    /// à cet ami, dans l'ordre des cartes
+    Friend(u8),
+    /// à un ami à choisir ensuite
+    Friends,
 }
+
+/// Amis proposés au dépôt ; les autres passent par « Amis… ».
+const PICKS: usize = 3;
+/// hauteur de leur rangée
+const PICK_H: f32 = 62.0;
 
 /// État de l'étagère à l'écran.
 #[derive(Default)]
@@ -32,6 +41,8 @@ pub(super) struct Shelf {
     grab: Option<(f32, f32)>,
     /// zones de dépôt, telles que dessinées (coordonnées de la fenêtre)
     zones: Vec<(DropTo, Rect)>,
+    /// amis proposés pendant ce glisser : `uid` et pseudo
+    picks: Vec<(String, String)>,
     /// sans zone visée, le dépôt va à la conversation (elle était déjà ouverte)
     ask: bool,
 }
@@ -41,7 +52,7 @@ fn count(n: usize) -> String {
 }
 
 /// Nom de fichier raccourci au milieu, pour tenir dans un message.
-fn short(name: &str) -> String {
+pub(super) fn short(name: &str) -> String {
     let c: Vec<char> = name.chars().collect();
     if c.len() <= 32 {
         return name.into();
@@ -59,6 +70,8 @@ impl Ui {
             // Un panneau qui vient de s'ouvrir pour ce glisser ne dit rien de ce que veut l'utilisateur.
             self.shelf.ask = self.state == State::Panel && self.tab == Tab::Chat && now - self.entered > 1500.0;
             self.shelf.zones.clear();
+            // Figés pendant le glisser : une carte ne change pas de nom sous la souris.
+            self.shelf.picks = self.friend_picks();
         }
         self.dropping = on;
         self.next = now;
@@ -70,7 +83,12 @@ impl Ui {
         all.into_iter().filter(|c| c.1).map(|c| c.0).collect()
     }
 
-    /// Où va un dépôt à cet endroit ? Hors des zones, jamais au téléphone : rien ne sort du PC sans l'avoir visé.
+    /// L'ami de cette carte.
+    pub(super) fn shelf_pick(&self, i: u8) -> Option<(String, String)> {
+        self.shelf.picks.get(i as usize).cloned()
+    }
+
+    /// Où va un dépôt à cet endroit ? Hors des zones, jamais au téléphone ni à un ami : rien ne sort du PC sans l'avoir visé.
     pub fn drop_to(&self, (x, y): (f32, f32)) -> DropTo {
         match self.shelf.zones.iter().find(|z| z.1.contains(x, y)) {
             Some(z) => z.0,
@@ -302,19 +320,27 @@ impl Ui {
             return;
         }
         let s = &self.m.settings;
-        let p = Rect::new(PAD + 8.0, INSET + BAR_H + 6.0, s.width - 16.0, s.panel_h - 14.0);
+        let all = Rect::new(PAD + 8.0, INSET + BAR_H + 6.0, s.width - 16.0, s.panel_h - 14.0);
+        let picks = self.shelf.picks.clone();
+        let p = Rect::new(all.x, all.y, all.w, all.h - if picks.is_empty() { 0.0 } else { PICK_H + 10.0 });
         let choices = self.drop_choices();
         let n = choices.len() as f32;
         let w = (p.w - 10.0 * (n - 1.0)) / n;
-        let zones: Vec<(DropTo, Rect)> =
+        let mut zones: Vec<(DropTo, Rect)> =
             choices.iter().enumerate().map(|(i, c)| (*c, Rect::new(p.x + i as f32 * (w + 10.0), p.y, w, p.h))).collect();
+        let cards = picks.len().min(PICKS) + usize::from(picks.len() > PICKS);
+        let fw = (p.w - 10.0 * (cards as f32 - 1.0)) / cards.max(1) as f32;
+        zones.extend((0..cards).map(|i| {
+            let to = if i < PICKS { DropTo::Friend(i as u8) } else { DropTo::Friends };
+            (to, Rect::new(p.x + i as f32 * (fw + 10.0), p.bottom() + 10.0, fw, PICK_H))
+        }));
         if on {
             self.shelf.zones = zones.iter().map(|(c, z)| (*c, cv.to_view(z))).collect();
         }
         let to = self.drop_to(self.mouse);
-        let g = self.fx(cv, &p, op, 1.0, 0.0, 0.0);
+        let g = self.fx(cv, &all, op, 1.0, 0.0, 0.0);
         let (a, base) = (self.t.accent, Color { a: 1.0, ..self.t.fill });
-        cv.fill(&p.inset(-4.0), 20.0, base);
+        cv.fill(&all.inset(-4.0), 20.0, base);
         // Dock étroit à trois zones : les sous-titres ne tiennent plus.
         let roomy = w >= 190.0;
         for (c, z) in &zones {
@@ -322,10 +348,32 @@ impl Ui {
                 DropTo::Keep => ("inbox", "Garder sur l'étagère", "Garder", "Pour le ressortir ailleurs"),
                 DropTo::Phone => ("phone", "Envoyer au téléphone", "Téléphone", "Dans ses téléchargements"),
                 DropTo::Ask => ("sparkles", "Demander à Aeria", "Demander", "Pour en parler dans le chat"),
+                DropTo::Friend(_) | DropTo::Friends => ("users", "", "", ""),
             };
-            let lit = self.on(key("zone", *c as usize), to == *c, 200.0, Ease::Css);
+            let n = match c {
+                DropTo::Keep => 0,
+                DropTo::Phone => 1,
+                DropTo::Ask => 2,
+                DropTo::Friends => 3,
+                DropTo::Friend(i) => 4 + *i as usize,
+            };
+            let lit = self.on(key("zone", n), to == *c, 200.0, Ease::Css);
             cv.fill(z, 18.0, a.fade(lerp(0.05, 0.24, lit)));
             cv.border(z, 18.0, lerp(1.0, 2.0, lit), a.mix(lit, self.t.stroke_hi));
+            if matches!(c, DropTo::Friend(_) | DropTo::Friends) {
+                let who = if let DropTo::Friend(i) = c { picks.get(*i as usize) } else { None };
+                let name = who.map_or("Amis…".to_string(), |w| w.1.clone());
+                let st = text(13.5, 650);
+                let room = z.w - 28.0 - 10.0 - 24.0;
+                let tw = cv.width(&name, &st).min(room);
+                let f = Rect::new(z.cx() - (tw + 38.0) / 2.0, z.cy() - 14.0, 28.0, 28.0);
+                match who {
+                    Some(w) => self.face(cv, &w.0, &w.1, &f),
+                    None => cv.icon(icon, &f.inset(4.0), a, 1.8, false),
+                }
+                cv.text(&name, &st, f.right() + 10.0, z.cy() - st.line / 2.0, tw + 1.0, self.t.fg);
+                continue;
+            }
             let k = lerp(30.0, 36.0, lit);
             cv.icon(icon, &Rect::centered(z.cx(), z.cy() - 30.0, k, k), a, 1.8, false);
             cv.text_in(if roomy { title } else { brief }, &text(15.0, 650), &Rect::new(z.x, z.cy() + 2.0, z.w, 22.0), self.t.fg);

@@ -76,6 +76,69 @@ pub fn get(host: &str, path: &str, headers: &str, timeout: i32) -> Result<Reply>
     }
 }
 
+/// Connexion gardée d'une requête à l'autre : seule la première paie son ouverture. Pour une suite de requêtes au
+/// même serveur ; à garder dans un seul fil.
+pub struct Link {
+    // Dans cet ordre : le serveur se ferme avant la session.
+    server: Handle,
+    _session: Handle,
+    /// port local de la dernière requête, pour vérifier que la connexion est bien la même
+    #[cfg(test)]
+    port: u16,
+}
+
+impl Link {
+    pub fn open(host: &str) -> std::result::Result<Link, String> {
+        let host = wide(host);
+        let open = || unsafe {
+            let session = Handle::new(WinHttpOpen(w!("Aeria/1.0"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0))?;
+            WinHttpSetTimeouts(session.0, 0, 30_000, 60_000, 120_000)?;
+            let server = Handle::new(WinHttpConnect(session.0, PCWSTR(host.as_ptr()), 443, 0))?;
+            Ok(Link { server, _session: session, #[cfg(test)] port: 0 })
+        };
+        open().map_err(|e: Error| e.to_string())
+    }
+
+    /// Code et contenu de la réponse. `headers` : lignes terminées par `\r\n`.
+    pub fn ask(&mut self, method: &str, path: &str, headers: &str, body: &[u8]) -> std::result::Result<(u32, Vec<u8>), String> {
+        let (method, path, headers) = (wide(method), wide(path), wide(headers));
+        #[cfg_attr(not(test), allow(unused_mut))]
+        let mut run = || unsafe {
+            let (verb, target, nul) = (PCWSTR(method.as_ptr()), PCWSTR(path.as_ptr()), PCWSTR::null());
+            let request = Handle::new(WinHttpOpenRequest(self.server.0, verb, target, nul, nul, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
+            let (extra, n) = (&headers[..headers.len() - 1], body.len() as u32);
+            let data = (n > 0).then_some(body.as_ptr() as *const c_void);
+            WinHttpSendRequest(request.0, (!extra.is_empty()).then_some(extra), data, n, n, 0)?;
+            WinHttpReceiveResponse(request.0, std::ptr::null_mut())?;
+            #[cfg(test)]
+            {
+                // WINHTTP_CONNECTION_INFO, absente de la bibliothèque : sa taille, puis à 8 octets l'adresse locale
+                // (famille, port) et l'adresse distante, 128 octets chacune.
+                let mut info = [0u64; 33];
+                let mut size = size_of_val(&info) as u32;
+                info[0] = size as u64;
+                WinHttpQueryOption(request.0, WINHTTP_OPTION_CONNECTION_INFO, Some(info.as_mut_ptr() as *mut c_void), &mut size)?;
+                let local = info[1].to_ne_bytes();
+                self.port = u16::from_be_bytes([local[2], local[3]]);
+            }
+            let (mut status, mut size) = (0u32, 4u32);
+            let out = Some(&mut status as *mut u32 as *mut c_void);
+            WinHttpQueryHeaders(request.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nul, out, &mut size, std::ptr::null_mut())?;
+            // Lue jusqu'au bout : sinon la connexion ne peut pas resservir.
+            let (mut got, mut part) = (Vec::new(), vec![0u8; 64 << 10]);
+            loop {
+                let mut n = 0;
+                WinHttpReadData(request.0, part.as_mut_ptr() as _, part.len() as u32, &mut n)?;
+                if n == 0 || got.len() > MAX {
+                    return Ok((status, got));
+                }
+                got.extend_from_slice(&part[..n as usize]);
+            }
+        };
+        run().map_err(|e: Error| format!("serveur injoignable (code {})", e.code().0 as u32 & 0xFFFF))
+    }
+}
+
 /// Télécharge `https://host/path` dans `dest` (redirections suivies), en vérifiant le SHA-256 et sans dépasser
 /// `max` octets. `progress` reçoit 0-100. Le fichier n'existe à la fin que si tout est bon.
 pub fn download(host: &str, path: &str, dest: &std::path::Path, max: u64, sha256: &str, progress: &mut dyn FnMut(u8)) -> std::result::Result<(), String> {
@@ -239,6 +302,21 @@ pub fn query(params: &[(&str, String)]) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// Avec Internet : `cargo test connexion_gardee -- --ignored --nocapture`. Même port local = même connexion.
+    #[test]
+    #[ignore]
+    fn connexion_gardee() {
+        let mut l = super::Link::open("example.com").unwrap();
+        let mut ports = Vec::new();
+        for (method, body) in [("GET", vec![]), ("POST", vec![7u8; 20_000]), ("GET", vec![]), ("GET", vec![])] {
+            let start = std::time::Instant::now();
+            let (status, got) = l.ask(method, "/", "", &body).unwrap();
+            println!("{method} {status} {} octets, {} ms, port {}", got.len(), start.elapsed().as_millis(), l.port);
+            ports.push(l.port);
+        }
+        assert!(ports[0] != 0 && ports.iter().all(|p| *p == ports[0]), "{ports:?}");
+    }
+
     #[test]
     fn requete_encodee() {
         let q = super::query(&[("q", "Été & nuit".into()), ("duration", "214".into())]);

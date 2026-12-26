@@ -131,12 +131,22 @@ fn open_target(v: &str) {
 }
 
 /// Sélecteur de fichiers GTK, sur le fil de l'interface (GTK n'en a qu'un) ; renvoie les chemins choisis.
-fn choose(owner: isize, title: &str, many: bool) -> Vec<std::path::PathBuf> {
+fn choose(owner: isize, title: &str, many: bool, images: bool) -> Vec<std::path::PathBuf> {
     unsafe {
         let t = cstr(title);
         let (cancel, ok) = (cstr("_Annuler"), cstr("_Ouvrir"));
         let d = gtk_file_chooser_dialog_new(t.as_ptr(), owner as Obj, 0, cancel.as_ptr(), -6i32, ok.as_ptr(), -3i32, std::ptr::null::<i8>());
         gtk_file_chooser_set_select_multiple(d, many as gboolean);
+        if images {
+            let f = gtk_file_filter_new();
+            let name = cstr("Images");
+            gtk_file_filter_set_name(f, name.as_ptr());
+            for m in ["jpeg", "png", "webp", "bmp", "gif", "heic", "avif", "tiff"] {
+                let m = cstr(&format!("image/{m}"));
+                gtk_file_filter_add_mime_type(f, m.as_ptr());
+            }
+            gtk_file_chooser_add_filter(d, f);
+        }
         let mut out = Vec::new();
         if gtk_dialog_run(d) == -3 {
             let list = gtk_file_chooser_get_filenames(d);
@@ -156,16 +166,24 @@ fn choose(owner: isize, title: &str, many: bool) -> Vec<std::path::PathBuf> {
 
 /// Fenêtre de choix d'une appli ou d'un fichier, pour une étape d'un mode.
 pub fn pick(feed: &Feed, owner: isize) {
-    let p = choose(owner, "Choisir une application ou un fichier", false);
+    let p = choose(owner, "Choisir une application ou un fichier", false, false);
     feed.send(News::Picked(p.first().map(|p| p.display().to_string()).unwrap_or_default()));
 }
 
 /// Fenêtre de choix des fichiers à joindre à un message ; ils sont lus sur un fil de fond.
 pub fn pick_files(feed: &Feed, owner: isize) {
-    let paths = choose(owner, "Joindre un fichier (image, PDF, texte)", true);
+    let paths = choose(owner, "Joindre un fichier (image, PDF, texte)", true, false);
     if !paths.is_empty() {
         let feed = feed.clone();
         std::thread::spawn(move || feed.send(News::Files(read_files(&paths))));
+    }
+}
+
+/// Fenêtre de choix de la photo de profil ; elle est lue et réduite sur un fil de fond.
+pub fn pick_photo(feed: &Feed, owner: isize) {
+    if let Some(p) = choose(owner, "Choisir ta photo de profil", false, true).into_iter().next() {
+        let feed = feed.clone();
+        std::thread::spawn(move || feed.send(News::Photo(crate::photo::load(&p))));
     }
 }
 

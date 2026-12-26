@@ -619,7 +619,7 @@ mod tests {
         assert!(ui.update.whats_new_empty() && !ui.update.reading());
         // Revu depuis les réglages : son texte vient avec, et l'annonce du téléphone attend.
         ui.click(Act::FilmOpen);
-        assert!(ui.update.whats_new[0].0 == "2.4.2" && !ui.update.whats_new_empty() && !ui.update.reading());
+        assert!(ui.update.whats_new[0].0 == film::latest().unwrap().version && !ui.update.whats_new_empty() && !ui.update.reading());
 
         // Seul le film est redessiné entre deux images ; plus rien ne tourne une fois fini.
         ui.m.set("reduceMotion", true); // cartes posées tout de suite

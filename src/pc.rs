@@ -6,7 +6,7 @@ use crate::appnotifs::open;
 #[path = "linux/pc.rs"]
 mod sys;
 #[cfg(not(windows))]
-pub use sys::{open_file, pick, pick_files, run_steps, AppWatch};
+pub use sys::{open_file, pick, pick_files, pick_photo, run_steps, AppWatch};
 #[cfg(not(windows))]
 use sys::search_all;
 use crate::clock::valid_date;
@@ -363,6 +363,32 @@ pub fn pick_files(feed: &Feed, owner: isize) {
                 [] => Vec::new(),
             };
             feed.send(News::Files(read_files(&paths)));
+        }
+        CoUninitialize();
+    });
+}
+
+/// Fenêtre de choix de la photo de profil ; elle est lue et réduite sur ce fil.
+#[cfg(windows)]
+pub fn pick_photo(feed: &Feed, owner: isize) {
+    let feed = feed.clone();
+    std::thread::spawn(move || unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let mut file = [0u16; 1024];
+        let filter = wide("Images\0*.jpg;*.jpeg;*.png;*.webp;*.bmp;*.gif;*.heic;*.avif;*.tif;*.tiff\0");
+        let mut ofn = OPENFILENAMEW {
+            lStructSize: size_of::<OPENFILENAMEW>() as u32,
+            hwndOwner: HWND(owner as _),
+            lpstrFilter: PCWSTR(filter.as_ptr()),
+            lpstrFile: PWSTR(file.as_mut_ptr()),
+            nMaxFile: file.len() as u32,
+            lpstrTitle: w!("Choisir ta photo de profil"),
+            Flags: OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR,
+            ..Default::default()
+        };
+        if GetOpenFileNameW(&mut ofn).as_bool() {
+            let end = file.iter().position(|c| *c == 0).unwrap_or(0);
+            feed.send(News::Photo(crate::photo::load(std::path::Path::new(&String::from_utf16_lossy(&file[..end])))));
         }
         CoUninitialize();
     });

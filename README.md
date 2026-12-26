@@ -53,7 +53,13 @@ Tes rappels, notes et clés sont conservés quand tu désinstalles ou mets à jo
   modèle installé sur le téléphone, hors ligne.
 - **Toc toc** (Réglages › Compte, avec un compte) : choisis un pseudo, ajoute un ami par son pseudo ou son code, et toque
   chez lui depuis la carte Amis d'Aujourd'hui. Son dock lui propose de répondre « 👍 OK », « 5 min » ou « Pas dispo ». Les
-  échanges sont chiffrés entre vous deux : le serveur voit seulement les pseudos, qui est ami avec qui, et quand un message passe.
+  échanges sont chiffrés entre vous deux : le serveur voit seulement les pseudos, qui est ami avec qui, l'heure et la taille
+  de ce qui passe.
+- **Photo de profil** : dans Réglages › Compte. Elle est réduite, rangée chiffrée dans ton compte (tu la retrouves sur tes autres
+  PC) et envoyée chiffrée à tes amis.
+- **Fichiers à un ami** : glisse-les sur le dock et lâche-les sur la carte à son nom. S'il accepte, ils passent en direct,
+  chiffrés, sans être gardés sur le serveur : les deux PC doivent être allumés, et l'envoi reprend après une coupure
+  (20 fichiers à la fois, 100 Mo chacun, 500 Mo en tout). Ils arrivent dans Téléchargements/Aeria.
 - Linux : pas de notifications des autres applis (aucun bureau ne permet de les relire), pas de mise à jour
   automatique (installe le nouveau paquet), capture d'écran impossible sous Wayland.
 
@@ -178,6 +184,8 @@ confirmation la première fois). Toutes les APK doivent être signées par la m�
 | `src/ui/film.rs`, `src/ui/film/` | animations des nouveautés : lecteur, briques communes, un module par film |
 | `src/sync.rs`, `src/relay.rs` | synchro : règles et chiffrement ; client du serveur relais |
 | `src/remote.rs` | questions posées sur le téléphone, répondues par Claude Code sur le PC |
+| `src/pass.rs` | fichiers envoyés en direct à un ami |
+| `src/photo.rs`, `src/sound.rs` | photo de profil, son du toc toc |
 | `src/friends.rs`, `src/ui/friends.rs` | « Toc toc » : clés et messages entre amis ; profil, amis, pastille |
 | `src/ui/devices.rs`, `src/ui/phone.rs` | Réglages › Compte (synchro, jumelage par QR code) ; annonce de l'appli Android |
 | `src/linux/` | Linux : `ffi.rs` (liaisons C), `window.rs` (hôte GTK), `http.rs` (libcurl), `platform.rs`, `mpris.rs`, `pc.rs`, `appnotifs.rs` |

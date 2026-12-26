@@ -46,6 +46,8 @@ pub(super) struct Ask {
     /// repère de l'heure d'arrivée, pour l'animation
     pub key: u64,
     pub icon: &'static str,
+    /// ami dont la photo remplace l'icône, s'il en a une : `uid`, pseudo
+    pub face: Option<(String, String)>,
     pub title: String,
     pub detail: String,
     /// rouge pour une alerte, sinon l'accent
@@ -182,6 +184,7 @@ impl Ui {
         let acts = [Act::PillDone(a.id.clone()), Act::PillSnooze(a.id.clone())];
         Some(Ask {
             key: key("alarm-in", &a.id),
+            face: None,
             icon: if a.id == "timer" { "timer" } else { "bell" },
             buttons: answers(&a.id).into_iter().zip(acts).collect(),
             title: a.title,
@@ -405,6 +408,8 @@ impl Ui {
                 let h = 4.0 + 14.0 * (0.12 + 0.88 * level) * lerp(0.35, 1.0, wave);
                 cv.fill(&Rect::centered(c.cx() + (i as f32 - 2.0) * 4.5, c.cy(), 2.5, h), 1.25, Color::WHITE);
             }
+        } else if let Some((uid, who)) = a.face.as_ref().filter(|f| self.m.face(&f.0).is_some()) {
+            self.face(cv, uid, who, &c);
         } else if a.red && a.icon == "bell" {
             self.bell(cv, &icon, 2.0, 1100.0, Color::WHITE);
         } else {
