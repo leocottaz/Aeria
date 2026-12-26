@@ -11,6 +11,7 @@ mod update;
 mod phone;
 mod chat;
 mod field;
+mod film;
 mod mini;
 mod moment;
 mod music;
@@ -96,6 +97,10 @@ pub enum Act {
     UpdLater,
     UpdSkip,
     WhatsNewClose,
+    /// film des nouveautés : l'ouvrir depuis les réglages, le reprendre au début, passer au texte et en revenir
+    FilmOpen,
+    FilmReplay,
+    FilmText,
     /// annonce de l'appli Android : l'ouvrir, aller à une étape, fermer, aller au jumelage
     PhoneOpen,
     PhoneStep(usize),
@@ -1131,7 +1136,7 @@ impl Ui {
             Act::Pin => self.cmds.push(Cmd::Pin(!self.pinned)),
             Act::Pill => self.pill_click(),
             Act::Mic(f) => self.mic(f),
-            Act::UpdCheck | Act::UpdReleases | Act::UpdInstall | Act::UpdLater | Act::UpdSkip | Act::WhatsNewClose => self.update_click(a),
+            Act::UpdCheck | Act::UpdReleases | Act::UpdInstall | Act::UpdLater | Act::UpdSkip | Act::WhatsNewClose | Act::FilmOpen | Act::FilmReplay | Act::FilmText => self.update_click(a),
             Act::PhoneOpen | Act::PhoneStep(_) | Act::PhoneClose | Act::PhonePair => self.phone_click(a),
             Act::VoiceDownload | Act::VoiceDelete | Act::PillClose => self.voice_click(a),
             Act::AlertDone | Act::AlertSnooze => {
@@ -1404,10 +1409,10 @@ impl Ui {
         self.update_hover();
     }
 
-    /// Zones de la vue qui bougent sans cesse : l'orbe jusqu'à sa pastille, sans toucher à l'horloge, et le
-    /// mini-lecteur pendant la lecture.
-    pub fn live_areas(&self) -> [Option<Rect>; 2] {
-        [Some(self.orb_rect().inset(-5.0)), self.music.live.map(|r| r.inset(-1.0))]
+    /// Zones de la vue qui bougent sans cesse : l'orbe jusqu'à sa pastille, sans toucher à l'horloge, le
+    /// mini-lecteur pendant la lecture, et le film des nouveautés.
+    pub fn live_areas(&self) -> [Option<Rect>; 3] {
+        [Some(self.orb_rect().inset(-5.0)), self.music.live.map(|r| r.inset(-1.0)), self.update.film_area()]
     }
 
     /// Redessine seulement la zone `i` et le verre derrière elle.
@@ -1417,6 +1422,11 @@ impl Ui {
         let keep = self.hits.len();
         cv.save();
         cv.translate(ox, -cut);
+        if i == 2 {
+            self.film_live(cv);
+            cv.restore();
+            return;
+        }
         self.glass_shell(cv);
         match (i, self.music.live) {
             (0, _) => self.orb(cv, &self.orb_rect()),

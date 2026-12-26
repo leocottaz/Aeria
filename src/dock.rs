@@ -1016,7 +1016,7 @@ impl Dock {
         }
     }
 
-    /// Image où seuls l'orbe et le mini-lecteur ont bougé.
+    /// Image où seuls l'orbe, le mini-lecteur et le film des nouveautés ont bougé.
     fn render_live(&mut self) {
         let now = self.now();
         let f = self.frame;
@@ -1070,6 +1070,11 @@ impl Dock {
         // Mesures (données d'essai seulement) : `AERIA_PANEL=1` ouvre et épingle le panneau.
         if crate::store::trial() && std::env::var_os("AERIA_PANEL").is_some() {
             self.ui.pinned = true;
+            self.open_panel();
+        }
+        // Essai : `AERIA_FILM=1` montre le dernier film des nouveautés, comme après une mise à jour.
+        if crate::store::trial() && std::env::var_os("AERIA_FILM").is_some() {
+            self.ui.film_open();
             self.open_panel();
         }
         loop {

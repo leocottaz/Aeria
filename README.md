@@ -122,7 +122,8 @@ git tag v1.5.0 && git push origin v1.5.0
 ```
 
 Avant de taguer, ajouter la section `## X.Y.Z` de [`CHANGELOG.md`](CHANGELOG.md) : elle devient le texte de la release
-et l'écran « Nouveautés » de l'application (le workflow échoue si elle manque). GitHub Actions
+et l'écran « Nouveautés » de l'application (le workflow échoue si elle manque). Pour une grosse version, ajouter aussi une
+animation dans `src/ui/film/` et son entrée dans `FILMS` : Aeria la joue à la place du texte, à la version finale seulement. GitHub Actions
 (`.github/workflows/release.yml`) construit l'installateur Windows, le ZIP, le `.deb`, l'archive
 Linux et l'APK Android, écrit `SHA256SUMS` et les attache à la Release. L'APK n'est construit que si les secrets
 `ANDROID_KEYSTORE` (clé en base64) et `ANDROID_KEYSTORE_PASSWORD` existent dans le dépôt
@@ -171,6 +172,7 @@ confirmation la première fois). Toutes les APK doivent être signées par la m�
 | `src/write.rs`, `src/ui/write.rs`, `src/linux/hands.rs` | « Dis-le, c'est écrit » : touche, sélection, rédaction, collage (X11 sous Linux) ; pastille |
 | `src/voice.rs`, `src/ui/listen.rs`, `native/whisper_shim.cpp` | micro, mot de réveil, Whisper ; page Voix et pilule |
 | `src/updater.rs`, `src/ui/update.rs` | Releases GitHub, téléchargement vérifié, bannière et nouveautés |
+| `src/ui/film.rs`, `src/ui/film/` | animations des nouveautés : lecteur, briques communes, un module par film |
 | `src/sync.rs`, `src/relay.rs` | synchro : règles et chiffrement ; client du serveur relais |
 | `src/remote.rs` | questions posées sur le téléphone, répondues par Claude Code sur le PC |
 | `src/ui/devices.rs`, `src/ui/phone.rs` | Réglages › Appareils (compte, jumelage par QR code) ; annonce de l'appli Android |

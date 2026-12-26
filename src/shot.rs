@@ -55,6 +55,18 @@ pub fn run(dir: &str) {
         ("upd-banner", State::Panel, Tab::Settings, vec![Ui::page("system")]),
         ("upd-busy", State::Panel, Tab::Today, vec![]),
         ("upd-notes", State::Panel, Tab::Today, vec![]),
+        ("film-1.5", State::Panel, Tab::Today, vec![]),
+        ("film-4.9", State::Panel, Tab::Today, vec![]),
+        ("film-7.2", State::Panel, Tab::Today, vec![]),
+        ("film-9.5", State::Panel, Tab::Today, vec![]),
+        ("film-13.5", State::Panel, Tab::Today, vec![]),
+        ("film-17.6", State::Panel, Tab::Today, vec![]),
+        ("film-24.9", State::Panel, Tab::Today, vec![]),
+        ("film-26.45", State::Panel, Tab::Today, vec![]),
+        ("film-29.8", State::Panel, Tab::Today, vec![]),
+        ("film-text", State::Panel, Tab::Today, vec![Act::FilmText]),
+        ("film-small", State::Panel, Tab::Today, vec![]),
+        ("film-light", State::Panel, Tab::Today, vec![]),
         ("phone-0", State::Panel, Tab::Today, vec![]),
         ("phone-1", State::Panel, Tab::Today, vec![]),
         ("phone-2", State::Panel, Tab::Today, vec![]),
@@ -69,6 +81,7 @@ pub fn run(dir: &str) {
         ("peek", State::Peek, Tab::Today, vec![]),
         ("progress", State::Progress, Tab::Today, vec![]),
     ];
+    film_cost(&mut ui, &mut cv);
     let w = (ui.full_w() * SCALE).round() as i32;
     let h = ((INSET + BAR_H + panel_h + 10.0) * SCALE).round() as i32;
     let s = Surface::new(w, h).expect("bitmap");
@@ -129,6 +142,18 @@ pub fn run(dir: &str) {
             "upd-banner" => ui.update_demo(None, false),
             "upd-busy" => ui.update_demo(Some(crate::updater::Step::Downloading(42)), false),
             "upd-notes" => ui.update_demo(None, true),
+            "film-small" => {
+                ui.m.set("width", 480);
+                ui.m.set("panelH", 320);
+                ui.film_demo(17.6);
+            }
+            "film-light" => {
+                ui.m.set("width", width);
+                ui.m.set("panelH", panel_h);
+                ui.act(Act::Dark(false));
+                ui.film_demo(7.2);
+            }
+            n if n.starts_with("film-") => ui.film_demo(n[5..].parse().unwrap_or(0.0)),
             "phone-0" | "phone-1" | "phone-2" | "phone-3" => {
                 ui.update_demo(None, false);
                 ui.act(Act::WhatsNewClose);
@@ -201,6 +226,9 @@ pub fn run(dir: &str) {
             if i >= 6 && name == "set-notifs-copy" {
                 ui.wheel(-30.0);
             }
+            if let Some(at) = name.strip_prefix("film-").and_then(|n| n.parse().ok()) {
+                ui.film_seek(at); // l'image demandée, une fois la carte en place
+            }
             let t = Instant::now();
             cv.begin(&s, &crate::gfx::Px { left: 0, top: 0, right: w, bottom: h }).expect("begin");
             ui.draw(&mut cv, 0.0, 0.0, now);
@@ -208,8 +236,48 @@ pub fn run(dir: &str) {
             ms = t.elapsed().as_secs_f64() * 1000.0;
             now += 150.0;
         }
+        if name == "film-light" {
+            ui.act(Act::Dark(true));
+        }
         std::fs::write(format!("{dir}/{name}_{}x{h}.raw", s.w), s.pixels()).expect("écriture");
         println!("{name} : {ms:.1} ms par image");
     }
 }
 
+/// Coût d'une image du film des nouveautés redessinée seule, sur toute sa durée, dans un grand dock.
+fn film_cost(ui: &mut Ui, cv: &mut Canvas) {
+    let (width, panel_h) = (ui.m.settings.width, ui.m.settings.panel_h);
+    ui.m.set("width", 960);
+    ui.m.set("panelH", 760);
+    let (w, h) = ((ui.full_w() * SCALE) as i32, ((INSET + BAR_H + 770.0) * SCALE) as i32);
+    let s = Surface::new(w, h).expect("bitmap");
+    let all = crate::gfx::Px { left: 0, top: 0, right: w, bottom: h };
+    ui.set_state(State::Panel, 0.0);
+    ui.film_demo(0.0);
+    let mut now = 1000.0;
+    for _ in 0..12 {
+        cv.begin(&s, &all).expect("begin");
+        ui.draw(cv, 0.0, 0.0, now);
+        cv.end().expect("end");
+        now += 150.0;
+    }
+    let mut times = vec![];
+    for i in 0..300 {
+        let Some(r) = ui.live_areas()[2] else { break };
+        ui.film_seek(i as f64 * 0.1);
+        let zone = crate::gfx::Px { left: (r.x * SCALE) as i32, top: (r.y * SCALE) as i32, right: (r.right() * SCALE).ceil() as i32, bottom: (r.bottom() * SCALE).ceil() as i32 };
+        let t = Instant::now();
+        cv.begin(&s, &zone).expect("begin");
+        ui.draw_live(cv, 2, 0.0, 0.0, now);
+        cv.end().expect("end");
+        times.push(t.elapsed().as_secs_f64() * 1000.0);
+        now += 33.0;
+    }
+    times.sort_by(f64::total_cmp);
+    if let (Some(max), n) = (times.last(), times.len()) {
+        println!("film seul ({w}x{h}) : médiane {:.1} ms, 95 % {:.1} ms, max {max:.1} ms", times[n / 2], times[n * 95 / 100]);
+    }
+    ui.act(Act::WhatsNewClose);
+    ui.m.set("width", width);
+    ui.m.set("panelH", panel_h);
+}

@@ -2,6 +2,7 @@
 //! bannière « Version X disponible » en bas du panneau, carte des nouveautés après une mise à jour.
 //! Le travail (GitHub, téléchargement vérifié, installateur) est dans `crate::updater`.
 
+use super::film::{self, Player};
 use super::*;
 use crate::updater::{self, Release, Step};
 use serde_json::Value;
@@ -11,6 +12,7 @@ const SMALL: Style = text(11.5, 400);
 const NOTES_SIZE: f32 = 14.0;
 const BTN: Style = text(13.0, 400);
 const BTN_STRONG: Style = text(13.0, 600);
+const TO_FILM: &str = "Voir l'animation";
 
 #[derive(Default)]
 pub struct UpdateView {
@@ -30,6 +32,8 @@ pub struct UpdateView {
     /// défilement de la carte des nouveautés, et son maximum
     wn_scroll: f32,
     wn_max: f32,
+    /// film des nouveautés, à la place de leur texte
+    pub(super) film: Option<Player>,
 }
 
 impl UpdateView {
@@ -37,7 +41,15 @@ impl UpdateView {
         self.notes_since.is_some()
     }
     pub(super) fn whats_new_empty(&self) -> bool {
-        self.whats_new.is_empty()
+        self.whats_new.is_empty() && self.film.is_none()
+    }
+    /// Le texte des nouveautés est à l'écran (et non leur film).
+    fn reading(&self) -> bool {
+        !self.whats_new.is_empty() && self.film.as_ref().is_none_or(|f| f.text)
+    }
+    /// Place du film, tant qu'il joue.
+    pub(super) fn film_area(&self) -> Option<Rect> {
+        self.film.as_ref()?.live.map(|(_, r)| r.inset(-1.0))
     }
 }
 
@@ -102,7 +114,11 @@ impl Ui {
         if let Some(seen) = self.update.notes_since.take() {
             self.m.save_key(LAST_SEEN, &v.into());
             let groups = updater::whats_new(&list, &seen, v);
-            if !groups.is_empty() {
+            // Animations réduites : le texte d'abord, le film seulement sur demande.
+            let text = self.m.settings.reduce;
+            let film = film::pick(&seen, v).filter(|_| !text || !groups.is_empty());
+            if film.is_some() || !groups.is_empty() {
+                self.update.film = film.map(|f| Player::new(f, text));
                 self.update.whats_new = groups;
                 self.update.wn_scroll = 0.0;
                 self.cmds.push(Cmd::Open); // le dock est rangé au démarrage : on le déroule pour montrer la carte
@@ -199,7 +215,19 @@ impl Ui {
             }
             Act::WhatsNewClose => {
                 self.update.whats_new.clear();
+                self.update.film = None;
                 self.update.wn_scroll = 0.0;
+            }
+            Act::FilmOpen => self.film_open(),
+            Act::FilmReplay => {
+                if let Some(f) = &mut self.update.film {
+                    f.replay();
+                }
+            }
+            Act::FilmText => {
+                if let Some(f) = &mut self.update.film {
+                    f.text = !f.text;
+                }
             }
             _ => {}
         }
@@ -212,14 +240,41 @@ impl Ui {
         self.update.latest = Some(Release { tag: "v0.5.0".into(), version: "0.5.0".into(), url: updater::RELEASES.into(), notes: items.clone() });
         self.update.busy = step;
         self.update.status = "La version 0.5.0 est disponible.".into();
+        self.update.film = None;
         self.update.whats_new = if notes { vec![("0.5.0".into(), items), ("0.4.2".into(), "- Correctifs du minuteur.".into())] } else { vec![] };
+    }
+
+    /// Captures : le film à l'instant donné, puis son texte.
+    #[cfg(feature = "shot")]
+    pub fn film_demo(&mut self, secs: f64) {
+        self.update_demo(None, true);
+        self.update.latest = None;
+        self.update.film = film::latest().map(|f| Player::new(f, false));
+        self.film_seek(secs);
+    }
+
+    #[cfg(feature = "shot")]
+    pub fn film_seek(&mut self, secs: f64) {
+        if let Some(f) = &mut self.update.film {
+            f.seek(secs);
+        }
+    }
+
+    /// Joue le dernier film (bouton « Revoir », ou `AERIA_FILM=1` dans un dock d'essai).
+    pub fn film_open(&mut self) {
+        let Some(f) = film::latest() else { return };
+        self.update.film = Some(Player::new(f, false));
+        self.update.whats_new = film::notes(f).into_iter().collect();
+        self.update.wn_scroll = 0.0;
+        self.next = self.now;
     }
 
     // -------------------------------------------------------------- carte des Réglages
 
     /// Carte « Mises à jour » de la page Système, à partir de `top`. Renvoie sa hauteur.
     pub(super) fn update_card(&mut self, cv: &mut Canvas, r: &Rect, top: f32) -> f32 {
-        let h = 35.4 + 160.0 + 8.0 + 16.0 + super::settings::FOOT;
+        let last = film::latest();
+        let h = 35.4 + 160.0 + if last.is_some() { 40.0 } else { 0.0 } + 8.0 + 16.0 + super::settings::FOOT;
         let c = self.section(cv, Rect::new(r.x, top, r.w, h), "Mises à jour");
         let row = text(12.5, 400);
         let mut y = top + 35.4;
@@ -244,7 +299,16 @@ impl Ui {
             self.ghost_text(cv, act, label, &Rect::new(x, y + 5.4, w, 30.0), false);
             x -= 8.0;
         }
-        y += 40.0 + 8.0;
+        y += 40.0;
+        if let Some(f) = last {
+            cv.rule(c.x, y, c.w, self.t.stroke);
+            let w = cv.width("Revoir", &BTN) + 22.0;
+            let label = format!("Dernière animation : {}", f.title);
+            cv.text(&label, &row, c.x, y + 20.4 - row.line / 2.0, c.w - w - 12.0, self.t.fg);
+            self.ghost_text(cv, Act::FilmOpen, "Revoir", &Rect::new(c.right() - w, y + 5.4, w, 30.0), false);
+            y += 40.0;
+        }
+        y += 8.0;
         let status = self.update.status.clone();
         cv.text(&status, &super::settings::HINT, c.x, y, c.w, self.t.fg3);
         h
@@ -301,7 +365,7 @@ impl Ui {
 
     /// Molette sur la carte des nouveautés : elle défile (renvoie `true`).
     pub(super) fn update_wheel(&mut self, dy: f32) -> bool {
-        if self.state != State::Panel || self.update.whats_new.is_empty() {
+        if self.state != State::Panel || !self.update.reading() {
             return false;
         }
         self.update.wn_scroll = (self.update.wn_scroll - dy * 60.0).clamp(0.0, self.update.wn_max);
@@ -381,14 +445,22 @@ impl Ui {
             self.fx_end(cv, g);
         }
 
-        // Nouveautés
-        let groups = self.update.whats_new.clone();
-        let show = panel && !groups.is_empty();
+        // Nouveautés : film ou texte
+        if let Some(f) = &mut self.update.film {
+            f.live = None;
+        }
+        let reading = self.update.reading();
+        let show = panel && !self.update.whats_new_empty();
         let op = self.on(key("wn-op", 0), show, 300.0, Ease::Css);
         let tf = self.on(key("wn-tf", 0), show, 500.0, Ease::Spring);
-        if op <= 0.003 || groups.is_empty() {
+        if op <= 0.003 || self.update.whats_new_empty() {
             return;
         }
+        self.music.live = None; // le mini-lecteur, redessiné seul, passerait par-dessus la carte
+        if !reading {
+            return self.film_view(cv, op, tf);
+        }
+        let groups = self.update.whats_new.clone();
         let full = self.full_w();
         let w = 520f32.min(full - 48.0);
         let inner = w - 2.0 - 36.0;
@@ -430,6 +502,109 @@ impl Ui {
         let bw = cv.width("Compris", &BTN_STRONG) + 28.0;
         let b = Rect::new(r.right() - 1.0 - 18.0 - bw, r.bottom() - 1.0 - 12.0 - 30.0, bw, 30.0);
         self.white_button(cv, Act::WhatsNewClose, "Compris", &b, true);
+        if self.update.film.is_some() {
+            let w = cv.width(TO_FILM, &BTN) + 22.0;
+            self.ghost_text(cv, Act::FilmText, TO_FILM, &Rect::new(x, b.y, w, 30.0), true);
+        }
         self.fx_end(cv, g);
+    }
+
+    /// Fond de la carte du film, repeint sous l'image quand elle est redessinée seule.
+    pub(super) fn film_card(&mut self, cv: &mut Canvas, r: &Rect) {
+        self.tinted_card(cv, r, false, (0.32, 0.22));
+    }
+
+    /// Carte du film : l'image, puis les boutons.
+    fn film_view(&mut self, cv: &mut Canvas, op: f32, tf: f32) {
+        let full = self.full_w();
+        let panel_h = self.m.settings.panel_h;
+        let gap = if panel_h < 420.0 { 10.0 } else { 20.0 };
+        let (pad, foot) = (13.0, 10.0 + 30.0 + 13.0);
+        let head = 20.0 + 10.0; // titre
+        // La plus grande image 16:9 qui tient dans le panneau.
+        let w = (self.m.settings.width - 24.0 - 2.0 * pad).min((panel_h - 2.0 * gap - pad - head - foot) * 16.0 / 9.0).min(900.0).floor();
+        let h = (w * 9.0 / 16.0).round();
+        let r = Rect::new((full - w) / 2.0 - pad, INSET + BAR_H + (panel_h - h - pad - head - foot) / 2.0, w + 2.0 * pad, h + pad + head + foot);
+        let view = Rect::new(r.x + pad, r.y + pad + head, w, h);
+        let g = self.fx(cv, &r, op, lerp(0.94, 1.0, tf), 0.0, lerp(16.0, 0.0, tf));
+        self.film_card(cv, &r);
+        self.hit(cv, Act::Shield, &r, Cursor::Arrow);
+        if let Some(f) = &self.update.film {
+            let title = format!("Nouveauté de la version {}", f.version());
+            cv.icon("sparkles", &Rect::new(view.x + 1.0, r.y + pad + 1.5, 17.0, 17.0), Color::WHITE, 2.0, false);
+            cv.text(&title, &text(15.0, 650).line(20.0), view.x + 26.0, r.y + pad, w - 26.0, Color::WHITE);
+        }
+        self.film_frame(cv, &view);
+        let y = view.bottom() + 10.0;
+        let detail = !self.update.whats_new.is_empty();
+        let mut x = view.x;
+        for (label, act) in [("Lire le détail", Act::FilmText), ("Revoir", Act::FilmReplay)] {
+            if act == Act::FilmText && !detail {
+                continue;
+            }
+            let w = cv.width(label, &BTN) + 22.0;
+            self.ghost_text(cv, act, label, &Rect::new(x, y, w, 30.0), true);
+            x += w + 8.0;
+        }
+        let bw = cv.width("Compris", &BTN_STRONG) + 28.0;
+        self.white_button(cv, Act::WhatsNewClose, "Compris", &Rect::new(view.right() - bw, y, bw, 30.0), true);
+        self.fx_end(cv, g);
+        // Entre deux dessins complets, seule l'image avance ; pas tant que la carte arrive ou qu'autre chose la couvre.
+        let covered = self.toast.is_some() || self.popup.is_some() || self.dropping || self.update_pending() || self.update.busy.is_some();
+        let settled = op >= 0.995 && (tf - 1.0).abs() < 0.001;
+        let Some(f) = &mut self.update.film else { return };
+        if f.done() {
+            return;
+        }
+        if settled && !covered {
+            f.live = Some((r, view));
+            self.orb_next = self.orb_next.min(self.now + 33.0);
+        } else {
+            self.soon(33.0);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn carte_film_puis_texte() {
+        let dir = std::env::temp_dir().join(format!("aeria-nouveautes-{}", std::process::id()));
+        let mut ui = Ui::new(crate::model::Model::load(crate::store::Store::at(dir.clone())));
+        ui.set_state(State::Panel, 0.0);
+        ui.update.whats_new = vec![("2.4.0".into(), "- x".into())];
+        assert!(ui.update.reading());
+        ui.click(Act::FilmOpen);
+        assert!(!ui.update.reading() && !ui.update_wheel(-1.0)); // la molette ne sert qu'au texte
+        ui.click(Act::FilmText);
+        assert!(ui.update.reading() && ui.update_wheel(-1.0));
+        ui.click(Act::FilmReplay);
+        assert!(!ui.update.reading());
+        ui.click(Act::WhatsNewClose);
+        assert!(ui.update.whats_new_empty() && !ui.update.reading());
+        // Revu depuis les réglages : son texte vient avec, et l'annonce du téléphone attend.
+        ui.click(Act::FilmOpen);
+        assert!(ui.update.whats_new[0].0 == "2.4.2" && !ui.update.whats_new_empty() && !ui.update.reading());
+
+        // Seul le film est redessiné entre deux images ; plus rien ne tourne une fois fini.
+        ui.m.set("reduceMotion", true); // cartes posées tout de suite
+        let (w, h) = (1100, 700);
+        let s = Surface::new(w, h).unwrap();
+        let mut cv = Canvas::new(1.0).unwrap();
+        let all = Px { left: 0, top: 0, right: w, bottom: h };
+        cv.begin(&s, &all).unwrap();
+        ui.draw(&mut cv, 0.0, 0.0, 10_000.0);
+        assert!(ui.live_areas()[2].is_some() && ui.orb_next <= 10_033.0);
+        ui.draw_live(&mut cv, 2, 0.0, 0.0, 10_033.0);
+        assert!(ui.orb_next > 10_033.0 && ui.next > 10_033.0);
+        ui.update.film.as_mut().unwrap().seek(1000.0);
+        ui.draw_live(&mut cv, 2, 0.0, 0.0, 10_066.0);
+        assert_eq!(ui.next, 10_066.0);
+        ui.draw(&mut cv, 0.0, 0.0, 10_066.0);
+        cv.end().unwrap();
+        assert!(ui.live_areas()[2].is_none() && ui.orb_next == f64::INFINITY);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

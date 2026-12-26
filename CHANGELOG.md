@@ -5,8 +5,16 @@ Notes de chaque version, de la plus récente à la plus ancienne. À la publicat
 (une ligne = une nouveauté, en texte simple). Un tag de test `vX.Y.Z-devN` prend la section `## X.Y.Z-devN` si elle
 existe, sinon celle de `## X.Y.Z`.
 
+Grosse version : lui ajouter aussi une animation (`src/ui/film/`, entrée dans `FILMS` avec le numéro final). Aeria la joue à
+la place du texte, qui reste derrière « Lire le détail ». Elle ne se lance jamais sur une version `-devN`.
+
 Les versions 1.4.0 et précédentes (version C++) : voir les
 [releases GitHub](https://github.com/leocottaz/Aeria/releases).
+
+## 2.4.2
+
+**Nouveautés :**
+- Les grosses mises à jour s'annoncent maintenant par une animation, directement dans le dock ; la première présente « Dis-le, c'est écrit ». « Lire le détail » montre le texte complet, et Réglages › Système permet de revoir la dernière.
 
 ## 2.4.0
 
