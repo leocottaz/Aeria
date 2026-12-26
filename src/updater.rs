@@ -242,6 +242,20 @@ fn notes(body: &str) -> String {
     lines.join("\n").trim().to_string()
 }
 
+/// Sections de CHANGELOG.md compilées dans l'exécutable : les nouveautés s'affichent dès le lancement, sans GitHub.
+pub fn embedded() -> Vec<Release> {
+    let log = include_str!("../CHANGELOG.md").replace("\r\n", "\n");
+    log.split("\n## ")
+        .skip(1)
+        .filter_map(|s| {
+            let (v, text) = s.split_once('\n')?;
+            let v = v.trim();
+            parse_full(v)?;
+            Some(Release { tag: format!("v{v}"), version: v.into(), url: RELEASES.into(), notes: notes(text) })
+        })
+        .collect()
+}
+
 /// Nouveautés entre la version d'avant (`seen`, vide : inconnue) et celle installée : (version, texte Markdown), la
 /// plus récente d'abord. Les notes d'une version reprennent celles de ses préversions (2.0.3 = 2.0.3-dev1, dev2…) :
 /// ce que `seen` ou une version antérieure annonçait déjà est retiré, et rien n'est affiché deux fois.

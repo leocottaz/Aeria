@@ -206,7 +206,7 @@ impl Dock {
         d.host.accept_drops(&d.feed);
         d.sync_voice();
         d.voice.status();
-        // Mises à jour : 8 s après le lancement si c'est dû (ou s'il y a des nouveautés à montrer).
+        // Mises à jour : 8 s après le lancement si c'est dû (ou s'il faut y chercher les nouveautés d'une préversion).
         d.update_at = if d.ui.update_start() { 8000.0 } else { crate::updater::CHECK_EVERY as f64 };
         Ok(d)
     }
@@ -339,7 +339,7 @@ impl Dock {
 
     fn open_panel(&mut self) {
         self.set_state(State::Panel, false);
-        self.hold(8000.0);
+        self.hold(self.ui.film_left().max(8000.0));
         self.host.activate();
     }
 

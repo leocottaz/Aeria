@@ -79,13 +79,34 @@ impl Ui {
             // Pas de version enregistrée : installation neuve (rien à montrer), ou mise à jour depuis une version
             // qui ne l'enregistrait pas encore (`welcomed` présent).
             let upgraded = if seen.is_empty() { self.kv("welcomed").is_some_and(|w| w.as_bool().unwrap_or(false)) } else { updater::is_newer(v, &seen) };
-            if upgraded {
-                self.update.notes_since = Some(seen);
-            } else {
+            if upgraded && !self.show_news(&seen, v, &updater::embedded()) {
+                self.update.notes_since = Some(seen); // rien dans l'exécutable (préversion) : demander à GitHub
+            } else if !upgraded {
                 self.m.save_key(LAST_SEEN, &v.into());
             }
         }
         self.update.notes_since.is_some() || self.update_due()
+    }
+
+    /// Montre ce qui a changé de `seen` à `v` : film ou texte. Faux s'il n'y a rien dans `list`.
+    fn show_news(&mut self, seen: &str, v: &str, list: &[Release]) -> bool {
+        let groups = updater::whats_new(list, seen, v);
+        if groups.is_empty() {
+            return false;
+        }
+        self.m.save_key(LAST_SEEN, &v.into());
+        // Animations réduites : le texte d'abord, le film seulement sur demande.
+        let text = self.m.settings.reduce;
+        self.update.film = film::pick(seen, v).map(|f| Player::new(f, text));
+        self.update.whats_new = groups;
+        self.update.wn_scroll = 0.0;
+        self.cmds.push(Cmd::Open); // le dock est rangé au démarrage : on le déroule pour montrer la carte
+        true
+    }
+
+    /// Temps (ms) que le dock doit rester ouvert sans la souris pour que le film se termine.
+    pub fn film_left(&self) -> f64 {
+        self.update.film.as_ref().filter(|f| !f.text && !f.done()).map_or(0.0, |f| f.left() + 3000.0)
     }
 
     /// La vérification automatique est-elle due ?
@@ -112,16 +133,8 @@ impl Ui {
         let v = updater::version();
         // Nouveautés depuis la version précédente (une seule fois par version).
         if let Some(seen) = self.update.notes_since.take() {
-            self.m.save_key(LAST_SEEN, &v.into());
-            let groups = updater::whats_new(&list, &seen, v);
-            // Animations réduites : le texte d'abord, le film seulement sur demande.
-            let text = self.m.settings.reduce;
-            let film = film::pick(&seen, v).filter(|_| !text || !groups.is_empty());
-            if film.is_some() || !groups.is_empty() {
-                self.update.film = film.map(|f| Player::new(f, text));
-                self.update.whats_new = groups;
-                self.update.wn_scroll = 0.0;
-                self.cmds.push(Cmd::Open); // le dock est rangé au démarrage : on le déroule pour montrer la carte
+            if !self.show_news(&seen, v, &list) {
+                self.m.save_key(LAST_SEEN, &v.into());
             }
         }
         let Some(r) = list.into_iter().next() else {
@@ -568,6 +581,26 @@ impl Ui {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Au premier lancement d'une nouvelle version, le film et les notes sont là tout de suite, sans GitHub.
+    #[test]
+    fn nouveautes_sans_attendre() {
+        let dir = std::env::temp_dir().join(format!("aeria-lancement-{}", std::process::id()));
+        let mut ui = Ui::new(crate::model::Model::load(crate::store::Store::at(dir.clone())));
+        let list = updater::embedded();
+        assert!(ui.show_news("2.3.1", "2.4.2", &list));
+        assert!(ui.update.film.is_some() && !ui.update.reading() && ui.film_left() > 30_000.0);
+        assert_eq!(ui.update.whats_new.iter().map(|g| g.0.as_str()).collect::<Vec<_>>(), ["2.4.2", "2.4.0"]);
+        assert!(ui.cmds.contains(&Cmd::Open) && ui.kv(LAST_SEEN) == Some("2.4.2".into()));
+        ui.click(Act::WhatsNewClose);
+        assert!(!ui.show_news("2.4.2", "2.4.2", &list) && ui.film_left() == 0.0);
+        // Préversion : pas de film.
+        assert!(!ui.show_news("2.4.1", "2.4.2-dev1", &list) && ui.update.film.is_none());
+        // Animations réduites : le texte d'abord.
+        ui.m.set("reduceMotion", true);
+        assert!(ui.show_news("2.4.1", "2.4.2", &list) && ui.update.reading() && ui.film_left() == 0.0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn carte_film_puis_texte() {

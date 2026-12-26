@@ -56,10 +56,7 @@ pub(super) fn latest() -> Option<&'static Film> {
 
 /// Texte de la version du film, pour « Lire le détail » sans passer par GitHub : sa section de CHANGELOG.md.
 pub(super) fn notes(film: &Film) -> Option<(String, String)> {
-    let log = include_str!("../../CHANGELOG.md").replace("\r\n", "\n");
-    let from = log.split_once(&format!("\n## {}\n", film.version))?.1;
-    let text = from.split("\n## ").next()?.trim();
-    (!text.is_empty()).then(|| (film.version.to_string(), text.to_string()))
+    updater::embedded().into_iter().find(|r| r.version == film.version && !r.notes.is_empty()).map(|r| (r.version, r.notes))
 }
 
 /// Lecture en cours.
@@ -86,6 +83,10 @@ impl Player {
     }
     pub fn done(&self) -> bool {
         self.at >= self.film.secs * 1000.0
+    }
+    /// Temps restant (ms).
+    pub fn left(&self) -> f64 {
+        self.film.secs * 1000.0 - self.at
     }
     fn advance(&mut self, now: f64) {
         let gap = now - self.seen.replace(now).unwrap_or(now);

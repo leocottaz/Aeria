@@ -47,12 +47,37 @@ Les requêtes d'un appareil portent `Authorization: Bearer <jeton>` ; corps et r
 | `POST /v1/files/<id>/<n>` (octets) | appareil | `{"ok"}` : morceau `n` (0 à 63) d'un fichier pour le téléphone |
 | `GET /v1/files/<id>/<n>` | appareil | les octets du morceau |
 | `DELETE /v1/files/<id>` | appareil | efface le fichier |
+| `PUT /v1/profile` `{"pseudo","key"}` | appareil | `{"ok"}` : pseudo unique (3 à 20 : `a-z 0-9 _`, un changement par jour) et clé publique |
+| `POST /v1/friends` `{"pseudo"}` | appareil | `{"uid","pseudo","key"}` : demande d'ami, par le pseudo exact |
+| `POST /v1/friends/<uid>/accept` (ou `refuse`, `block`, `unblock`) | appareil | `{"ok"}` |
+| `DELETE /v1/friends/<uid>` | appareil | retire un ami, ou annule une demande envoyée |
+| `POST /v1/mail/<uid>` `{"blob"}` | appareil | `{"id"}` : message chiffré pour un ami (32 Kio au plus) |
+| `DELETE /v1/mail/<id>` | appareil | message traité : effacé pour tous les appareils du compte |
 | `GET /v1/health` | aucun | `{"ok": true}` |
 
 Le serveur ne garde que l'empreinte SHA-256 des jetons. Limites : 8 Mio par requête, 4 Mio par réponse
 (la suite vient à la requête suivante), 256 Mio par espace, 16 appareils par espace, 300 Mio de fichiers en attente
 par espace (5 Gio en tout, gardés 7 jours), 3 comptes créés par heure
 et par adresse IP, 10 connexions ratées par quart d'heure et par compte.
+
+### Amis (« Toc toc »)
+
+Un appareil qui ajoute `&mail=<version>` à `GET /v1/changes` reçoit aussi, dès qu'elle change, la clé `social` :
+`{"ver","uid","pseudo","key","friends","requests","sent","blocked","mail"}` (l'état complet, pas une différence ;
+`mail=0` la première fois). Sans `mail`, rien ne change : le téléphone et les docks d'avant n'en savent rien.
+
+- **Vu par le serveur** : les pseudos, qui est ami avec qui, l'heure et la taille des messages ; jamais leur contenu.
+- **Discret** : un refus ou un blocage ne se voit pas chez l'autre, sa demande reste « envoyée ». Bloquer un ami le
+  retire de sa liste, comme un simple retrait.
+- **Limites** : 50 amis, 20 demandes par heure, 60 messages par ami en 10 minutes, 20 en attente par ami, 2 Mio par
+  boîte, 7 jours de garde.
+- **Clés** : X25519. Clé privée = PBKDF2(clé de l'espace, `"aeria-amis-secret"`, 1 tour), la même sur tous les
+  appareils du compte. Clé commune = PBKDF2(secret partagé, `"aeria-amis-commun"` ‖ les deux clés publiques, la plus
+  petite d'abord, 1 tour). Message = même format qu'un bloc, donnée associée `<clé de l'expéditeur>><clé du destinataire>`.
+- **Données** : `social.json` et `mail/<espace>.json`. Si `social.json` est abîmé, le relais refuse de démarrer
+  plutôt que d'écraser les amis de tout le monde.
+
+Code : `src/social.rs` (serveur), `src/friends.rs` (dock). Essai complet : voir `echange_par_un_vrai_relais`.
 
 ### Mot de passe
 
@@ -96,4 +121,4 @@ Code des appareils : `src/sync.rs` (règles, chiffrement), `src/relay.rs` (rése
 
 - Compacter le journal : il grossit à chaque modification (une note modifiée = la note entière renvoyée).
 - Connexion par e-mail sur Android (aujourd'hui : jumelage par QR code depuis un PC).
-- Changer de mot de passe (il faut rechiffrer le journal avec la nouvelle clé).
+- Changer de mot de passe (il faut rechiffrer le journal avec la nouvelle clé ; la clé donnée aux amis changera aussi).

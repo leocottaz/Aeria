@@ -11,6 +11,8 @@ serde_json = { version = "1", features = ["preserve_order"] }
 # Synchro : chiffrement de bout en bout (pur Rust) et QR code de jumelage
 chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
 getrandom = "0.2"
+# Clés entre amis (« Toc toc »)
+x25519-dalek = { version = "2", default-features = false, features = ["static_secrets"] }
 qrcodegen = "1.8"
 
 [target.'cfg(windows)'.dependencies]

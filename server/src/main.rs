@@ -15,6 +15,7 @@
 
 #[path = "../../src/sha256.rs"]
 mod sha256;
+mod social;
 
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
@@ -134,6 +135,8 @@ struct State {
     signups: HashMap<String, Vec<i64>>,
     /// connexions ratées récentes, par adresse e-mail
     fails: HashMap<String, Vec<i64>>,
+    /// pseudos, amis et messages
+    social: social::Social,
 }
 
 /// Requête lue.
@@ -162,6 +165,13 @@ fn error(status: u16, msg: &str) -> Reply {
     reply(status, json!({"error": msg}))
 }
 
+/// Écrit un fichier en entier, sans jamais laisser une version à moitié écrite.
+fn write_in(dir: &Path, name: &str, v: Value) -> std::io::Result<()> {
+    let tmp = dir.join(format!("{name}.tmp"));
+    fs::write(&tmp, v.to_string())?;
+    fs::rename(tmp, dir.join(name))
+}
+
 /// Taille des fichiers d'un dossier.
 fn folder_size(dir: &Path) -> u64 {
     fs::read_dir(dir).into_iter().flatten().flatten().filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum()
@@ -183,7 +193,8 @@ fn purge_files(root: &Path, keep: Duration) {
 /// Ce que demande une requête : une réponse tout de suite, ou une attente de nouveaux blocs.
 enum Route {
     Now(Reply),
-    Wait { space: String, since: u64, wait: u64 },
+    /// `mail` : dernière version connue des amis et messages ; absent, l'appareil n'en veut pas (téléphone, vieux dock)
+    Wait { space: String, since: u64, wait: u64, mail: Option<u64> },
 }
 
 impl State {
@@ -200,6 +211,7 @@ impl State {
             spaces: HashMap::new(),
             signups: HashMap::new(),
             fails: HashMap::new(),
+            social: social::Social::open(dir),
         };
         if let Ok(text) = fs::read_to_string(dir.join("accounts.json")) {
             let v: Value = serde_json::from_str(&text).unwrap_or_default();
@@ -243,11 +255,8 @@ impl State {
         s
     }
 
-    /// Écrit un fichier en entier, sans jamais laisser une version à moitié écrite.
     fn write(&self, name: &str, v: Value) -> std::io::Result<()> {
-        let tmp = self.dir.join(format!("{name}.tmp"));
-        fs::write(&tmp, v.to_string())?;
-        fs::rename(tmp, self.dir.join(name))
+        write_in(&self.dir, name, v)
     }
 
     fn save_devices(&self) -> std::io::Result<()> {
@@ -371,6 +380,9 @@ impl State {
                 self.spaces.remove(&space);
                 let _ = fs::remove_file(self.dir.join(format!("{space}.log")));
                 let _ = fs::remove_dir_all(self.dir.join("files").join(&space));
+                if self.social.forget(&space).is_err() {
+                    return error(500, "enregistrement impossible");
+                }
             }
             _ => return error(404, "inconnu"),
         }
@@ -452,6 +464,9 @@ impl State {
         if let Some(rest) = path.strip_prefix("/v1/files/") {
             return now(self.files(method, rest, &me.space, &r.body));
         }
+        if let Some(r) = self.social.route(method, path, &me.space, &body) {
+            return now(r);
+        }
         match (method, path) {
             ("POST", "/v1/devices") => now(match self.add_device(&me.space, body["name"].as_str().unwrap_or("")) {
                 Ok(t) => reply(200, json!({"token": t})),
@@ -503,7 +518,7 @@ impl State {
             ("GET", "/v1/changes") => {
                 let since = param("since").parse().unwrap_or(0);
                 let wait = param("wait").parse::<u64>().unwrap_or(0).min(MAX_WAIT);
-                Route::Wait { space: me.space, since, wait }
+                Route::Wait { space: me.space, since, wait, mail: param("mail").parse().ok() }
             }
             _ => now(error(404, "inconnu")),
         }
@@ -529,6 +544,20 @@ impl State {
             items.push(json!({"seq": e.seq, "dev": e.dev, "blob": e.blob}));
         }
         Some(reply(200, json!({"items": items, "last": upto})))
+    }
+
+    /// Ce qu'il y a de neuf pour un appareil : des blocs, et ses amis et messages s'ils ont changé depuis `mail`.
+    fn news(&self, space: &str, since: u64, mail: Option<u64>) -> Option<Reply> {
+        let social = mail.is_some_and(|m| m != self.social.version(space)).then(|| self.social.view(space));
+        let blocks = self.changes(space, since);
+        let Some(social) = social else { return blocks };
+        let mut r = blocks.unwrap_or_else(|| self.nothing(space));
+        r.body["social"] = social;
+        Some(r)
+    }
+
+    fn nothing(&self, space: &str) -> Reply {
+        reply(200, json!({"items": [], "last": self.head(space)}))
     }
 
     fn head(&self, space: &str) -> u64 {
@@ -621,20 +650,20 @@ fn serve(mut s: TcpStream, shared: Shared) {
     let mut st = lock.lock().unwrap_or_else(|e| e.into_inner());
     let r = match st.route(&req) {
         Route::Now(r) => {
-            if method == "POST" && r.status == 200 && target.starts_with("/v1/changes") {
+            if method != "GET" && r.status == 200 && !target.starts_with("/v1/files/") {
                 cv.notify_all();
             }
             r
         }
-        Route::Wait { space, since, wait } => {
+        Route::Wait { space, since, wait, mail } => {
             let end = Instant::now() + Duration::from_secs(wait);
             loop {
-                if let Some(r) = st.changes(&space, since) {
+                if let Some(r) = st.news(&space, since, mail) {
                     break r;
                 }
                 let left = end.saturating_duration_since(Instant::now());
                 if left.is_zero() {
-                    break reply(200, json!({"items": [], "last": st.head(&space)}));
+                    break st.nothing(&space);
                 }
                 st = cv.wait_timeout(st, left).unwrap_or_else(|e| e.into_inner()).0;
             }
@@ -774,9 +803,10 @@ fn main() {
         state.devices.len()
     );
     let shared: Shared = Arc::new((Mutex::new(state), Condvar::new()));
-    let files = dir.join("files");
+    let (files, tidy) = (dir.join("files"), shared.clone());
     std::thread::spawn(move || loop {
         purge_files(&files, KEEP_FILES);
+        tidy.0.lock().unwrap_or_else(|e| e.into_inner()).social.purge();
         std::thread::sleep(Duration::from_secs(3600));
     });
     let listener = TcpListener::bind(&addr).expect("adresse d'écoute indisponible");
@@ -969,6 +999,177 @@ mod tests {
         let _ = fs::remove_dir_all(dir);
     }
 
+    /// Compte avec son pseudo : (espace, jeton).
+    fn person(s: &mut State, name: &str) -> (String, String) {
+        s.signups.clear();
+        let b = signup(s, &format!("{name}@x.fr"), A).body;
+        let (space, tok) = (b["space"].as_str().unwrap().to_string(), b["token"].as_str().unwrap().to_string());
+        let r = go(s, "PUT", "/v1/profile", &tok, json!({"pseudo": name, "key": A}));
+        assert_eq!(r.status, 200, "{}", r.body);
+        (space, tok)
+    }
+    fn names(v: &Value) -> Vec<&str> {
+        v.as_array().unwrap().iter().map(|p| p["pseudo"].as_str().unwrap()).collect()
+    }
+    /// Demande d'ami ; renvoie l'uid de l'autre.
+    fn ask(s: &mut State, tok: &str, name: &str) -> String {
+        let r = go(s, "POST", "/v1/friends", tok, json!({"pseudo": name}));
+        assert_eq!(r.status, 200, "{}", r.body);
+        r.body["uid"].as_str().unwrap().into()
+    }
+
+    #[test]
+    fn pseudos() {
+        let (mut s, dir) = state();
+        let (sa, a) = person(&mut s, "lea_1");
+        let b = signup(&mut s, "b@x.fr", A).body["token"].as_str().unwrap().to_string();
+        let set = |s: &mut State, t: &str, p: &str, k: &str| go(s, "PUT", "/v1/profile", t, json!({"pseudo": p, "key": k})).status;
+        // Sans pseudo, pas d'amis.
+        assert_eq!(go(&mut s, "POST", "/v1/friends", &b, json!({"pseudo": "lea_1"})).status, 409);
+        for bad in ["ab", "léa", "un pseudo", "aeria", "Claude", "abcdefghijklmnopqrstu", "a/b/c", ""] {
+            assert_eq!(set(&mut s, &b, bad, A), 400, "{bad}");
+        }
+        assert_eq!(set(&mut s, &b, "bob", "abcd"), 400);
+        assert_eq!(set(&mut s, &b, "@LEA_1", A), 409);
+        assert_eq!(set(&mut s, &b, "@Bob", A), 200);
+        // Même profil : rien ne bouge ; un seul changement de pseudo par jour, la clé quand on veut.
+        let v = s.social.version(&sa);
+        assert_eq!(set(&mut s, &a, "lea_1", A), 200);
+        assert_eq!(s.social.version(&sa), v);
+        assert_eq!(set(&mut s, &a, "lea_2", A), 429);
+        assert_eq!(set(&mut s, &a, "lea_1", B), 200);
+        assert_eq!(go(&mut s, "PUT", "/v1/profile", "", json!({"pseudo": "zoe", "key": A})).status, 401);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn amis_et_messages() {
+        let (mut s, dir) = state();
+        let ((sa, a), (sb, b), (sc, c)) = (person(&mut s, "lea"), person(&mut s, "bob"), person(&mut s, "zoe"));
+        assert_eq!(go(&mut s, "POST", "/v1/friends", &a, json!({"pseudo": "inconnu"})).status, 404);
+        assert_eq!(go(&mut s, "POST", "/v1/friends", &a, json!({"pseudo": "lea"})).status, 400);
+        let bob = ask(&mut s, &a, "@Bob");
+        assert_eq!(ask(&mut s, &a, "bob"), bob, "redemander ne change rien");
+        let v = s.social.view(&sb);
+        assert_eq!((names(&v["requests"]), names(&s.social.view(&sa)["sent"])), (vec!["lea"], vec!["bob"]));
+        assert_eq!(v["requests"][0]["key"], A);
+        let lea = v["requests"][0]["uid"].as_str().unwrap().to_string();
+        assert!(!v.to_string().contains(&sa), "l'espace d'un autre ne sort pas");
+
+        // Pas encore amis : aucun message. Et on n'accepte que ce qui a été demandé.
+        let mail = |s: &mut State, t: &str, to: &str, blob: &str| go(s, "POST", &format!("/v1/mail/{to}"), t, json!({"blob": blob}));
+        assert_eq!(mail(&mut s, &a, &bob, "toc").status, 403);
+        assert_eq!(go(&mut s, "POST", &format!("/v1/friends/{bob}/accept"), &a, Value::Null).status, 404);
+        assert_eq!(go(&mut s, "POST", &format!("/v1/friends/{lea}/accept"), &b, Value::Null).status, 200);
+        assert_eq!((names(&s.social.view(&sa)["friends"]), names(&s.social.view(&sb)["friends"])), (vec!["bob"], vec!["lea"]));
+        assert!(names(&s.social.view(&sb)["requests"]).is_empty() && names(&s.social.view(&sa)["sent"]).is_empty());
+
+        // Message : reçu par lui seul, gardé au redémarrage, effacé pour de bon.
+        let ver = s.social.version(&sb);
+        assert_eq!(mail(&mut s, &a, &bob, "toc").status, 200);
+        assert_eq!(mail(&mut s, &c, &bob, "pub").status, 403);
+        assert!(s.social.version(&sb) > ver);
+        let again = State::open(&dir, 50);
+        let (v, w) = (s.social.view(&sb), again.social.view(&sb));
+        assert_eq!((&v["mail"], &v["friends"]), (&w["mail"], &w["friends"]));
+        assert_eq!((v["mail"][0]["from"].as_str(), v["mail"][0]["blob"].as_str()), (Some(lea.as_str()), Some("toc")));
+        assert_eq!(s.social.view(&sa)["mail"], json!([]));
+        assert_eq!(again.spaces.len(), 0, "les fichiers d'amis ne passent pas pour des journaux");
+        let id = v["mail"][0]["id"].as_str().unwrap().to_string();
+        go(&mut s, "DELETE", &format!("/v1/mail/{id}"), &a, Value::Null);
+        assert_eq!(s.social.view(&sb)["mail"].as_array().unwrap().len(), 1, "seul le destinataire efface");
+        assert_eq!(go(&mut s, "DELETE", &format!("/v1/mail/{id}"), &b, Value::Null).status, 200);
+        assert_eq!(State::open(&dir, 50).social.view(&sb)["mail"], json!([]));
+
+        // Un message oublié disparaît au bout de 7 jours.
+        mail(&mut s, &a, &bob, "vieux");
+        s.social.purge();
+        assert_eq!(s.social.view(&sb)["mail"].as_array().unwrap().len(), 1);
+        s.social.age(8 * 24 * HOUR);
+        s.social.purge();
+        assert_eq!(s.social.view(&sb)["mail"], json!([]));
+        assert!(!dir.join("mail").join(format!("{sb}.json")).exists());
+
+        // Demandes croisées : amis tout de suite.
+        ask(&mut s, &c, "lea");
+        ask(&mut s, &a, "zoe");
+        assert_eq!(names(&s.social.view(&sc)["friends"]), ["lea"]);
+        // Retiré : des deux côtés, messages compris.
+        mail(&mut s, &a, &bob, "encore");
+        assert_eq!(go(&mut s, "DELETE", &format!("/v1/friends/{lea}"), &b, Value::Null).status, 200);
+        assert_eq!((names(&s.social.view(&sa)["friends"]), &s.social.view(&sb)["mail"]), (vec!["zoe"], &json!([])));
+        // Compte effacé : il disparaît chez les autres.
+        admin(&mut s, "POST", "/v1/admin/delete", json!({"email": "zoe@x.fr"}));
+        assert!(names(&State::open(&dir, 50).social.view(&sa)["friends"]).is_empty());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn refus_et_blocage_discrets() {
+        let (mut s, dir) = state();
+        let ((sa, a), (sb, b)) = (person(&mut s, "lea"), person(&mut s, "bob"));
+        let bob = ask(&mut s, &a, "bob");
+        let lea = s.social.view(&sb)["requests"][0]["uid"].as_str().unwrap().to_string();
+        let act = |s: &mut State, t: &str, uid: &str, verb: &str| go(s, "POST", &format!("/v1/friends/{uid}/{verb}"), t, Value::Null).status;
+        // Refusé : Léa n'en sait rien, et insister ne redemande pas.
+        let before = s.social.view(&sa);
+        assert_eq!(act(&mut s, &b, &lea, "refuse"), 200);
+        ask(&mut s, &a, "bob");
+        assert_eq!(s.social.view(&sa), before);
+        assert!(names(&s.social.view(&sb)["requests"]).is_empty());
+
+        // Bloquée : même silence, même après avoir annulé et redemandé.
+        assert_eq!(act(&mut s, &b, &lea, "block"), 200);
+        assert_eq!(s.social.view(&sa), before);
+        go(&mut s, "DELETE", &format!("/v1/friends/{bob}"), &a, Value::Null);
+        ask(&mut s, &a, "bob");
+        assert_eq!((names(&s.social.view(&sa)["sent"]), names(&s.social.view(&sb)["blocked"])), (vec!["bob"], vec!["lea"]));
+        assert!(names(&s.social.view(&sb)["requests"]).is_empty());
+        assert_eq!(go(&mut s, "POST", "/v1/friends", &b, json!({"pseudo": "lea"})).status, 409);
+        // Débloquée, puis demandée : elle l'avait demandé aussi, les voilà amis.
+        assert_eq!(act(&mut s, &b, &lea, "unblock"), 200);
+        ask(&mut s, &b, "lea");
+        assert_eq!(names(&s.social.view(&sa)["friends"]), ["bob"]);
+        // Bloquer un ami le retire.
+        assert_eq!(act(&mut s, &b, &lea, "block"), 200);
+        assert!(names(&s.social.view(&sa)["friends"]).is_empty());
+        assert_eq!(go(&mut s, "POST", &format!("/v1/mail/{bob}"), &a, json!({"blob": "x"})).status, 403);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn limites_des_amis() {
+        let (mut s, dir) = state();
+        let ((_, a), (sb, b)) = (person(&mut s, "lea"), person(&mut s, "bob"));
+        let bob = ask(&mut s, &a, "bob");
+        ask(&mut s, &b, "lea");
+        let mail = |s: &mut State, blob: &str| go(s, "POST", &format!("/v1/mail/{bob}"), &a, json!({"blob": blob})).status;
+        assert_eq!(mail(&mut s, &"x".repeat(40 << 10)), 413);
+        assert_eq!(mail(&mut s, ""), 400);
+        for _ in 0..20 {
+            assert_eq!(mail(&mut s, "x"), 200);
+        }
+        assert_eq!(mail(&mut s, "x"), 507);
+        // Boîte vidée à mesure : c'est la cadence qui limite.
+        let empty = |s: &mut State| {
+            for m in s.social.view(&sb)["mail"].as_array().unwrap() {
+                go(s, "DELETE", &format!("/v1/mail/{}", m["id"].as_str().unwrap()), &b, Value::Null);
+            }
+        };
+        for _ in 0..40 {
+            empty(&mut s);
+            assert_eq!(mail(&mut s, "x"), 200);
+        }
+        empty(&mut s);
+        assert_eq!(mail(&mut s, "x"), 429);
+        // Deviner des pseudos : 20 essais par heure, dont un déjà fait.
+        for i in 0..19 {
+            assert_eq!(go(&mut s, "POST", "/v1/friends", &a, json!({"pseudo": format!("essai{i}")})).status, 404);
+        }
+        assert_eq!(go(&mut s, "POST", "/v1/friends", &a, json!({"pseudo": "bob"})).status, 429);
+        let _ = fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn serveur_http() {
         let (s, dir) = state();
@@ -1007,6 +1208,22 @@ mod tests {
         // Sans nouveauté : réponse vide au bout de l'attente.
         let empty = ask("GET", "/v1/changes?since=1&wait=1", &tok, "");
         assert_eq!((empty["items"].as_array().unwrap().len(), empty["last"].as_u64()), (0, Some(1)));
+        // Sans `mail`, un vieux dock ou le téléphone ne voit rien de neuf ; avec, il est réveillé par une demande d'ami.
+        assert!(ask("PUT", "/v1/profile", &tok, &json!({"pseudo": "hugo", "key": A}).to_string())["ok"] == true);
+        assert!(ask("GET", "/v1/changes?since=1&wait=0", &tok, "").get("social").is_none());
+        let ver = ask("GET", "/v1/changes?since=1&wait=0&mail=0", &tok, "")["social"]["ver"].as_u64().unwrap();
+        let t2 = tok.clone();
+        let waiting = std::thread::spawn(move || ask("GET", &format!("/v1/changes?since=1&wait=20&mail={ver}"), &t2, ""));
+        let other = ask("POST", "/v1/accounts", "", &json!({"email": "i@x.fr", "auth": A}).to_string());
+        let other = other["token"].as_str().unwrap().to_string();
+        ask("PUT", "/v1/profile", &other, &json!({"pseudo": "ines", "key": B}).to_string());
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!waiting.is_finished(), "la vie des autres ne réveille personne");
+        let start = Instant::now();
+        ask("POST", "/v1/friends", &other, r#"{"pseudo":"hugo"}"#);
+        let got = waiting.join().unwrap();
+        assert!(start.elapsed() < Duration::from_secs(5));
+        assert_eq!((got["social"]["requests"][0]["pseudo"].as_str(), got["last"].as_u64()), (Some("ines"), Some(1)));
         // Administration refusée quand la requête vient par Caddy.
         let key = shared.0.lock().unwrap().admin.clone();
         assert_eq!(ask("GET", "/v1/admin/accounts", &key, "")["error"], "inconnu");

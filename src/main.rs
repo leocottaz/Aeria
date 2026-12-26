@@ -19,6 +19,7 @@ mod updater;
 mod voice;
 mod engine;
 mod feed;
+mod friends;
 mod gfx;
 #[cfg_attr(not(windows), path = "linux/http.rs")]
 mod http;
