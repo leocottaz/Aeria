@@ -22,7 +22,7 @@ Chaque version est publiée dans les **Releases** GitHub :
 | Windows (portable) | `Aeria-vX.Y.Z-windows-x64.zip` | Décompresse et lance `Aeria.exe`. |
 | Debian, Ubuntu (recommandé) | `aeria_X.Y.Z_amd64.deb` | `sudo apt install ./aeria_X.Y.Z_amd64.deb` ; la commande `aeria` et l'entrée de menu apparaissent. |
 | Autres distributions | `Aeria-vX.Y.Z-linux-x86_64.tar.gz` | Décompresse et lance `aeria`. Paquets requis : GTK 3, libcurl, libX11. |
-| Android 11 ou plus | `Aeria-vX.Y.Z-android.apk` | Ouvre le fichier sur le téléphone et autorise l'installation depuis le navigateur. Le plus simple : scanne le QR code de Réglages › Appareils › « Appli Android » sur le PC. Mises à jour automatiques depuis l'appli. Pas de version iPhone. |
+| Android 11 ou plus | `Aeria-vX.Y.Z-android.apk` | Ouvre le fichier sur le téléphone et autorise l'installation depuis le navigateur. Le plus simple : scanne le QR code de Réglages › Compte › « Appli Android » sur le PC. Mises à jour automatiques depuis l'appli. Pas de version iPhone. |
 
 Tes rappels, notes et clés sont conservés quand tu désinstalles ou mets à jour (`%APPDATA%\Aeria` et
 `%LOCALAPPDATA%\Aeria` sous Windows, `~/.local/share/Aeria` et `~/.config/Aeria` sous Linux).
@@ -46,11 +46,14 @@ Tes rappels, notes et clés sont conservés quand tu désinstalles ou mets à jo
   whisper.cpp (modèle téléchargé à la demande, Réglages → Voix).
 - Claude peut créer des rappels, des notes et des tâches, chercher et ouvrir des fichiers, lancer des modes et
   piloter le minuteur.
-- **Synchro et téléphone** (Réglages › Appareils) : crée un compte (e-mail et mot de passe) pour relier tes PC,
+- **Synchro et téléphone** (Réglages › Compte) : crée un compte (e-mail et mot de passe) pour relier tes PC,
   puis scanne le QR code avec l'appli Android. Tâches, rappels, notes, dossiers, modes et thème passent d'un appareil
   à l'autre. Sur le téléphone, Aeria s'ouvre par-dessus n'importe quelle appli avec le raccourci d'assistant, une fois
   choisie comme assistant par défaut ; les questions y sont répondues par Claude Code sur ton PC allumé, ou par un
   modèle installé sur le téléphone, hors ligne.
+- **Toc toc** (Réglages › Compte, avec un compte) : choisis un pseudo, ajoute un ami par son pseudo ou son code, et toque
+  chez lui depuis la carte Amis d'Aujourd'hui. Son dock lui propose de répondre « 👍 OK », « 5 min » ou « Pas dispo ». Les
+  échanges sont chiffrés entre vous deux : le serveur voit seulement les pseudos, qui est ami avec qui, et quand un message passe.
 - Linux : pas de notifications des autres applis (aucun bureau ne permet de les relire), pas de mise à jour
   automatique (installe le nouveau paquet), capture d'écran impossible sous Wayland.
 
@@ -175,7 +178,8 @@ confirmation la première fois). Toutes les APK doivent être signées par la m�
 | `src/ui/film.rs`, `src/ui/film/` | animations des nouveautés : lecteur, briques communes, un module par film |
 | `src/sync.rs`, `src/relay.rs` | synchro : règles et chiffrement ; client du serveur relais |
 | `src/remote.rs` | questions posées sur le téléphone, répondues par Claude Code sur le PC |
-| `src/ui/devices.rs`, `src/ui/phone.rs` | Réglages › Appareils (compte, jumelage par QR code) ; annonce de l'appli Android |
+| `src/friends.rs`, `src/ui/friends.rs` | « Toc toc » : clés et messages entre amis ; profil, amis, pastille |
+| `src/ui/devices.rs`, `src/ui/phone.rs` | Réglages › Compte (synchro, jumelage par QR code) ; annonce de l'appli Android |
 | `src/linux/` | Linux : `ffi.rs` (liaisons C), `window.rs` (hôte GTK), `http.rs` (libcurl), `platform.rs`, `mpris.rs`, `pc.rs`, `appnotifs.rs` |
 | `build.rs`, `native/` | compilation de whisper.cpp et de l'icône Windows |
 | `installer/` | `windows/aeria.iss` (Inno Setup), `linux/` (entrée de menu, icône SVG) |

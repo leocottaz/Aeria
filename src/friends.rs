@@ -1,8 +1,10 @@
 //! « Toc toc » : clés et messages entre amis. Chaque compte a une paire de clés X25519 ; deux amis en tirent une
 //! clé commune que le relais ne peut pas calculer. Il ne voit donc que des messages illisibles (voir `server/`).
-#![allow(dead_code)] // branché sur le dock à l'étape suivante
+//! Ce module ne touche ni au réseau (`relay::social`) ni à l'écran (`ui::friends`).
 
 use crate::{sha256, sync};
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use x25519_dalek::{PublicKey, StaticSecret};
 
 fn hex(b: &[u8]) -> String {
@@ -59,6 +61,159 @@ impl Keys {
     }
 }
 
+/// Début de la clé publique, joint au pseudo dans un code ami : le relais ne peut pas donner la clé d'un autre à la place.
+const PRINT: usize = 20;
+
+/// Code à donner à un ami : `@pseudo#début_de_clé`.
+pub fn code(pseudo: &str, key: &str) -> String {
+    format!("@{pseudo}#{}", &key[..PRINT.min(key.len())])
+}
+
+/// Pseudo ou code tapé : le pseudo, et le début de clé s'il est donné. `None` si ce n'est ni l'un ni l'autre.
+pub fn read_code(s: &str) -> Option<(String, Option<String>)> {
+    let s = s.trim().to_lowercase();
+    let (name, print) = s.split_once('#').map_or((s.as_str(), None), |(n, p)| (n, Some(p)));
+    let name = name.strip_prefix('@').unwrap_or(name);
+    let good = |p: &str| p.len() == PRINT && p.bytes().all(|b| b.is_ascii_hexdigit());
+    (valid_name(name) && print.is_none_or(good)).then(|| (name.to_string(), print.map(str::to_string)))
+}
+
+/// Même règle que le relais (`server/src/social.rs`), qui réserve en plus quelques noms.
+pub fn valid_name(s: &str) -> bool {
+    (3..=20).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+/// Réponse à un toc toc.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Answer {
+    Yes,
+    Soon,
+    Busy,
+}
+
+impl Answer {
+    pub const ALL: [Answer; 3] = [Answer::Yes, Answer::Soon, Answer::Busy];
+    pub fn label(self) -> &'static str {
+        match self {
+            Answer::Yes => "👍 OK",
+            Answer::Soon => "5 min",
+            Answer::Busy => "Pas dispo",
+        }
+    }
+    fn id(self) -> &'static str {
+        ["yes", "soon", "busy"][self as usize]
+    }
+    /// Telle que la lit celui qui a toqué.
+    pub fn told(self) -> &'static str {
+        match self {
+            Answer::Yes => "est là 👍",
+            Answer::Soon => "arrive dans 5 min",
+            Answer::Busy => "n'est pas dispo",
+        }
+    }
+}
+
+/// Contenu d'un message.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Msg {
+    Knock,
+    Answer(Answer),
+}
+
+impl Msg {
+    pub fn json(self) -> String {
+        match self {
+            Msg::Knock => json!({"k": "knock"}),
+            Msg::Answer(a) => json!({"k": "answer", "a": a.id()}),
+        }
+        .to_string()
+    }
+    /// `None` : genre inconnu, d'une version plus récente. Le message reste chez le relais, qui l'oubliera.
+    fn read(plain: &[u8]) -> Option<Msg> {
+        let v: Value = serde_json::from_slice(plain).ok()?;
+        match v["k"].as_str()? {
+            "knock" => Some(Msg::Knock),
+            "answer" => Answer::ALL.into_iter().find(|a| Some(a.id()) == v["a"].as_str()).map(Msg::Answer),
+            _ => None,
+        }
+    }
+}
+
+/// Quelqu'un, tel que le relais le décrit.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Person {
+    pub uid: String,
+    pub pseudo: String,
+    /// vide pour une personne bloquée
+    pub key: String,
+    pub t: i64,
+    /// sa clé n'est plus celle retenue à l'ajout : plus rien ne lui est envoyé
+    pub odd: bool,
+}
+
+pub struct Letter {
+    pub id: String,
+    /// `uid` de l'ami
+    pub from: String,
+    pub t: i64,
+    pub msg: Msg,
+}
+
+/// État envoyé par le relais, lu et déchiffré.
+#[derive(Default)]
+pub struct Circle {
+    /// vide : pas encore de pseudo
+    pub pseudo: String,
+    pub friends: Vec<Person>,
+    pub requests: Vec<Person>,
+    pub sent: Vec<Person>,
+    pub blocked: Vec<Person>,
+    pub mail: Vec<Letter>,
+}
+
+impl Circle {
+    /// `pins` : clé retenue pour chacun ; celles des nouveaux amis s'y ajoutent.
+    pub fn read(v: &Value, keys: &Keys, pins: &mut BTreeMap<String, String>) -> Circle {
+        // Les identifiants repartent dans des adresses : rien d'autre que des lettres et des chiffres.
+        let uid = |v: &Value| v.as_str().filter(|s| !s.is_empty() && s.len() <= 64 && s.bytes().all(|b| b.is_ascii_alphanumeric())).map(String::from);
+        let list = |k: &str| -> Vec<Person> {
+            let read = |p: &Value| {
+                let pseudo = p["pseudo"].as_str().filter(|s| valid_name(s))?.to_string();
+                let key = p["key"].as_str().unwrap_or("").to_string();
+                Some(Person { uid: uid(&p["uid"])?, pseudo, key, t: p["t"].as_i64().unwrap_or(0), odd: false })
+            };
+            let mut l: Vec<Person> = v[k].as_array().into_iter().flatten().filter_map(read).collect();
+            l.sort_by(|a, b| a.pseudo.cmp(&b.pseudo));
+            l
+        };
+        let mut c = Circle {
+            pseudo: v["pseudo"].as_str().filter(|s| valid_name(s)).unwrap_or("").into(),
+            friends: list("friends"),
+            requests: list("requests"),
+            sent: list("sent"),
+            blocked: list("blocked"),
+            mail: Vec::new(),
+        };
+        for f in &mut c.friends {
+            f.odd = read_key(&f.key).is_none() || *pins.entry(f.uid.clone()).or_insert_with(|| f.key.clone()) != f.key;
+        }
+        for m in v["mail"].as_array().into_iter().flatten() {
+            let read = || {
+                let (id, from) = (uid(&m["id"])?, uid(&m["from"])?);
+                let f = c.friends.iter().find(|f| f.uid == from && !f.odd)?;
+                let msg = Msg::read(&keys.open(&read_key(&f.key)?, m["blob"].as_str()?)?)?;
+                Some(Letter { id, from, t: m["t"].as_i64()?, msg })
+            };
+            let letter = read();
+            c.mail.extend(letter);
+        }
+        c
+    }
+    pub fn friend(&self, uid: &str) -> Option<&Person> {
+        self.friends.iter().find(|f| f.uid == uid)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -91,12 +246,46 @@ mod tests {
         assert!(lea.seal(&[0; 32], b"x").is_none(), "clé piégée");
     }
 
+    #[test]
+    fn codes_et_messages() {
+        let key = Keys::of(&[1; 32]).public();
+        let c = code("lea_1", &key);
+        assert_eq!(read_code(&format!("  {} ", c.to_uppercase())), Some(("lea_1".into(), Some(key[..20].into()))));
+        assert_eq!(read_code("@Bob"), Some(("bob".into(), None)));
+        for bad in ["", "ab", "léa", "bob#", "bob#1234", "a b c", "bob/../x"] {
+            assert_eq!(read_code(bad), None, "{bad}");
+        }
+        for m in [Msg::Knock, Msg::Answer(Answer::Yes), Msg::Answer(Answer::Soon), Msg::Answer(Answer::Busy)] {
+            assert_eq!(Msg::read(m.json().as_bytes()), Some(m));
+        }
+        assert_eq!(Msg::read(br#"{"k":"file"}"#), None);
+    }
+
+    #[test]
+    fn cercle_et_cle_retenue() {
+        let (lea, bob) = (Keys::of(&[1; 32]), Keys::of(&[2; 32]));
+        let blob = bob.seal(&lea.public, Msg::Knock.json().as_bytes()).unwrap();
+        let v = |key: &str| {
+            json!({"ver": 5, "pseudo": "lea", "friends": [{"uid": "b0b", "pseudo": "bob", "key": key, "t": 3}, {"uid": "../x", "pseudo": "pirate", "key": key}],
+                   "requests": [{"uid": "e", "pseudo": "<b>", "key": key}],
+                   "mail": [{"id": "1", "from": "b0b", "t": 9, "blob": blob}, {"id": "2", "from": "inconnu", "t": 9, "blob": blob}, {"id": "3", "from": "b0b", "t": 9, "blob": "AAAA"}]})
+        };
+        let mut pins = BTreeMap::new();
+        let c = Circle::read(&v(&bob.public()), &lea, &mut pins);
+        assert_eq!((c.friends.len(), c.requests.len(), c.mail.len()), (1, 0, 1));
+        assert_eq!((c.mail[0].id.as_str(), c.mail[0].msg), ("1", Msg::Knock));
+        assert_eq!(pins["b0b"], bob.public());
+        // Le relais donne une autre clé pour Bob : on ne le croit pas.
+        let c = Circle::read(&v(&Keys::of(&[9; 32]).public()), &lea, &mut pins);
+        assert!(c.friends[0].odd && c.mail.is_empty() && pins["b0b"] == bob.public());
+        assert_eq!(Circle::read(&json!({"ver": 0, "pseudo": null}), &lea, &mut pins).pseudo, "");
+    }
+
     /// Avec un vrai relais local : `AERIA_RELAY_TEST=127.0.0.1:8480 cargo test vrai_relais -- --ignored`.
     /// Crée deux comptes fictifs ; jamais contre le relais public.
     #[test]
     #[ignore]
     fn echange_par_un_vrai_relais() {
-        use serde_json::{json, Value};
         use std::io::{Read, Write};
         let addr = std::env::var("AERIA_RELAY_TEST").expect("AERIA_RELAY_TEST");
         assert!(addr.starts_with("127.0.0.1:"), "relais local seulement");

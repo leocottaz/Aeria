@@ -549,6 +549,10 @@ impl Dock {
                     Some(a) => crate::relay::devices(&self.feed, a, remove),
                     None => self.sync_news(crate::relay::Event::Devices(Err("accès à la synchro introuvable".into()))),
                 },
+                Cmd::Social { method, path, body, want } => match crate::relay::Account::load(self.ui.m.keys_dir()) {
+                    Some(a) => crate::relay::social(&self.feed, a, method, path, body, want),
+                    None => self.sync_news(crate::relay::Event::Social(want, Err("accès à la synchro introuvable".into()))),
+                },
                 Cmd::SyncStop => {
                     self.relay = None;
                     if let Some(a) = crate::relay::Account::load(self.ui.m.keys_dir()) {
@@ -556,6 +560,7 @@ impl Dock {
                     }
                     crate::relay::Account::forget(self.ui.m.keys_dir());
                     self.ui.m.sync_stop();
+                    self.ui.friends_stop();
                 }
                 Cmd::Quit => self.quit(),
             }
@@ -572,6 +577,7 @@ impl Dock {
         }
         let Some(a) = crate::relay::Account::load(self.ui.m.keys_dir()) else { return };
         self.ui.sync.email = a.email.clone();
+        self.ui.friends_start(crate::friends::Keys::of(&a.key));
         let r = crate::relay::Relay::start(a, self.ui.m.sync_seen(), self.feed.clone());
         r.send(self.ui.m.sync_outbox());
         self.relay = Some(r);
@@ -595,7 +601,7 @@ impl Dock {
         let s = &mut self.ui.sync;
         match e {
             // Réponses arrivées après « Désactiver » : elles ne concernent plus personne.
-            Event::Refused | Event::Devices(_) | Event::Removed(_) if !self.ui.m.sync_on() => {}
+            Event::Refused | Event::Devices(_) | Event::Removed(_) | Event::Circle(_) | Event::Social(..) if !self.ui.m.sync_on() => {}
             Event::Sent(c) => self.ui.m.sync_sent(&c),
             Event::Got(c, last) => {
                 if self.ui.m.absorb(&c, last) {
@@ -647,6 +653,8 @@ impl Dock {
                     }
                 }
             }
+            Event::Circle(v) => self.ui.friends_news(&v, now),
+            Event::Social(want, r) => self.ui.friends_done(want, r, now),
             Event::FileLater(id) => self.getting.retain(|g| *g != id),
         }
         self.ui.next = 0.0;

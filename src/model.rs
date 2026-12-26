@@ -120,6 +120,8 @@ pub struct Settings {
     pub clip_phone: bool,
     pub clip_address: bool,
     pub clip_calc: bool,
+    /// un ami qui toque s'affiche dans la pastille (sinon, seulement une trace dans la liste)
+    pub friend_knock: bool,
     /// connexion de la conversation : « pro », « api », « free » ou « chatgpt »
     pub backend: &'static str,
     /// dernier choix dans la catégorie Claude : « pro » ou « api »
@@ -199,6 +201,7 @@ impl Settings {
             clip_phone: on("clipPhone", true),
             clip_address: on("clipAddress", true),
             clip_calc: on("clipCalc", true),
+            friend_knock: on("friendKnock", true),
             backend: pick(v.s("backend"), &["pro", "api", "free", "chatgpt"]),
             claude_mode: match v.s("backend") {
                 b @ ("pro" | "api") => pick(b, &["pro", "api"]),

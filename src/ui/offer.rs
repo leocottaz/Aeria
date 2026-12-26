@@ -59,6 +59,7 @@ impl Ui {
             && self.notice.is_none()
             && !self.writing()
             && !self.alarm_shown()
+            && !self.friend_shown()
     }
 
     /// Texte qui vient d'être copié.

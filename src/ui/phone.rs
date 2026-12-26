@@ -1,7 +1,7 @@
 //! Annonce de l'appli Android : carte en quatre étapes (synchro, rappels, assistant, installation), montrée une
 //! fois, la première fois qu'Aeria démarre dans une version qui la connaît (après la carte des nouveautés s'il y en
 //! a une). Dernière étape : QR code qui télécharge l'APK de la release (`updater::android_apk_url`). On la rouvre
-//! depuis Réglages › Appareils.
+//! depuis Réglages › Compte.
 
 use super::*;
 use crate::updater;
@@ -45,7 +45,7 @@ const TEXTS: [(&str, &str); STEPS] = [
         "Installe-la en 1 minute",
         "1. Scanne ce code avec l'appareil photo du téléphone.\n\
          2. Ouvre le fichier téléchargé et autorise l'installation.\n\
-         3. Dans l'appli, connecte-toi avec ton compte Aeria (Réglages › Appareils sur le PC).",
+         3. Dans l'appli, connecte-toi avec ton compte Aeria (Réglages › Compte sur le PC).",
     ),
 ];
 

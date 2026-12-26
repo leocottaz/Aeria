@@ -113,7 +113,7 @@ impl Ui {
     }
     /// Une notification attend : la pastille se montre même devant une appli en plein écran.
     pub fn has_notice(&self) -> bool {
-        self.notice.is_some() || self.writing()
+        self.notice.is_some() || self.writing() || self.friend_new()
     }
 
     /// Rappel ou minuteur qui vient de sonner.
@@ -164,14 +164,17 @@ impl Ui {
 
     /// Le mini-dock montre une alerte ou une proposition avec ses boutons.
     pub fn pill_has_buttons(&self) -> bool {
-        self.alarm_shown() || self.has_offer() || self.writing()
+        self.alarm_shown() || self.has_offer() || self.writing() || self.friend_shown()
     }
 
-    /// Ce qui s'écrit dans une autre appli, sinon l'alerte, sinon une proposition ; une notification passe devant ces
-    /// deux-là.
+    /// Ce qui s'écrit dans une autre appli, sinon un ami qui toque (il attend), sinon l'alerte, sinon une proposition ;
+    /// une notification passe devant ces trois-là.
     fn pill_question(&self) -> Option<Ask> {
         if self.writing() {
             return self.write_ask();
+        }
+        if self.friend_shown() {
+            return self.friend_ask();
         }
         let Some(a) = self.alarm() else {
             return if self.notice.is_none() { self.offer_ask() } else { None };
@@ -261,6 +264,9 @@ impl Ui {
         if self.writing() {
             return self.write_dismiss();
         }
+        if self.friend_shown() {
+            return self.friend_click();
+        }
         if let Some(a) = self.alarm() {
             return self.open_tab(if a.id == "timer" { Tab::Timer } else { Tab::Reminders });
         }
@@ -303,7 +309,7 @@ impl Ui {
 
     /// Le mini-dock a-t-il quelque chose à montrer ?
     pub fn wants_mini(&self) -> bool {
-        self.notice.is_some() || self.writing() || self.has_offer() || self.m.alert_count() > 0 || self.pill_timer().is_some() || self.pill_shelf() > 0 || self.lyric().is_some()
+        self.notice.is_some() || self.writing() || self.friend_shown() || self.has_offer() || self.m.alert_count() > 0 || self.pill_timer().is_some() || self.pill_shelf() > 0 || self.lyric().is_some()
     }
 
     /// Taille du mini-dock.

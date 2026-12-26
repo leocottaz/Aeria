@@ -127,6 +127,15 @@ pub fn run(dir: &str) {
         ("shelf-drop-narrow", State::Panel, Tab::Today, vec![]),
         ("shelf-mini", State::Mini, Tab::Today, vec![]),
         ("shelf-empty", State::Panel, Tab::Shelf, vec![]),
+        ("friends-new", State::Panel, Tab::Settings, vec![Ui::page("devices")]),
+        ("friends-page", State::Panel, Tab::Settings, vec![Ui::page("devices")]),
+        ("friends-narrow", State::Panel, Tab::Settings, vec![Ui::page("devices")]),
+        ("friends-today", State::Panel, Tab::Today, vec![]),
+        ("friends-knock-today", State::Panel, Tab::Today, vec![]),
+        ("friends-light", State::Panel, Tab::Settings, vec![Act::Dark(false), Ui::page("devices")]),
+        ("friends-knock", State::Mini, Tab::Today, vec![Act::Dark(true)]),
+        ("friends-ask", State::Mini, Tab::Today, vec![]),
+        ("friends-answer", State::Mini, Tab::Today, vec![]),
     ];
     let silent = ("music-none", State::Panel, Tab::Music, vec![]);
     for (name, state, tab, acts) in shots.into_iter().chain([silent]).chain(playing) {
@@ -212,6 +221,18 @@ pub fn run(dir: &str) {
                 ui.set_dropping(false, now);
             }
             "shelf-empty" => ui.m.shelf.clear(),
+            "friends-new" | "friends-page" => ui.friends_demo(name, now),
+            "friends-narrow" => ui.m.set("width", 480),
+            "friends-today" => {
+                ui.m.set("width", width);
+                ui.friends_demo("friends-page", now);
+            }
+            "friends-knock-today" => ui.friends_demo("friends-knock", now),
+            "friends-light" => ui.friends_demo("friends-page", now),
+            "friends-knock" | "friends-ask" | "friends-answer" => {
+                ui.set_state(State::Mini, now);
+                ui.friends_demo(name, now);
+            }
             _ => {}
         }
         ui.measure_mini(&mut cv);

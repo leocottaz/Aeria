@@ -13,7 +13,7 @@ const PAGES: [(&str, &str, &str, bool); 9] = [
     ("music", "Musique", "music", true),
     ("voice", "Voix", "mic", true),
     ("modes", "Modes", "routine", true),
-    ("devices", "Appareils", "repeat", true),
+    ("devices", "Compte", "user", true),
     ("system", "Système", "cpu", true),
 ];
 
@@ -229,9 +229,9 @@ impl Ui {
             self.switch(cv, "clipDate", "Rendez-vous", "« Réunion mardi à 14h » : créer le rappel", date, &c, y + 40.0);
             let sync = self.m.sync_on();
             let hint = |ok: &'static str, off: &'static str| if sync { ok } else { off };
-            let h = hint("envoyer au téléphone", "envoyer au téléphone : active d'abord la synchro (Appareils)");
+            let h = hint("envoyer au téléphone", "envoyer au téléphone : active d'abord la synchro (Compte)");
             self.switch(cv, "clipLink", "Liens", h, link, &c, y + 80.0);
-            let h = hint("« 06… », « +33… » : appeler ou écrire depuis le téléphone", "appeler depuis le téléphone : active d'abord la synchro (Appareils)");
+            let h = hint("« 06… », « +33… » : appeler ou écrire depuis le téléphone", "appeler depuis le téléphone : active d'abord la synchro (Compte)");
             self.switch(cv, "clipPhone", "Numéros de téléphone", h, tel, &c, y + 120.0);
             self.switch(cv, "clipAddress", "Adresses", "itinéraire dans Google Maps, qui reçoit alors l'adresse", road, &c, y + 160.0);
             self.switch(cv, "clipCalc", "Calculs", "« 1249 x 0,85 » : le résultat, à copier d'un clic", sum, &c, y + 200.0);
@@ -451,6 +451,7 @@ impl Ui {
                     "clipPhone" => s.clip_phone,
                     "clipAddress" => s.clip_address,
                     "clipCalc" => s.clip_calc,
+                    "friendKnock" => s.friend_knock,
                     "freeFallback" => s.free_fallback,
                     "webSearch" => s.web_search,
                     "screenAccess" => s.screen_access,

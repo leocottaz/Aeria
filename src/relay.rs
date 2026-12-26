@@ -151,6 +151,24 @@ pub enum Event {
     FileGot(String, Result<PathBuf, String>),
     /// ce fichier du téléphone n'a pas pu être pris pour l'instant ; il reste sur le serveur
     FileLater(String),
+    /// amis, demandes et messages en attente, tels que le relais les donne (voir `friends::Circle`)
+    Circle(Value),
+    /// réponse à une demande de `social`
+    Social(Want, Result<Value, String>),
+}
+
+/// Ce que l'interface attend d'une demande au relais sur les amis.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Want {
+    /// pseudo choisi
+    Name,
+    /// demande d'ami ; début de clé attendu, si un code complet a été donné
+    Ask(Option<String>),
+    /// toc toc envoyé à cet ami (`uid`)
+    Knock(String),
+    /// message effacé : un échec est sans gravité, il sera repris
+    Quiet,
+    Other,
 }
 
 enum Fail {
@@ -167,6 +185,9 @@ fn call(host: &str, token: &str, method: &str, path: &str, body: &Value) -> Resu
 
 fn call_raw(host: &str, token: &str, method: &str, path: &str, kind: &str, body: &[u8]) -> Result<Value, Fail> {
     let headers = format!("Authorization: Bearer {token}\r\nContent-Type: {kind}\r\n");
+    if crate::store::trial() && host.starts_with("127.0.0.1:") {
+        return call_local(host, method, path, &headers, body);
+    }
     let mut text = String::new();
     match http::stream(host, method, path, &headers, body, &Stop::default(), |l| text += &l) {
         End::Done => serde_json::from_str(&text).map_err(|_| Fail::Net("réponse illisible".into())),
@@ -178,6 +199,40 @@ fn call_raw(host: &str, token: &str, method: &str, path: &str, kind: &str, body:
         End::Network(c) => Err(Fail::Net(format!("serveur injoignable (code {c})"))),
         End::Cancelled => Err(Fail::Net("annulé".into())),
     }
+}
+
+/// Relais lancé sur cet ordinateur, sans HTTPS : dock d'essai (`AERIA_DATA`) seulement.
+fn call_local(host: &str, method: &str, path: &str, headers: &str, body: &[u8]) -> Result<Value, Fail> {
+    use std::io::Write;
+    let run = || -> std::io::Result<Vec<u8>> {
+        let mut c = std::net::TcpStream::connect(host)?;
+        c.write_all(format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\n{headers}Content-Length: {}\r\n\r\n", body.len()).as_bytes())?;
+        c.write_all(body)?;
+        let mut out = Vec::new();
+        c.read_to_end(&mut out)?;
+        Ok(out)
+    };
+    let out = String::from_utf8(run().map_err(|e| Fail::Net(e.to_string()))?).unwrap_or_default();
+    let (head, text) = out.split_once("\r\n\r\n").unwrap_or_default();
+    let v: Value = serde_json::from_str(text).map_err(|_| Fail::Net("réponse illisible".into()))?;
+    match (head.split(' ').nth(1), v["error"].as_str()) {
+        (Some("200"), _) => Ok(v),
+        (Some("401" | "403"), e) => Err(Fail::Refused(e.unwrap_or("refusé").into())),
+        (_, e) => Err(Fail::Net(e.unwrap_or("erreur").into())),
+    }
+}
+
+/// Demande au relais sur le profil ou les amis. Fil de fond ; l'état qui en résulte arrive à part (`Event::Circle`).
+pub fn social(feed: &Feed, a: Account, method: &'static str, path: String, body: Value, want: Want) {
+    let feed = feed.clone();
+    std::thread::spawn(move || {
+        let r = call(&a.host, &a.token, method, &path, &body).map_err(|e| match e {
+            // Un relais d'avant cette fonction ne connaît pas l'adresse.
+            Fail::Net(e) if e == "inconnu" => "le serveur ne gère pas encore les amis".into(),
+            Fail::Refused(e) | Fail::Net(e) => e,
+        });
+        feed.send(News::Sync(Event::Social(want, r)));
+    });
 }
 
 /// Crée un compte (`new`) ou s'y connecte, avec l'adresse e-mail et le mot de passe. Fil de fond.
@@ -532,15 +587,24 @@ impl Relay {
         // Réception : requête longue ; le serveur répond dès qu'un changement arrive, sinon au bout de 25 s.
         let live = alive.clone();
         std::thread::spawn(move || {
+            // Version connue des amis et messages. 1 n'est jamais la bonne : le relais répond tout de suite, même à un
+            // compte qui n'a pas encore de pseudo.
+            let mut mail = 1;
             let (mut seen, mut pause, mut online) = (seen, 2, None);
             while live.load(Ordering::SeqCst) {
-                let path = format!("/v1/changes?since={seen}&wait=25");
+                let path = format!("/v1/changes?since={seen}&wait=25&mail={mail}");
                 match call(&a.host, &a.token, "GET", &path, &Value::Null) {
                     Ok(v) => {
                         pause = 2;
                         if online != Some(true) {
                             online = Some(true);
                             feed.send(News::Sync(Event::Online(true)));
+                        }
+                        if let Some(ver) = v["social"]["ver"].as_u64() {
+                            mail = ver;
+                            if live.load(Ordering::SeqCst) {
+                                feed.send(News::Sync(Event::Circle(v["social"].clone())));
+                            }
                         }
                         let mut got = Vec::new();
                         for it in v["items"].as_array().into_iter().flatten() {

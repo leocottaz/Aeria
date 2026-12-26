@@ -1,4 +1,4 @@
-//! Réglages › Appareils : synchro par le serveur relais (`relay`). Un compte (e-mail + mot de passe) relie
+//! Réglages › Compte : synchro par le serveur relais (`relay`). Un compte (e-mail + mot de passe) relie
 //! les PC ; un téléphone se jumelle par un QR code qui porte son jeton et la clé de chiffrement.
 
 use super::settings::{FOOT, HINT};
@@ -119,7 +119,16 @@ impl Ui {
         self.next = 0.0;
     }
 
+    /// Page Compte : profil et amis, puis synchro, appareils et téléphone.
     pub(super) fn devices_page(&mut self, cv: &mut Canvas, r: &Rect) -> f32 {
+        if !self.m.sync_on() || self.sync.refused {
+            return self.sync_page(cv, r);
+        }
+        let h = self.friends_page(cv, r) + 12.0;
+        h + self.sync_page(cv, &Rect::new(r.x, r.y + h, r.w, r.h))
+    }
+
+    fn sync_page(&mut self, cv: &mut Canvas, r: &Rect) -> f32 {
         let on = self.m.sync_on();
         let s = &self.sync;
         let pending = self.m.sync_pending();
@@ -127,7 +136,8 @@ impl Ui {
             "Tes tâches, rappels, notes et modes, ainsi que le thème et l'accent, se retrouvent sur tes autres PC et \
              ton téléphone. Ils passent chiffrés par le serveur, qui ne peut pas les lire.\n\n\
              Le mot de passe sert aussi de clé de chiffrement : sans lui, personne (pas même le serveur) ne peut \
-             relire ces données. Il ne peut pas être réinitialisé."
+             relire ces données. Il ne peut pas être réinitialisé.\n\n\
+             Avec un compte, tu peux aussi choisir un pseudo, ajouter des amis et toquer chez eux."
                 .to_string()
         } else if s.refused {
             "Ce PC n'a plus accès au compte de synchro. Désactive puis reconnecte-toi.".to_string()
@@ -151,7 +161,7 @@ impl Ui {
         let qr = if on { s.qr.clone() } else { None };
         let form = if on { 34.0 + 12.0 + 40.0 } else { 34.0 * 3.0 + 8.0 + 12.0 };
         let h = 42.4 + lh + 12.0 + form + if err.is_some() { 22.0 } else { 0.0 } + if qr.is_some() { QR + 14.0 } else { 0.0 };
-        let c = self.section(cv, Rect::new(r.x, r.y, r.w, h + FOOT + 6.0), "Synchro avec le téléphone");
+        let c = self.section(cv, Rect::new(r.x, r.y, r.w, h + FOOT + 6.0), "Synchro");
         let mut y = r.y + 42.4;
         if let Some(l) = &l {
             cv.draw(l, c.x, y, self.t.fg2);

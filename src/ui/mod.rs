@@ -12,6 +12,7 @@ mod phone;
 mod chat;
 mod field;
 mod film;
+mod friends;
 mod mini;
 mod moment;
 mod music;
@@ -202,8 +203,9 @@ pub enum Act {
     Line(usize),
     /// page web
     Link(&'static str),
-    /// bouton de la page Appareils
+    /// bouton de la page Compte (synchro et appareils ; amis)
     Sync(devices::SyncDo),
+    Friend(friends::FriendDo),
     Quit,
     /// tout ce qui est derrière un menu ouvert : un clic le ferme
     Shield,
@@ -325,6 +327,8 @@ pub enum Cmd {
     /// liste des appareils du compte, après avoir retiré celui-ci s'il est donné
     SyncDevices(Option<String>),
     SyncStop,
+    /// demande au relais sur le profil ou les amis
+    Social { method: &'static str, path: String, body: serde_json::Value, want: crate::relay::Want },
     Quit,
 }
 
@@ -481,6 +485,9 @@ const FOLDER: usize = 12;
 /// adresse e-mail et mot de passe du compte de synchro
 const SYNC: usize = 13;
 const SYNC_PW: usize = 14;
+/// pseudo choisi, et celui d'un ami à ajouter
+const PSEUDO: usize = 15;
+const FRIEND: usize = 16;
 const WHEN: usize = 100;
 const NOTE: usize = 101;
 
@@ -531,8 +538,9 @@ pub struct Ui {
     pub tab: Tab,
     pub cmds: Vec<Cmd>,
     pub chat: Chat,
-    /// état de la synchro (page Appareils)
+    /// état de la synchro (page Compte)
     pub sync: devices::SyncView,
+    friends: friends::Friends,
     /// prochaine image voulue (ms, même horloge que `now`), infini = rien ne bouge
     pub next: f64,
     /// prochaine image de l'orbe seul, qui tourne sans cesse : inutile de tout redessiner pour lui
@@ -556,7 +564,7 @@ pub struct Ui {
     hovered: Vec<Act>,
     pressed: Option<Act>,
     mouse: (f32, f32),
-    fields: [Field; 15],
+    fields: [Field; 17],
     draft: Draft,
     popup: Option<Popup>,
     /// champ sous lequel le menu s'ouvre
@@ -644,6 +652,7 @@ impl Ui {
             tab: Tab::Today,
             cmds: Vec::new(),
             sync: devices::SyncView::default(),
+            friends: friends::Friends::default(),
             next: f64::INFINITY,
             orb_next: f64::INFINITY,
             mini_w: 0.0,
@@ -678,6 +687,8 @@ impl Ui {
                 Field::new("Nom du dossier"),
                 Field::new("Adresse e-mail"),
                 Field::secret("Mot de passe"),
+                Field::new("Ton pseudo"),
+                Field::new("Pseudo ou code d'un ami"),
             ],
             md_cache: HashMap::new(),
             thoughts: std::collections::HashSet::new(),
@@ -1099,6 +1110,10 @@ impl Ui {
             self.save_key(f);
         } else if f == SYNC_PW {
             self.sync_do(devices::SyncDo::Login);
+        } else if f == PSEUDO {
+            self.friend_do(friends::FriendDo::Name);
+        } else if f == FRIEND {
+            self.friend_do(friends::FriendDo::Ask);
         } else if f == REM || f == WHEN {
             self.submit_reminder();
         } else if f == DUR {
@@ -1220,6 +1235,7 @@ impl Ui {
                 self.change_setting(a)
             }
             Act::Sync(d) => self.sync_do(d),
+            Act::Friend(d) => self.friend_do(d),
             Act::Quit => self.cmds.push(Cmd::Quit),
             Act::Focus(_) | Act::Row(_) | Act::When(_) | Act::TodoText(_) | Act::Body | Act::NoteBg => {}
             Act::Slider(_) | Act::Lyrics => {}
@@ -1364,6 +1380,7 @@ impl Ui {
         }
         self.cmds.push(Cmd::Mini);
         self.phone_tick(now);
+        self.friends_tick();
         if self.state != State::Hidden {
             self.next = now;
         }

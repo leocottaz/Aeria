@@ -36,6 +36,9 @@ impl Ui {
             if crate::shelf::ON {
                 h += 10.0 + ui.shelf_card(cv, x, y + h + 10.0, w);
             }
+            if let Some(f) = ui.friends_card(cv, x, y + h + 10.0, w) {
+                h += 10.0 + f;
+            }
             if two { left.max(h) } else { left + 10.0 + h }
         });
     }
