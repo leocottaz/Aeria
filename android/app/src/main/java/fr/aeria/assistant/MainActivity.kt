@@ -3,8 +3,6 @@ package fr.aeria.assistant
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
-import android.app.DatePickerDialog
-import android.app.TimePickerDialog
 import android.app.UiModeManager
 import android.app.role.RoleManager
 import android.content.ActivityNotFoundException
@@ -459,19 +457,7 @@ class MainActivity : Activity() {
         })
     }
 
-    private fun pickDate() {
-        val c = Calendar.getInstance().apply { timeInMillis = draftDue }
-        DatePickerDialog(this, { _, y, m, d ->
-            c.set(y, m, d)
-            TimePickerDialog(this, { _, h, min ->
-                c.set(Calendar.HOUR_OF_DAY, h); c.set(Calendar.MINUTE, min); c.set(Calendar.SECOND, 0); c.set(Calendar.MILLISECOND, 0)
-                draftDue = c.timeInMillis
-                show()
-            }, c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE), true).show()
-        }, c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH)).apply {
-            datePicker.minDate = System.currentTimeMillis() - 1000
-        }.show()
-    }
+    private fun pickDate() = Ui.pickTime(this, draftDue) { draftDue = it; show() }
 
     private lateinit var alerts: LinearLayout
 

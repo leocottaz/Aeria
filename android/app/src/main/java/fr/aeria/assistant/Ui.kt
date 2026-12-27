@@ -1,5 +1,7 @@
 package fr.aeria.assistant
 
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
 import android.content.Context
 import android.graphics.Typeface
 import android.text.InputType
@@ -119,6 +121,20 @@ object Ui {
         addView(col, LinearLayout.LayoutParams(0, WRAP, 1f))
         setOnClickListener { onTap() }
         onLong?.let { f -> setOnLongClickListener { f(); true } }
+    }
+
+    /** Date puis heure, choisies dans les fenêtres du système. */
+    fun pickTime(c: Context, start: Long, done: (Long) -> Unit) {
+        val t = Calendar.getInstance().apply { timeInMillis = start }
+        DatePickerDialog(c, { _, y, m, d ->
+            t.set(y, m, d)
+            TimePickerDialog(c, { _, h, min ->
+                t.set(Calendar.HOUR_OF_DAY, h); t.set(Calendar.MINUTE, min); t.set(Calendar.SECOND, 0); t.set(Calendar.MILLISECOND, 0)
+                done(t.timeInMillis)
+            }, t.get(Calendar.HOUR_OF_DAY), t.get(Calendar.MINUTE), true).show()
+        }, t.get(Calendar.YEAR), t.get(Calendar.MONTH), t.get(Calendar.DAY_OF_MONTH)).apply {
+            datePicker.minDate = System.currentTimeMillis() - 1000
+        }.show()
     }
 
     /** « Aujourd'hui · 14:00 », « Demain · 9:30 », « lun. 22 déc. · 8:00 ». */

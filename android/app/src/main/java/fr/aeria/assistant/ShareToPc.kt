@@ -166,7 +166,7 @@ object ShareToPc {
     }
 }
 
-/** Cible du menu Partager : met en file, prévient, et rend la main à l'autre appli. */
+/** Cible du menu Partager : un texte ouvre la feuille de `ShareText` ; des fichiers partent au PC, sans écran. */
 class ShareActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -174,8 +174,11 @@ class ShareActivity : Activity() {
         val uris = shared(intent)
         // Écran recréé (rotation) : la copie est déjà lancée.
         if (state != null) return finish()
+        if (uris.isEmpty()) {
+            val text = ShareText.compose(intent.getStringExtra(Intent.EXTRA_SUBJECT), intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString())
+            return if (text.isEmpty()) end("Rien à ajouter : partage un texte, un lien ou un fichier") else ShareText.show(this, text)
+        }
         if (AeriaSync.account(app) == null) return end("Connecte d'abord Aeria à ton compte (Réglages)")
-        if (uris.isEmpty()) return end("Rien à envoyer : partage un fichier")
         // L'accès aux fichiers partagés dure au moins tant que cet écran est ouvert.
         Thread {
             var ok = 0

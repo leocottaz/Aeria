@@ -108,21 +108,43 @@
                 android:value="Garde la connexion au relais pour recevoir aussitôt ce que le PC envoie" />
         </service>
 
-        <!-- Menu Partager : envoyer un ou plusieurs fichiers au PC. -->
+        <!-- Menu Partager : envoyer un ou plusieurs fichiers au PC. Pas de « */* » : un texte aurait deux entrées. -->
         <activity
             android:name=".ShareActivity"
             android:exported="true"
             android:label="Envoyer au PC"
             android:excludeFromRecents="true"
             android:taskAffinity=""
-            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@style/AeriaShare">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <action android:name="android.intent.action.SEND_MULTIPLE" />
                 <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="*/*" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="video/*" />
+                <data android:mimeType="audio/*" />
+                <data android:mimeType="application/*" />
+                <data android:mimeType="font/*" />
+                <data android:mimeType="message/*" />
+                <data android:mimeType="model/*" />
             </intent-filter>
         </activity>
+
+        <!-- Texte ou lien : tâche, rappel ou note (`ShareText`). Un fichier texte part au PC comme les autres. -->
+        <activity-alias
+            android:name=".ShareTextActivity"
+            android:targetActivity=".ShareActivity"
+            android:exported="true"
+            android:label="Ajouter à Aeria">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/*" />
+            </intent-filter>
+        </activity-alias>
         <service
             android:name=".SendJob"
             android:exported="false"

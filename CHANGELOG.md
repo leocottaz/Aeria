@@ -15,6 +15,7 @@ Les versions 1.4.0 et précédentes (version C++) : voir les
 
 **Nouveautés :**
 - Batterie du téléphone : quand tu es sur le PC, le dock te prévient discrètement à 20 %, puis par une alerte avec un son à 10 %. Rien si le téléphone est en charge ; réglable dans Réglages › Notifications. Demande la synchro et l'appli Android à jour.
+- Android, « Ajouter à Aeria » : depuis le menu Partager de n'importe quelle appli, un texte ou un lien devient une tâche, un rappel ou une note en deux appuis. Les fichiers partent toujours au PC.
 
 **Ajustements :**
 - Android : « Se déconnecter » retire aussi le téléphone de la liste des appareils du compte, dès qu'il a du réseau.
