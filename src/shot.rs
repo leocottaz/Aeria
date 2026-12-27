@@ -79,14 +79,14 @@ pub fn run(dir: &str) {
         ("upd-busy", State::Panel, Tab::Today, vec![]),
         ("upd-notes", State::Panel, Tab::Today, vec![]),
         ("film-1.5", State::Panel, Tab::Today, vec![]),
-        ("film-4.9", State::Panel, Tab::Today, vec![]),
-        ("film-7.2", State::Panel, Tab::Today, vec![]),
-        ("film-9.5", State::Panel, Tab::Today, vec![]),
-        ("film-13.5", State::Panel, Tab::Today, vec![]),
-        ("film-17.6", State::Panel, Tab::Today, vec![]),
-        ("film-24.9", State::Panel, Tab::Today, vec![]),
-        ("film-26.45", State::Panel, Tab::Today, vec![]),
-        ("film-29.8", State::Panel, Tab::Today, vec![]),
+        ("film-5.2", State::Panel, Tab::Today, vec![]),
+        ("film-9.0", State::Panel, Tab::Today, vec![]),
+        ("film-13.4", State::Panel, Tab::Today, vec![]),
+        ("film-15.5", State::Panel, Tab::Today, vec![]),
+        ("film-20.4", State::Panel, Tab::Today, vec![]),
+        ("film-23.5", State::Panel, Tab::Today, vec![]),
+        ("film-28.6", State::Panel, Tab::Today, vec![]),
+        ("film-36.0", State::Panel, Tab::Today, vec![]),
         ("film-text", State::Panel, Tab::Today, vec![Act::FilmText]),
         ("film-small", State::Panel, Tab::Today, vec![]),
         ("film-light", State::Panel, Tab::Today, vec![]),
@@ -196,13 +196,13 @@ pub fn run(dir: &str) {
             "film-small" => {
                 ui.m.set("width", 480);
                 ui.m.set("panelH", 320);
-                ui.film_demo(17.6);
+                ui.film_demo(20.4);
             }
             "film-light" => {
                 ui.m.set("width", width);
                 ui.m.set("panelH", panel_h);
                 ui.act(Act::Dark(false));
-                ui.film_demo(7.2);
+                ui.film_demo(9.0);
             }
             n if n.starts_with("film-") => ui.film_demo(n[5..].parse().unwrap_or(0.0)),
             "phone-0" | "phone-1" | "phone-2" | "phone-3" => {

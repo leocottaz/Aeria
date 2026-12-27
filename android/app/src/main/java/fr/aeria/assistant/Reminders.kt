@@ -57,6 +57,9 @@ object Reminders {
 
     fun delete(c: Context, id: String) = edit(c) { a -> find(a, id)?.let { a.remove(it) } }
 
+    /** Remet un rappel supprimé ; nouvel identifiant, la suppression de l'ancien a pu déjà partir. */
+    fun restore(c: Context, r: JSONObject) = edit(c) { a -> a.put(JSONObject(r.toString()).put("id", AeriaSync.uid())) }
+
     fun clearFinished(c: Context) = edit(c) { a ->
         for (i in a.length() - 1 downTo 0) if (a.optJSONObject(i)?.optBoolean("done") == true) a.remove(i)
     }

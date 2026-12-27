@@ -132,7 +132,7 @@ git tag v1.5.0 && git push origin v1.5.0
 
 Avant de taguer, ajouter la section `## X.Y.Z` de [`CHANGELOG.md`](CHANGELOG.md) : elle devient le texte de la release
 et l'écran « Nouveautés » de l'application (le workflow échoue si elle manque). Pour une grosse version, ajouter aussi une
-animation dans `src/ui/film/` et son entrée dans `FILMS` : Aeria la joue à la place du texte, à la version finale seulement. GitHub Actions
+animation dans `src/ui/film/` et son entrée dans `FILMS` : Aeria la joue à la place du texte, à la version finale seulement. On retire alors l'ancienne : seule la dernière est gardée. GitHub Actions
 (`.github/workflows/release.yml`) construit l'installateur Windows, le ZIP, le `.deb`, l'archive
 Linux et l'APK Android, écrit `SHA256SUMS` et les attache à la Release. L'APK n'est construit que si les secrets
 `ANDROID_KEYSTORE` (clé en base64) et `ANDROID_KEYSTORE_PASSWORD` existent dans le dépôt

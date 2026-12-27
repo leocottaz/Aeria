@@ -1,8 +1,6 @@
 package fr.aeria.assistant
 
 import android.app.Activity
-import android.app.AlertDialog
-import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
@@ -40,7 +38,7 @@ class NoteActivity : Activity() {
     private lateinit var id: String
     private lateinit var title: EditText
     private lateinit var body: EditText
-    private lateinit var folderBtn: TextView
+    private lateinit var folderBtn: LinearLayout
     private var origTitle = ""
     private var folder = ""
     private var origFolder = ""
@@ -86,28 +84,33 @@ class NoteActivity : Activity() {
         id = intent.getStringExtra("id") ?: return finish()
         val n = note() ?: return finish()
 
+        Ui.edge(this)
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            fitsSystemWindows = true
+            setOnApplyWindowInsetsListener { v, i ->
+                val b = i.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout() or android.view.WindowInsets.Type.ime())
+                v.setPadding(b.left, b.top, b.right, b.bottom)
+                android.view.WindowInsets.CONSUMED
+            }
         }
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8f), dp(8f), dp(12f), dp(4f))
+            setPadding(dp(16f), dp(12f), dp(16f), dp(6f))
         }
-        bar.addView(link("‹ Notes") { finish() })
+        bar.addView(Ui.iconButton(this, R.drawable.l_back, "Retour aux notes") { finish() })
         bar.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        bar.addView(link("🎨") { chooseTheme() })
-        folderBtn = link("") { chooseFolder() }
+        folderBtn = LinearLayout(this)
         bar.addView(folderBtn)
-        bar.addView(link("Supprimer") { confirmDelete() })
+        bar.addView(Ui.iconButton(this, R.drawable.l_palette, "Fond de la note") { chooseTheme() })
+        bar.addView(Ui.iconButton(this, R.drawable.l_trash, "Supprimer la note") { confirmDelete() }.apply { (layoutParams as LinearLayout.LayoutParams).marginStart = dp(8f) })
         root.addView(bar)
 
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20f), dp(4f), dp(20f), dp(24f))
+            setPadding(dp(22f), dp(10f), dp(22f), dp(24f))
         }
-        title = plain("Titre", 24f, bold = true).apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES }
+        title = plain("Titre", 26f, bold = true).apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES }
         body = object : EditText(this) {
             override fun onSelectionChanged(a: Int, b: Int) {
                 super.onSelectionChanged(a, b)
@@ -121,14 +124,20 @@ class NoteActivity : Activity() {
         }
         col.addView(title)
         col.addView(body, Ui.params(this, top = 6f))
-        val scroll = ScrollView(this).apply { isFillViewport = true; addView(col) }
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            isVerticalFadingEdgeEnabled = true
+            setFadingEdgeLength(dp(20f))
+            isVerticalScrollBarEnabled = false
+            addView(col)
+        }
         root.addView(scroll, LinearLayout.LayoutParams(Ui.MATCH, 0, 1f))
 
         // Barre de mise en forme, comme celle du dock.
         val tools = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8f), dp(4f), dp(8f), dp(6f))
+            setPadding(dp(6f), dp(4f), dp(6f), dp(4f))
         }
         fun tool(label: CharSequence, active: () -> Boolean, f: () -> Unit, look: TextView.() -> Unit = {}) {
             val t = link("") { f(); refreshTools() }.apply {
@@ -161,9 +170,10 @@ class NoteActivity : Activity() {
         tool("⌫", { false }, { clear() }) { setTextColor(getColor(R.color.aeria_fg2)) }
         root.addView(HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
-            setBackgroundColor(getColor(R.color.aeria_glass_b))
+            background = AeriaStyle.glass(this@NoteActivity, 20f)
+            clipToOutline = true
             addView(tools)
-        })
+        }, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { setMargins(dp(12f), dp(4f), dp(12f), dp(10f)) })
         body.addTextChangedListener(watcher)
         // Toucher une case la coche ou la décoche.
         body.setOnTouchListener { _, ev ->
@@ -196,6 +206,7 @@ class NoteActivity : Activity() {
 
     private fun style(e: EditText, hint: String, size: Float, bold: Boolean = false) = e.apply {
         this.hint = hint
+        Ui.cursor(this)
         background = null
         setPadding(0, dp(6f), 0, dp(6f))
         setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
@@ -231,16 +242,18 @@ class NoteActivity : Activity() {
 
     private fun showFolder() {
         val name = folders().firstOrNull { it.optString("id") == folder }?.optString("name")
-        folderBtn.text = if (name.isNullOrBlank()) "📁 Aucun" else "📁 $name"
+        folderBtn.removeAllViews()
+        folderBtn.addView(Ui.chip(this, name?.takeIf { it.isNotBlank() }?.let { if (it.length > 16) it.take(15) + "…" else it } ?: "Ranger", false, R.drawable.l_folder) { chooseFolder() }
+            .apply { minimumHeight = dp(42f) })
     }
 
     private fun chooseFolder() {
         val fs = folders().sortedBy { it.optString("name").lowercase() }
-        val labels = listOf("Aucun dossier") + fs.map { it.optString("name").ifBlank { "Sans nom" } }
-        AlertDialog.Builder(this).setTitle("Dossier").setItems(labels.toTypedArray()) { _, i ->
-            folder = if (i == 0) "" else fs[i - 1].optString("id")
-            showFolder()
-        }.show()
+        fun pick(to: String) { folder = to; showFolder() }
+        Sheet.menu(this, "Ranger dans…", listOf(Sheet.Item("Aucun dossier", if (folder.isEmpty()) R.drawable.l_check else R.drawable.l_x) { pick("") }) + fs.map { f ->
+            val to = f.optString("id")
+            Sheet.Item(f.optString("name").ifBlank { "Sans nom" }, if (to == folder) R.drawable.l_check else R.drawable.l_folder) { pick(to) }
+        })
     }
 
     // ---- Mise en forme ----
@@ -444,35 +457,30 @@ class NoteActivity : Activity() {
 
     // ---- Thème de fond (les 8 du dock) ----
 
-    private val themes = listOf(
-        Triple("verre", "Verre", Triple(0x9a9ab0, 0x6c6c86, 0.0f)),
-        Triple("aurore", "Aurore", Triple(0x8b7cff, 0x3fd0e0, 0.44f)),
-        Triple("ocean", "Océan", Triple(0x2f7cff, 0x19c3a6, 0.44f)),
-        Triple("crepuscule", "Crépuscule", Triple(0xff8a4c, 0xc44dff, 0.42f)),
-        Triple("rose", "Rose", Triple(0xff6fb1, 0xffb07a, 0.42f)),
-        Triple("ambre", "Ambre", Triple(0xffb547, 0xff6b5e, 0.40f)),
-        Triple("foret", "Forêt", Triple(0x3ddc84, 0x1fb5a8, 0.40f)),
-        Triple("nuit", "Nuit", Triple(0x5b4bd6, 0x0f7fb8, 0.56f)),
-    )
-
     /** Deux halos aux couleurs du thème, en haut à gauche et en bas à droite, comme dans le dock. */
     private fun showTheme() {
-        val (_, _, c) = themes.firstOrNull { it.first == theme } ?: themes[0]
-        val w = resources.displayMetrics.widthPixels.toFloat()
-        fun halo(rgb: Int, x: Float, y: Float) = GradientDrawable().apply {
-            gradientType = GradientDrawable.RADIAL_GRADIENT
-            colors = intArrayOf(Color.argb((c.third * 255).toInt(), Color.red(rgb), Color.green(rgb), Color.blue(rgb)), Color.TRANSPARENT)
-            setGradientCenter(x, y)
-            gradientRadius = w * 1.1f
-        }
-        root.background = LayerDrawable(arrayOf(ColorDrawable(getColor(R.color.aeria_fill)), halo(c.first, 0f, 0f), halo(c.second, 1f, 1f)))
+        root.background = LayerDrawable(arrayOf(ColorDrawable(AeriaStyle.solid(this)), NoteThemes.Halos(NoteThemes.of(theme), 0f)))
     }
 
+    /** Les fonds se choisissent en les voyant ; la note change derrière la feuille. */
     private fun chooseTheme() {
-        AlertDialog.Builder(this).setTitle("Thème de la note").setItems(themes.map { it.second }.toTypedArray()) { _, i ->
-            theme = themes[i].first
-            showTheme()
-        }.show()
+        Sheet.open(this, "Fond de la note") { body, close ->
+            for (four in NoteThemes.ALL.chunked(4)) body.addView(LinearLayout(this).apply {
+                layoutParams = Ui.params(this@NoteActivity, top = 14f)
+                for (t in four) addView(LinearLayout(this@NoteActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    addView(View(this@NoteActivity).apply {
+                        background = LayerDrawable(arrayOf(
+                            AeriaStyle.round(this@NoteActivity, getColor(R.color.aeria_hover), 16f, if (t.id == theme) AeriaStyle.accent(this@NoteActivity) else getColor(R.color.aeria_stroke)),
+                            NoteThemes.Halos(t, dp(16f).toFloat(), 1.8f, 0.9f)))
+                    }, LinearLayout.LayoutParams(dp(62f), dp(62f)))
+                    addView(Ui.text(this@NoteActivity, t.name, 12.5f, if (t.id == theme) 0 else 1, bold = t.id == theme).apply { setPadding(0, dp(6f), 0, 0) }, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP))
+                    Ui.press(this)
+                    setOnClickListener { theme = t.id; showTheme(); close() }
+                }, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
+            })
+        }
     }
 
     private fun styled() = NoteText.Styled(body.text.toString(), masks.copyOf(body.text.length))
@@ -501,16 +509,13 @@ class NoteActivity : Activity() {
     }
 
     private fun confirmDelete() {
-        AlertDialog.Builder(this).setTitle("Supprimer cette note ?")
-            .setMessage("Elle disparaît aussi de tes autres appareils.")
-            .setPositiveButton("Supprimer") { _, _ ->
-                val a = AeriaSync.load(this, "notes")
-                (0 until a.length()).firstOrNull { a.optJSONObject(it)?.optString("id") == id }?.let { a.remove(it) }
-                AeriaSync.save(this, "notes", a)
-                deleted = true
-                finish()
-            }
-            .setNegativeButton("Annuler", null).show()
+        Sheet.confirm(this, "Supprimer cette note ?", "Elle disparaît aussi de tes autres appareils.", "Supprimer", danger = true) {
+            val a = AeriaSync.load(this, "notes")
+            (0 until a.length()).firstOrNull { a.optJSONObject(it)?.optString("id") == id }?.let { a.remove(it) }
+            AeriaSync.save(this, "notes", a)
+            deleted = true
+            finish()
+        }
     }
 
     /** Changement venu d'un autre appareil : on recharge si rien n'est en cours ici ; note supprimée → on ferme. */

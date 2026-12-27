@@ -122,7 +122,7 @@ object ShareText {
             Ui.button(a, "Rappel") { hours.visibility = if (hours.visibility == View.GONE) View.VISIBLE else View.GONE },
             Ui.button(a, "Note") { said { addNote(a, it); end("Note ajoutée ✓") } })
 
-        val sheet = Ui.card(a, 0f).apply {
+        val sheet = Ui.sheetCard(a).apply {
             addView(Ui.heading(a, "Ajouter à Aeria"))
             addView(field)
             if (text.length > LINE_MAX) addView(Ui.text(a, "Texte long : une tâche ou un rappel n'en garde que le début, une note garde tout.", 12.5f, 2)

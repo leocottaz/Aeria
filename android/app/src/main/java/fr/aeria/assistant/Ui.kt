@@ -1,17 +1,25 @@
 package fr.aeria.assistant
 
+import android.animation.AnimatorSet
+import android.animation.ObjectAnimator
+import android.animation.StateListAnimator
+import android.app.Activity
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.content.Context
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.text.InputType
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsetsController
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import java.text.SimpleDateFormat
@@ -39,29 +47,151 @@ object Ui {
 
     fun heading(c: Context, s: String) = text(c, s, 17f, bold = true)
 
-    /** Carte de verre, comme les sections du dock. */
-    fun card(c: Context, top: Float = 14f) = GlassLayout(c).apply {
+    /** Carte de verre posée sur le fond, comme les sections du dock. */
+    fun card(c: Context, top: Float = 12f) = LinearLayout(c).apply {
         orientation = LinearLayout.VERTICAL
         val p = dp(c, 16f)
         setPadding(p, p, p, p)
+        background = AeriaStyle.glass(c)
         layoutParams = params(c, top = top)
+    }
+
+    /** Carte d'une feuille : elle porte ses propres halos. */
+    fun sheetCard(c: Context) = GlassLayout(c).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(c, 20f), dp(c, 10f), dp(c, 20f), dp(c, 20f))
+        addView(View(c).apply { background = AeriaStyle.round(c, c.getColor(R.color.aeria_fg3), 3f) },
+            LinearLayout.LayoutParams(dp(c, 36f), dp(c, 4f)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(c, 14f) })
+        layoutParams = params(c)
+    }
+
+    /** Teinte exacte, même transparente. */
+    fun tint(color: Int): android.content.res.ColorStateList = android.content.res.ColorStateList.valueOf(color)
+
+    fun icon(c: Context, res: Int, color: Int, size: Float = 18f) = ImageView(c).apply {
+        setImageResource(res)
+        imageTintList = tint(color)
+        layoutParams = LinearLayout.LayoutParams(dp(c, size), dp(c, size))
+    }
+
+    /** Icône dans un rond teinté, en tête d'une ligne. */
+    fun disc(c: Context, res: Int, color: Int, full: Boolean = false, size: Float = 36f) = ImageView(c).apply {
+        setImageResource(res)
+        imageTintList = tint(if (full) 0xFFFFFFFF.toInt() else color)
+        val p = dp(c, size * 0.25f)
+        setPadding(p, p, p, p)
+        background = AeriaStyle.circle(if (full) color else AeriaStyle.fade(color, 0.15f))
+        layoutParams = LinearLayout.LayoutParams(dp(c, size), dp(c, size))
+    }
+
+    /** Bouton rond à icône ; `glass` : avec un fond. */
+    fun iconButton(c: Context, res: Int, label: String, glass: Boolean = true, tap: () -> Unit) = ImageView(c).apply {
+        setImageResource(res)
+        imageTintList = tint(c.getColor(R.color.aeria_fg2))
+        val p = dp(c, 11f)
+        setPadding(p, p, p, p)
+        if (glass) background = AeriaStyle.circle(c.getColor(R.color.aeria_glass_a), c.getColor(R.color.aeria_stroke), dp(c, 1f))
+        contentDescription = label
+        layoutParams = LinearLayout.LayoutParams(dp(c, 42f), dp(c, 42f))
+        press(this)
+        setOnClickListener { tap() }
+    }
+
+    /** Titre de section du dock : petites capitales discrètes, avec ce qu'on peut faire à droite. */
+    fun section(c: Context, s: String, icon: Int? = null, end: View? = null, top: Float = 22f) = LinearLayout(c).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        layoutParams = params(c, top = top)
+        if (icon != null) addView(icon(c, icon, c.getColor(R.color.aeria_fg3), 16f).apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(c, 8f) })
+        addView(text(c, s.uppercase(Locale.FRENCH), 12.5f, 2, bold = true).apply { letterSpacing = 0.05f }, LinearLayout.LayoutParams(0, WRAP, 1f))
+        if (end != null) addView(end)
+    }
+
+    /** Petit lien texte, avec une zone d'appui confortable. */
+    fun link(c: Context, s: String, tap: () -> Unit) = text(c, s, 13.5f, bold = true).apply {
+        setTextColor(AeriaStyle.accent(c))
+        gravity = Gravity.CENTER
+        setPadding(dp(c, 10f), dp(c, 8f), dp(c, 4f), dp(c, 8f))
+        press(this)
+        setOnClickListener { tap() }
+    }
+
+    /** Pastille à choisir (heures, dossiers). */
+    fun chip(c: Context, s: String, on: Boolean, icon: Int? = null, tap: () -> Unit) = LinearLayout(c).apply {
+        gravity = Gravity.CENTER
+        setPadding(dp(c, 14f), 0, dp(c, 14f), 0)
+        minimumHeight = dp(c, 38f)
+        val color = if (on) 0xFFFFFFFF.toInt() else c.getColor(R.color.aeria_fg)
+        background = if (on) AeriaStyle.round(c, AeriaStyle.accent(c), 19f) else AeriaStyle.glass(c, 19f)
+        if (icon != null) addView(icon(c, icon, if (on) color else c.getColor(R.color.aeria_fg2), 15f).apply {
+            (layoutParams as LinearLayout.LayoutParams).marginEnd = if (s.isEmpty()) 0 else dp(c, 7f)
+        })
+        if (s.isNotEmpty()) addView(text(c, s, 14f).apply { setTextColor(color); maxLines = 1 })
+        layoutParams = LinearLayout.LayoutParams(WRAP, WRAP).apply { marginEnd = dp(c, 8f) }
+        press(this)
+        setOnClickListener { tap() }
+    }
+
+    /** Écran vide : une icône, ce qui manque, et quoi faire. */
+    fun empty(c: Context, icon: Int, title: String, sub: String) = LinearLayout(c).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER_HORIZONTAL
+        setPadding(dp(c, 24f), dp(c, 56f), dp(c, 24f), dp(c, 24f))
+        layoutParams = params(c)
+        tag = "vide"
+        addView(disc(c, icon, AeriaStyle.accent(c), size = 68f))
+        addView(text(c, title, 18f, bold = true).apply { gravity = Gravity.CENTER; setPadding(0, dp(c, 16f), 0, 0) })
+        addView(text(c, sub, 14.5f, 2).apply { gravity = Gravity.CENTER; setPadding(0, dp(c, 6f), 0, 0) })
+    }
+
+    /** Ce qu'on touche s'enfonce un peu. */
+    fun press(v: View) {
+        if (!AeriaStyle.animated()) return
+        fun to(k: Float, ms: Long) = AnimatorSet().apply {
+            playTogether(ObjectAnimator.ofFloat(v, "scaleX", k), ObjectAnimator.ofFloat(v, "scaleY", k))
+            duration = ms
+        }
+        v.stateListAnimator = StateListAnimator().apply {
+            addState(intArrayOf(android.R.attr.state_pressed), to(0.96f, 90))
+            addState(intArrayOf(), to(1f, 200))
+        }
+    }
+
+    /** Plein écran, sous les barres du système, aux icônes lisibles dans les deux thèmes. */
+    fun edge(a: Activity) {
+        a.window.setDecorFitsSystemWindows(false)
+        @Suppress("DEPRECATION")
+        run { a.window.statusBarColor = 0; a.window.navigationBarColor = 0 }
+        a.window.isNavigationBarContrastEnforced = false
+        val light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+        a.window.decorView.post { a.window.insetsController?.setSystemBarsAppearance(if (AeriaStyle.dark(a)) 0 else light, light) }
     }
 
     fun button(c: Context, label: String, primary: Boolean = false, onClick: () -> Unit) = Button(c).apply {
         text = label
         isAllCaps = false
         stateListAnimator = null
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        press(this)
+        maxLines = 1
+        ellipsize = android.text.TextUtils.TruncateAt.END
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+        typeface = Typeface.create(null, 550, false)
         setTextColor(if (primary) 0xFFFFFFFF.toInt() else c.getColor(R.color.aeria_fg))
         background = if (primary) AeriaStyle.primaryButton(c) else AeriaStyle.quietButton(c)
-        minHeight = dp(c, 42f)
-        minimumHeight = dp(c, 42f)
+        minHeight = dp(c, 46f)
+        minimumHeight = dp(c, 46f)
         setPadding(dp(c, 16f), 0, dp(c, 16f), 0)
         setOnClickListener { onClick() }
     }
 
+    /** Curseur de saisie à l'accent d'Aeria, et non à celui du téléphone. */
+    fun cursor(e: EditText) {
+        val c = e.context
+        e.textCursorDrawable = GradientDrawable().apply { setColor(AeriaStyle.accent(c)); setSize(dp(c, 2f), 0); cornerRadius = dp(c, 1f).toFloat() }
+    }
+
     fun field(c: Context, hint: String, type: Int = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES) = EditText(c).apply {
         this.hint = hint
+        cursor(this)
         inputType = type
         background = AeriaStyle.field(c)
         setTextColor(c.getColor(R.color.aeria_fg))
@@ -93,66 +223,55 @@ object Ui {
     /** Feuille en bas de l'écran, sur un fond assombri ; un appui à côté appelle `close`. */
     fun sheet(c: Context, card: View, close: () -> Unit): View {
         card.isClickable = true // un appui dessus ne ferme pas
+        lateinit var root: View
+        drag(card) { hide(root, close) }
         // Le verre laisse voir ce qu'il y a derrière : ici, cela gênerait la lecture.
-        card.setBackgroundColor(c.getColor(R.color.aeria_fill) or 0xFF000000.toInt())
+        card.setBackgroundColor(AeriaStyle.solid(c))
         // Le cadre garde les marges : `fitsSystemWindows` remplace celles de la vue qui le porte.
         val frame = FrameLayout(c).apply {
             val p = dp(c, 12f)
             setPadding(p, p, p, p)
             addView(card, FrameLayout.LayoutParams(MATCH, WRAP))
         }
-        val root = FrameLayout(c).apply {
+        root = FrameLayout(c).apply {
             fitsSystemWindows = true
             setBackgroundColor(AeriaStyle.fade(0xFF000000.toInt(), 0.5f))
-            setOnClickListener { close() }
+            setOnClickListener { hide(this, close) }
             addView(frame, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM))
         }
         if (AeriaStyle.animated()) {
             root.alpha = 0f
             root.animate().alpha(1f).setDuration(160).start()
-            card.translationY = dp(c, 120f).toFloat()
-            card.animate().translationY(0f).setDuration(280).setInterpolator(android.view.animation.DecelerateInterpolator(2f)).start()
+            card.translationY = dp(c, 160f).toFloat()
+            card.animate().translationY(0f).setDuration(320).setInterpolator(android.view.animation.DecelerateInterpolator(2f)).start()
         }
         return root
     }
 
-    /** Ligne d'une liste : marque à gauche, texte et sous-titre, appui et appui long. */
-    fun item(c: Context, mark: String, title: String, sub: String?, muted: Boolean, strike: Boolean = false,
-             onTap: () -> Unit, onLong: (() -> Unit)? = null): View = LinearLayout(c).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        setPadding(0, dp(c, 12f), 0, dp(c, 12f))
-        background = AeriaStyle.transparent()
-        isClickable = true
-        val accent = AeriaStyle.accent(c)
-        val m = when (mark) {
-            // Case à cocher ronde, comme le dock.
-            "○" -> View(c).apply { background = AeriaStyle.circle(0, AeriaStyle.fade(accent, 0.75f), dp(c, 1.8f)) }
-            "●" -> text(c, "✓", 12f, bold = true).apply {
-                gravity = Gravity.CENTER
-                setTextColor(0xFFFFFFFF.toInt())
-                background = AeriaStyle.circle(AeriaStyle.fade(accent, 0.55f))
-            }
-            "★" -> text(c, "★", 15f).apply {
-                gravity = Gravity.CENTER
-                setTextColor(accent)
-                background = AeriaStyle.circle(0, accent, dp(c, 1.8f))
-            }
-            else -> text(c, mark, 15f, bold = true).apply {
-                gravity = Gravity.CENTER
-                setTextColor(if (muted) c.getColor(R.color.aeria_fg3) else accent)
-                background = AeriaStyle.circle(AeriaStyle.fade(accent, 0.14f))
+    /** Referme une feuille ouverte par `sheet`, puis appelle `end`. */
+    fun hide(root: View, end: () -> Unit) {
+        if (!AeriaStyle.animated() || !root.isAttachedToWindow) { end(); return }
+        if (root.tag == "fermée") return
+        root.tag = "fermée"
+        val card = ((root as ViewGroup).getChildAt(0) as ViewGroup).getChildAt(0)
+        card.animate().translationY(card.height + dp(root.context, 60f).toFloat()).setDuration(200).setInterpolator(android.view.animation.AccelerateInterpolator()).start()
+        root.animate().alpha(0f).setDuration(200).withEndAction(end).start()
+    }
+
+    /** La feuille se tire vers le bas par sa poignée (le haut de la carte). */
+    fun drag(card: View, close: () -> Unit) {
+        var y0 = -1f
+        card.setOnTouchListener { v, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { y0 = if (e.y < dp(v.context, 56f)) e.rawY else -1f; y0 >= 0 }
+                MotionEvent.ACTION_MOVE -> { if (y0 >= 0) v.translationY = (e.rawY - y0).coerceAtLeast(0f); y0 >= 0 }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (y0 >= 0 && v.translationY > dp(v.context, 80f)) close() else v.animate().translationY(0f).setDuration(200).start()
+                    y0 >= 0
+                }
+                else -> false
             }
         }
-        addView(m, LinearLayout.LayoutParams(dp(c, 24f), dp(c, 24f)).apply { marginEnd = dp(c, 14f) })
-        val col = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
-        col.addView(text(c, title, 15f, if (muted) 2 else 0).apply {
-            if (strike) paintFlags = paintFlags or android.graphics.Paint.STRIKE_THRU_TEXT_FLAG
-        })
-        if (!sub.isNullOrEmpty()) col.addView(text(c, sub, 12.5f, 2))
-        addView(col, LinearLayout.LayoutParams(0, WRAP, 1f))
-        setOnClickListener { onTap() }
-        onLong?.let { f -> setOnLongClickListener { f(); true } }
     }
 
     /** Date puis heure, choisies dans les fenêtres du système. */
@@ -182,6 +301,23 @@ object Ui {
             else -> SimpleDateFormat(if (t.get(Calendar.YEAR) == now.get(Calendar.YEAR)) "EEE d MMM" else "d MMM yyyy", Locale.FRENCH).format(t.time)
         }
         return "$day · $hour"
+    }
+
+    /** Jour court d'une note : « 14:05 » aujourd'hui, « Hier », sinon la date. */
+    fun dayText(ms: Long): String {
+        val (day, hour) = whenText(ms).split(" · ")
+        return if (day == "Aujourd'hui") hour else day
+    }
+
+    /** « dans 5 min », « dans 2 h », « dans 3 j » ; après l'heure : « C'est l'heure ». */
+    fun inText(ms: Long, now: Long = System.currentTimeMillis()): String {
+        val min = (ms - now + 59_999) / 60_000
+        return when {
+            ms <= now -> "C'est l'heure"
+            min < 60 -> "dans $min min"
+            min < 24 * 60 -> "dans ${min / 60} h" + if (min < 180 && min % 60 >= 5) " ${min % 60}" else ""
+            else -> "dans ${min / 1440} j"
+        }
     }
 
     private fun dayIndex(c: Calendar) = c.get(Calendar.YEAR) * 400 + c.get(Calendar.DAY_OF_YEAR)

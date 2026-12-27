@@ -166,6 +166,26 @@ object AeriaStyle {
         }
     }
 
+    /** Couleurs de sens, communes aux écrans. */
+    const val GOLD = 0xFFFFB938.toInt()
+    const val RED = 0xFFFF6B7D.toInt()
+    const val GREEN = 0xFF34C77B.toInt()
+
+    fun dark(c: Context) = c.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
+        android.content.res.Configuration.UI_MODE_NIGHT_YES
+
+    /** Fond uni du thème, sans transparence. */
+    fun solid(c: Context) = c.getColor(R.color.aeria_fill) or 0xFF000000.toInt()
+
+    /** Carte de verre posée sur le fond (`Ui::card` du dock) ; `tint` : teinte qui part de la gauche. */
+    fun glass(c: Context, radiusDp: Float = 18f, tint: Int? = null): Drawable = GradientDrawable(
+        if (tint == null) GradientDrawable.Orientation.TOP_BOTTOM else GradientDrawable.Orientation.LEFT_RIGHT,
+        intArrayOf(tint ?: c.getColor(R.color.aeria_glass_a), c.getColor(R.color.aeria_glass_b)),
+    ).apply {
+        cornerRadius = px(c, radiusDp)
+        setStroke(px(c, 1f).toInt().coerceAtLeast(1), if (tint == null) c.getColor(R.color.aeria_stroke) else fade(tint or 0xFF000000.toInt(), 0.45f))
+    }
+
     /** Bulle d'Aeria : verre discret, coin bas gauche pincé. */
     fun botBubble(c: Context): Drawable {
         val r = c.resources.getDimension(R.dimen.aeria_radius_bubble)

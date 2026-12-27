@@ -8,15 +8,20 @@ import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
 import android.service.voice.VoiceInteractionSession
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
 import android.util.Log
-import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
-import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -27,18 +32,25 @@ class AeriaSession(context: Context) : VoiceInteractionSession(context) {
 
     private companion object { const val TAG = "Aeria" }
 
-    private lateinit var panel: View
+    private lateinit var root: FrameLayout
+    private lateinit var panel: GlassLayout
+    private lateinit var orb: OrbView
     private lateinit var screenInfo: TextView
     private lateinit var messages: LinearLayout
     private lateinit var scroll: ScrollView
     private lateinit var input: EditText
-    private lateinit var attach: TextView
+    /** Ce qu'on peut joindre ou demander d'un appui. */
+    private lateinit var chips: LinearLayout
     /** Pastille au-dessus du panneau quand une nouvelle version de l'appli attend (voir `Updater`). */
-    private lateinit var updatePill: TextView
+    private lateinit var updatePill: LinearLayout
+    /** Conversation affichée : refaite seulement si elle a changé (une sélection de texte y survit). */
+    private var shown: String? = null
+    private var closing = false
     /** Joindre le texte de l'écran à la prochaine question. */
     private var withScreen = false
     private val refresh: () -> Unit = { fill(); showUpdate() }
-    private lateinit var mic: android.widget.ImageView
+    /** Micro quand le champ est vide ou qu'on écoute, envoi sinon. */
+    private lateinit var go: ImageView
     private var speech: android.speech.SpeechRecognizer? = null
     private var listening = false
 
@@ -50,88 +62,190 @@ class AeriaSession(context: Context) : VoiceInteractionSession(context) {
         // La fenêtre n'existe pas encore dans onCreate() : getWindow() y renvoie null.
         (window as Dialog?)?.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         Log.i(TAG, "panneau créé")
-        val root = layoutInflater.inflate(R.layout.session_panel, null)
-        panel = root.findViewById(R.id.panel)
-        screenInfo = root.findViewById(R.id.screen_info)
-        messages = root.findViewById(R.id.messages)
-        scroll = root.findViewById(R.id.scroll)
-        input = root.findViewById(R.id.input)
+        val c = context
+        fun dp(v: Float) = Ui.dp(c, v)
 
-        // Le panneau remonte au-dessus du clavier et de la barre de navigation
-        // (Android 15 dessine bord à bord : SOFT_INPUT_ADJUST_RESIZE ne suffit plus).
-        val baseMargin = (panel.layoutParams as ViewGroup.MarginLayoutParams).bottomMargin
-        root.setOnApplyWindowInsetsListener { _, insets ->
-            val bottom = insets.getInsets(WindowInsets.Type.ime() or WindowInsets.Type.navigationBars()).bottom
-            panel.layoutParams = (panel.layoutParams as ViewGroup.MarginLayoutParams).apply {
-                bottomMargin = baseMargin + bottom
-            }
-            insets
+        orb = OrbView(c)
+        screenInfo = Ui.text(c, "", 13.5f, 1)
+        val head = LinearLayout(c).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(orb, LinearLayout.LayoutParams(dp(58f), dp(58f)))
+            addView(LinearLayout(c).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(Ui.text(c, greeting()).apply { AeriaStyle.title(this) })
+                addView(screenInfo)
+            }, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { marginStart = dp(8f); marginEnd = dp(10f) })
+            addView(Ui.iconButton(c, R.drawable.l_x, "Fermer") { close() })
         }
 
-        root.findViewById<TextView>(R.id.greeting).apply {
-            text = greeting()
-            AeriaStyle.title(this)
-        }
-        input.background = AeriaStyle.round(context, context.getColor(R.color.aeria_field), 23f, context.getColor(R.color.aeria_stroke))
-        attach = root.findViewById(R.id.attach)
-        updatePill = root.findViewById(R.id.update_pill)
-        updatePill.background = AeriaStyle.round(context, context.getColor(R.color.aeria_fill), 18f, context.getColor(R.color.aeria_stroke))
-        updatePill.setOnClickListener {
-            if (Updater.progress == null && Updater.found(context) != null) {
-                // Sans l'autorisation d'installer, Updater ouvre les réglages : on s'efface pour les laisser voir.
-                val ask = !context.packageManager.canRequestPackageInstalls()
-                Updater.install(context)
-                if (ask) panel.postDelayed({ hide() }, 300)
+        messages = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            // Un message arrive : on le montre, une fois placé.
+            addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+                if (bottom - top != oldBottom - oldTop) scroll.post { scroll.smoothScrollTo(0, height) }
             }
-            showUpdate()
         }
-        attach.setOnClickListener { withScreen = !withScreen; showAttach() }
-        root.findViewById<android.widget.ImageView>(R.id.send).apply {
-            background = AeriaStyle.sendButton(context)
-            setColorFilter(Color.WHITE)
-            setOnClickListener { submit() }
+        // La conversation grandit avec son contenu, sans cacher toute l'appli derrière.
+        scroll = object : ScrollView(c) {
+            override fun onMeasure(w: Int, h: Int) {
+                val max = minOf(dp(380f), resources.displayMetrics.heightPixels * 45 / 100)
+                val room = if (MeasureSpec.getMode(h) == MeasureSpec.UNSPECIFIED) max else minOf(max, MeasureSpec.getSize(h))
+                super.onMeasure(w, MeasureSpec.makeMeasureSpec(room, MeasureSpec.AT_MOST))
+            }
+        }.apply {
+            isVerticalScrollBarEnabled = false
+            isVerticalFadingEdgeEnabled = true
+            setFadingEdgeLength(dp(18f))
+            addView(messages)
         }
-        mic = root.findViewById(R.id.mic)
-        mic.setOnClickListener { if (listening) stopListening() else listen() }
-        showMic()
+
+        chips = LinearLayout(c)
+        val chipRow = HorizontalScrollView(c).apply {
+            isHorizontalScrollBarEnabled = false
+            isHorizontalFadingEdgeEnabled = true
+            setFadingEdgeLength(dp(18f))
+            addView(chips)
+        }
+
+        input = EditText(c).apply {
+            hint = "Demander à Aeria…"
+            Ui.cursor(this)
+            imeOptions = EditorInfo.IME_ACTION_SEND
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            maxLines = 4
+            minHeight = dp(54f)
+            textSize = 15.5f
+            setTextColor(c.getColor(R.color.aeria_fg))
+            setHintTextColor(c.getColor(R.color.aeria_fg3))
+            setPadding(dp(20f), dp(14f), dp(8f), dp(14f))
+            background = null
+        }
+        go = ImageView(c).apply {
+            setPadding(dp(11f), dp(11f), dp(11f), dp(11f))
+            setOnClickListener {
+                performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM)
+                if (listening) stopListening() else if (input.text.isBlank()) listen() else submit()
+            }
+        }
+        val composer = LinearLayout(c).apply {
+            gravity = Gravity.BOTTOM
+            background = AeriaStyle.round(c, c.getColor(R.color.aeria_field), 27f, c.getColor(R.color.aeria_stroke))
+            layoutParams = Ui.params(c, top = 12f)
+            addView(input, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
+            addView(go, LinearLayout.LayoutParams(dp(42f), dp(42f)).apply { setMargins(0, 0, dp(6f), dp(6f)) })
+        }
+
+        panel = Ui.sheetCard(c).apply {
+            setPadding(dp(16f), dp(10f), dp(16f), dp(16f))
+            // Le verre laisse voir ce qu'il y a derrière : ici, cela gênerait la lecture.
+            setBackgroundColor(AeriaStyle.solid(c))
+            elevation = dp(16f).toFloat()
+            isClickable = true
+            addView(head)
+            addView(scroll, Ui.params(c, top = 4f, weight = 1f))
+            addView(chipRow, Ui.params(c, top = 12f))
+            addView(composer)
+        }
+        Ui.drag(panel) { close() }
+
+        updatePill = LinearLayout(c).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            elevation = dp(16f).toFloat()
+            setPadding(dp(14f), dp(10f), dp(16f), dp(10f))
+            background = AeriaStyle.round(c, AeriaStyle.solid(c), 20f, c.getColor(R.color.aeria_stroke))
+            Ui.press(this)
+            setOnClickListener {
+                if (Updater.progress == null && Updater.found(context) != null) {
+                    // Sans l'autorisation d'installer, Updater ouvre les réglages : on s'efface pour les laisser voir.
+                    val ask = !context.packageManager.canRequestPackageInstalls()
+                    Updater.install(context)
+                    if (ask) panel.postDelayed({ hide() }, 300)
+                }
+                showUpdate()
+            }
+        }
+
+        val column = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
+            addView(updatePill, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(10f) })
+            addView(panel, Ui.params(c))
+        }
+        root = FrameLayout(c).apply {
+            clipChildren = false
+            setBackgroundColor(AeriaStyle.fade(Color.BLACK, 0.35f))
+            setOnClickListener { close() }
+            addView(column, FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.BOTTOM))
+            // Le panneau remonte au-dessus du clavier et de la barre de navigation
+            // (Android 15 dessine bord à bord : SOFT_INPUT_ADJUST_RESIZE ne suffit plus).
+            setOnApplyWindowInsetsListener { _, i ->
+                val b = i.getInsets(WindowInsets.Type.ime() or WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                column.setPadding(b.left + dp(12f), b.top + dp(12f), b.right + dp(12f), b.bottom + dp(12f))
+                i
+            }
+        }
+
+        input.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, n: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, n: Int) {}
+            override fun afterTextChanged(s: Editable?) = showGo()
+        })
         // Taper au clavier coupe la dictée.
         input.setOnClickListener { if (listening) stopListening() }
-        root.findViewById<View>(R.id.close).setOnClickListener { finish() }
-        root.findViewById<View>(R.id.scrim).setOnClickListener { finish() }
-
         input.setOnEditorActionListener { _, actionId, event ->
             val send = actionId == EditorInfo.IME_ACTION_SEND ||
                 (event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)
             if (send) submit()
             send
         }
+        showGo()
         return root
+    }
+
+    /** Referme en glissant vers le bas. */
+    private fun close() {
+        if (closing) return
+        closing = true
+        if (!AeriaStyle.animated()) { finish(); return }
+        root.animate().alpha(0f).setDuration(180).start()
+        panel.animate().translationY(panel.height.toFloat()).setDuration(200)
+            .setInterpolator(android.view.animation.AccelerateInterpolator()).withEndAction { finish() }.start()
     }
 
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
         Log.i(TAG, "onShow flags=$showFlags")
+        closing = false
         // Glisse depuis le bas, comme le dock glisse depuis le haut sur PC.
-        panel.translationY = 600f
-        panel.alpha = 0f
-        panel.animate().translationY(0f).alpha(1f).setDuration(220).start()
+        fun rise(v: View, wait: Long) {
+            v.translationY = Ui.dp(context, 220f).toFloat()
+            v.alpha = 0f
+            v.animate().translationY(0f).alpha(1f).setStartDelay(wait).setDuration(320)
+                .setInterpolator(android.view.animation.DecelerateInterpolator(2f)).start()
+        }
+        val moves = AeriaStyle.animated()
+        root.alpha = 1f
+        if (moves) {
+            root.alpha = 0f
+            root.animate().alpha(1f).setDuration(160).start()
+            rise(panel, 0)
+        }
         Updater.check(context) // au plus toutes les 6 h ; la pastille apparaît quand la réponse arrive
         showUpdate()
-        if (updatePill.visibility == View.VISIBLE) {
-            updatePill.translationY = 600f
-            updatePill.alpha = 0f
-            updatePill.animate().translationY(0f).alpha(1f).setStartDelay(120).setDuration(260).start()
-        }
+        if (moves && updatePill.visibility == View.VISIBLE) rise(updatePill, 120)
         input.requestFocus()
         // Chaque appel de l'assistant repart d'une conversation vide (questions et réponses effacées partout).
         if (PhoneChat.available(context) && PhoneChat.ordered(context).isNotEmpty()) PhoneChat.reset(context)
         AeriaSync.onChange(refresh)
         AeriaSync.startLive(context)
         LocalAssistant.opener = { i -> runCatching { context.startActivity(i) }.isSuccess.also { if (it) panel.postDelayed({ hide() }, 300) } }
+        screenInfo.text = status()
         fill()
         // Dès que l'assistant s'ouvre, on écoute.
         if (AeriaInteractionService.detached(context)) {
-            screenInfo.text = "Android a détaché l'assistant : le micro ne m'arrive plus. Ouvre l'appli Aeria (bulle jaune) pour le réactiver."
+            screenInfo.text = "Android a détaché l'assistant : le micro ne m'arrive plus. Ouvre l'appli Aeria, « réglages à finir », pour le réactiver."
         } else if (PhoneChat.available(context) && micAllowed()) listen()
     }
 
@@ -165,24 +279,45 @@ class AeriaSession(context: Context) : VoiceInteractionSession(context) {
             runCatching { context.packageManager.let { pm -> pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() } }.getOrDefault(pkg)
         }
         if (!listening) screenInfo.text = status()
-        showAttach()
+        showChips()
     }
 
     override fun onHandleScreenshot(screenshot: Bitmap?) {}
 
     private fun status() = when {
         !PhoneChat.available(context) -> "Connecte l'appli Aeria à ton compte, ou télécharge un modèle (Réglages)."
-        else -> PhoneChat.who(context)
+        else -> Bubbles.who(context)
     }
 
-    private fun showAttach() {
-        if (screenText.isEmpty()) { attach.visibility = View.GONE; return }
-        attach.visibility = View.VISIBLE
-        val accent = AeriaStyle.accent(context)
-        attach.text = if (withScreen) "✓  Texte de l'écran joint" else "📱  Joindre le texte de l'écran"
-        attach.setTextColor(if (withScreen) Color.WHITE else context.getColor(R.color.aeria_fg2))
-        attach.background = if (withScreen) AeriaStyle.round(context, accent, 16f)
-            else AeriaStyle.round(context, context.getColor(R.color.aeria_hover), 16f, context.getColor(R.color.aeria_stroke))
+    /** Joindre l'écran, et de quoi commencer tant que rien n'est demandé. */
+    private fun showChips() {
+        chips.removeAllViews()
+        if (screenText.isNotEmpty()) chips.addView(
+            Ui.chip(context, if (withScreen) "Écran joint" else "Joindre l'écran", withScreen, if (withScreen) R.drawable.l_check else R.drawable.l_phone) {
+                withScreen = !withScreen
+                showChips()
+            }.apply { contentDescription = "Joindre le texte de l'écran à la question" })
+        if (messages.childCount == 0 && PhoneChat.available(context)) {
+            chips.addView(Ui.chip(context, "Ma journée", false, R.drawable.l_sun) { ask("Qu'est-ce que j'ai à faire aujourd'hui ?") })
+            chips.addView(Ui.chip(context, "Rappel", false, R.drawable.l_bell) { start("Rappelle-moi ") })
+            chips.addView(Ui.chip(context, "Tâche", false, R.drawable.l_todo) { start("Ajoute une tâche : ") })
+        }
+        (chips.parent as View).visibility = if (chips.childCount == 0) View.GONE else View.VISIBLE
+    }
+
+    private fun ask(s: String) {
+        if (listening) stopListening()
+        input.setText(s)
+        submit()
+    }
+
+    /** Commence une phrase, à finir au clavier. */
+    private fun start(s: String) {
+        if (listening) stopListening()
+        input.setText(s)
+        input.setSelection(s.length)
+        input.requestFocus()
+        context.getSystemService(InputMethodManager::class.java).showSoftInput(input, 0)
     }
 
     private fun collectText(node: AssistStructure.ViewNode?, out: MutableList<String>) {
@@ -204,7 +339,7 @@ class AeriaSession(context: Context) : VoiceInteractionSession(context) {
         val screen = if (withScreen) screenText.joinToString("\n") else null
         PhoneChat.send(context, text, screen, screenApp)
         withScreen = false
-        showAttach()
+        showChips()
         fill()
     }
 
@@ -213,11 +348,13 @@ class AeriaSession(context: Context) : VoiceInteractionSession(context) {
     private fun micAllowed() =
         context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
 
-    private fun showMic() {
-        val accent = AeriaStyle.accent(context)
-        mic.setColorFilter(if (listening) Color.WHITE else context.getColor(R.color.aeria_fg2))
-        mic.background = if (listening) AeriaStyle.circle(accent)
-            else AeriaStyle.circle(context.getColor(R.color.aeria_hover), context.getColor(R.color.aeria_stroke), 1)
+    private fun showGo() {
+        val mic = listening || input.text.isBlank()
+        go.setImageResource(if (mic) R.drawable.l_mic else R.drawable.l_up)
+        go.contentDescription = if (listening) "Arrêter d'écouter" else if (mic) "Dicter" else "Envoyer"
+        val full = listening || !mic
+        go.imageTintList = Ui.tint(if (full) Color.WHITE else context.getColor(R.color.aeria_fg2))
+        go.background = if (full) AeriaStyle.sendButton(context) else AeriaStyle.circle(context.getColor(R.color.aeria_hover))
     }
 
     private fun listen() {
@@ -236,9 +373,10 @@ class AeriaSession(context: Context) : VoiceInteractionSession(context) {
             override fun onReadyForSpeech(p: Bundle?) { screenInfo.text = "Je t'écoute…" }
             override fun onBeginningOfSpeech() {}
             override fun onRmsChanged(v: Float) {
-                // Le bouton respire avec la voix, sans dépasser sa place (sinon il est rogné).
-                val s = 0.84f + (v.coerceIn(0f, 10f) / 10f) * 0.16f
-                mic.scaleX = s; mic.scaleY = s
+                // L'orbe et le bouton respirent avec la voix.
+                val k = v.coerceIn(0f, 10f) / 10f
+                orb.animate().scaleX(1f + 0.16f * k).scaleY(1f + 0.16f * k).setDuration(90).start()
+                go.scaleX = 0.86f + 0.14f * k; go.scaleY = go.scaleX
             }
             override fun onBufferReceived(b: ByteArray?) {}
             override fun onEndOfSpeech() {}
@@ -266,7 +404,7 @@ class AeriaSession(context: Context) : VoiceInteractionSession(context) {
             .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, java.util.Locale.getDefault().toLanguageTag())
             .putExtra(android.speech.RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
         listening = true
-        showMic()
+        showGo()
         r.startListening(i)
     }
 
@@ -281,11 +419,11 @@ class AeriaSession(context: Context) : VoiceInteractionSession(context) {
 
     private fun done() {
         listening = false
-        mic.scaleX = 1f; mic.scaleY = 1f
-        showMic()
+        orb.animate().scaleX(1f).scaleY(1f).setDuration(200).start()
+        go.scaleX = 1f; go.scaleY = 1f
+        showGo()
     }
 
-    /** Les derniers échanges de la conversation. */
     /** Pastille de mise à jour : « Aeria vX est disponible · Mettre à jour », puis la progression du téléchargement. */
     private fun showUpdate() {
         val f = Updater.found(context)
@@ -293,80 +431,31 @@ class AeriaSession(context: Context) : VoiceInteractionSession(context) {
         val err = Updater.error
         if (f == null && p == null) { updatePill.visibility = View.GONE; return }
         val accent = AeriaStyle.accent(context)
-        val text = android.text.SpannableStringBuilder()
-        when {
-            p != null && f != null && f.size > 0 -> text.append("↓  Téléchargement de ${f.tag} : ${p * 100 / f.size} %")
-            p != null -> text.append("↓  Téléchargement…")
-            err != null -> {
-                text.append("⚠  $err  ·  ")
-                val at = text.length
-                text.append("Réessayer")
-                text.setSpan(android.text.style.ForegroundColorSpan(accent), at, text.length, 0)
-            }
-            else -> {
-                text.append("✦  Aeria ${f!!.tag} est disponible  ·  ")
-                val at = text.length
-                text.append("Mettre à jour")
-                text.setSpan(android.text.style.ForegroundColorSpan(accent), at, text.length, 0)
-                text.setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), at, text.length, 0)
-            }
-        }
-        updatePill.text = text
+        val failed = p == null && err != null
+        updatePill.removeAllViews()
+        updatePill.addView(Ui.icon(context, if (failed) R.drawable.l_alert else R.drawable.l_download, if (failed) AeriaStyle.RED else accent, 17f))
+        updatePill.addView(Ui.text(context, when {
+            p != null && f != null && f.size > 0 -> "Téléchargement de ${f.tag} : ${p * 100 / f.size} %"
+            p != null -> "Téléchargement…"
+            failed -> err
+            else -> "Aeria ${f?.tag} est disponible"
+        }.orEmpty(), 13.5f), LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { marginStart = Ui.dp(context, 9f) })
+        if (p == null) updatePill.addView(Ui.text(context, if (failed) "Réessayer" else "Mettre à jour", 13.5f, bold = true).apply { setTextColor(accent) },
+            LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { marginStart = Ui.dp(context, 12f) })
         updatePill.visibility = View.VISIBLE
     }
 
+    /** Les derniers échanges de la conversation. */
     private fun fill() {
-        messages.removeAllViews()
         val items = PhoneChat.ordered(context).takeLast(6)
-        for ((i, m) in items.withIndex()) {
-            if (m.optString("role") == "user") {
-                addBubble(m.optString("text"), mine = true)
-                if (items.getOrNull(i + 1)?.optString("role") != "assistant" && !m.optBoolean("local")) {
-                    addBubble(if (PhoneChat.late(m)) "En attente du PC… (allumé, dock ouvert ?)" else "Envoi au PC…", mine = false, faint = true)
-                }
-            } else {
-                val text = m.optString("text")
-                when {
-                    m.optString("state") == "error" -> addBubble("⚠ $text", mine = false, faint = true)
-                    text.isEmpty() -> addBubble("Aeria réfléchit…", mine = false, faint = true)
-                    else -> addBubble(text + if (m.optString("state") == "writing") " ▍" else "", mine = false)
-                }
-            }
+        val now = items.joinToString("\n") { it.toString() + PhoneChat.late(it) }
+        if (now == shown) return
+        shown = now
+        Flow.change(messages) {
+            messages.removeAllViews()
+            Bubbles.fill(context, messages, items)
         }
-    }
-
-    private fun addBubble(text: String, mine: Boolean, faint: Boolean = false) {
-        val dp = { v: Int -> TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), context.resources.displayMetrics).toInt() }
-        // Comme le dock : bulle d'accent pour l'utilisateur, texte nu pour la réponse.
-        val bubble = TextView(context).apply {
-            this.text = if (mine) text else PhoneChat.markdown(text)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            setLineSpacing(0f, 1.35f)
-            setTextIsSelectable(!faint)
-            if (mine) {
-                setTextColor(Color.WHITE)
-                setPadding(dp(14), dp(9), dp(14), dp(9))
-                background = AeriaStyle.userBubble(context)
-            } else {
-                setTextColor(context.getColor(if (faint) R.color.aeria_fg3 else R.color.aeria_fg))
-                setPadding(0, dp(4), 0, dp(4))
-            }
-        }
-        val lp = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT,
-        ).apply {
-            gravity = if (mine) Gravity.END else Gravity.START
-            topMargin = dp(8)
-            if (mine) marginStart = dp(48) else marginEnd = dp(24)
-        }
-        messages.addView(bubble, lp)
-        scroll.post {
-            // ScrollView n'a pas de maxHeight : on plafonne la conversation à 360 dp.
-            if (scroll.height > dp(360)) {
-                scroll.layoutParams = scroll.layoutParams.apply { height = dp(360) }
-            }
-            scroll.fullScroll(View.FOCUS_DOWN)
-        }
+        showChips()
     }
 
     private fun greeting(): String {

@@ -14,6 +14,7 @@ Les versions 1.4.0 et précédentes (version C++) : voir les
 ## 2.6.0
 
 **Nouveautés :**
+- Android, nouvelle apparence : l'appli ressemble maintenant au dock, en clair comme en sombre. Un écran « Aujourd'hui » réunit rappels, tâches, notes récentes et PC ; glisse une ligne sur le côté pour la terminer ou la supprimer (avec « Annuler »), et cherche dans tes notes.
 - Batterie du téléphone : quand tu es sur le PC, le dock te prévient discrètement à 20 %, puis par une alerte avec un son à 10 %. Rien si le téléphone est en charge ; réglable dans Réglages › Notifications. Demande la synchro et l'appli Android à jour.
 - Android, « Ajouter à Aeria » : depuis le menu Partager de n'importe quelle appli, un texte ou un lien devient une tâche, un rappel ou une note en deux appuis. Les fichiers partent toujours au PC.
 - Android, « Mon PC » : l'icône d'écran en haut de l'appli verrouille le PC, démarre ou arrête un de ses modes, et dit s'il a répondu. Se coupe sur le PC dans Réglages › Compte › « Obéir au téléphone ».

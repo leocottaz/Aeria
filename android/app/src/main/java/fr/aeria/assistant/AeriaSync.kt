@@ -542,7 +542,8 @@ object AeriaSync {
             var pause = 2_000L
             while (live == me && account(app) != null) {
                 val before = online
-                val changed = exchange(app, 25)
+                // Le premier échange n'attend rien : on sait tout de suite si on est relié.
+                val changed = exchange(app, if (online == null) 0 else 25)
                 if (changed || before != online) notifyChange()
                 filesSoon(app)
                 if (online == false) { Thread.sleep(pause); pause = minOf(pause * 2, 60_000) } else pause = 2_000
