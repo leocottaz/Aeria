@@ -87,17 +87,23 @@ object PhoneFiles {
     private fun mime(name: String): String =
         MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
 
+    /** Réserve un fichier dans Téléchargements/Aeria ; invisible des autres applis jusqu'à `finish`. */
+    fun place(c: Context, name: String): Uri = c.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply {
+        put(MediaStore.Downloads.DISPLAY_NAME, name)
+        put(MediaStore.Downloads.MIME_TYPE, mime(name))
+        put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Aeria")
+        put(MediaStore.Downloads.IS_PENDING, 1)
+    }) ?: throw IOException("Téléchargements inaccessible")
+
+    fun finish(c: Context, uri: Uri) {
+        c.contentResolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+    }
+
     private fun save(c: Context, a: AeriaSync.Account, f: JSONObject, id: String, name: String): Uri {
         val parts = f.optInt("parts")
         if (parts !in 1..MAX_PARTS || !id.all { it in '0'..'9' || it in 'a'..'f' }) throw Lost("annonce illisible")
         val r = c.contentResolver
-        val v = ContentValues().apply {
-            put(MediaStore.Downloads.DISPLAY_NAME, name)
-            put(MediaStore.Downloads.MIME_TYPE, mime(name))
-            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Aeria")
-            put(MediaStore.Downloads.IS_PENDING, 1)
-        }
-        val uri = r.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v) ?: throw IOException("Téléchargements inaccessible")
+        val uri = place(c, name)
         try {
             var size = 0L
             (r.openOutputStream(uri) ?: throw IOException("écriture impossible")).use { out ->
@@ -108,7 +114,7 @@ object PhoneFiles {
                 }
             }
             if (size != f.optLong("size")) throw Lost("fichier incomplet")
-            r.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+            finish(c, uri)
             return uri
         } catch (e: Exception) {
             r.delete(uri, null, null)
@@ -136,7 +142,7 @@ object PhoneFiles {
         PendingIntent.getActivity(c, code, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
     /** « Fichier reçu » : toucher l'ouvre, « Partager » l'envoie ailleurs ; une image se voit dans la notification. */
-    private fun received(c: Context, id: String, name: String, size: Long, uri: Uri) {
+    fun received(c: Context, id: String, name: String, size: Long, uri: Uri) {
         val type = c.contentResolver.getType(uri) ?: mime(name)
         val text = "$name · ${Formatter.formatShortFileSize(c, size)}"
         val open = Intent(Intent.ACTION_VIEW).setDataAndType(uri, type)
@@ -158,7 +164,7 @@ object PhoneFiles {
         post(c, id, b, "Fichier reçu : $name")
     }
 
-    private fun lost(c: Context, id: String, name: String, why: String) {
+    fun lost(c: Context, id: String, name: String, why: String) {
         val text = "$name : $why"
         val b = builder(c, android.R.drawable.stat_notify_error)
             .setContentTitle("Fichier non reçu")

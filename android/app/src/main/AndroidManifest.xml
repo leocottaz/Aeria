@@ -20,6 +20,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Gros fichiers vers le PC : une tâche qu'Android ne coupe pas au bout de quelques minutes. -->
+    <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />
     <!-- Mises à jour : installer l'APK de la release GitHub (Updater.kt). -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
@@ -91,6 +93,9 @@
             android:name=".SyncJob"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <!-- « Annuler » sur la notification d'un envoi en direct. -->
+        <receiver android:name=".Direct$Stop" android:exported="false" />
 
         <!-- Retrait du compte sur le serveur, après « Se déconnecter ». -->
         <service

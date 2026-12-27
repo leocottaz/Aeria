@@ -433,10 +433,7 @@ impl Dock {
                         continue;
                     }
                     if to == DropTo::Phone {
-                        match crate::relay::Account::load(self.ui.m.keys_dir()) {
-                            Some(a) => crate::relay::send_files(&self.feed, a, list),
-                            None => self.sync_news(crate::relay::Event::FileSent(Err("Accès à la synchro introuvable".into()))),
-                        }
+                        self.ui.direct_drop_files(list, now);
                         continue;
                     }
                     let ask = to == DropTo::Ask;
@@ -569,6 +566,10 @@ impl Dock {
                     Some(a) => crate::relay::devices(&self.feed, a, remove),
                     None => self.sync_news(crate::relay::Event::Devices(Err("accès à la synchro introuvable".into()))),
                 },
+                Cmd::Store(paths) => match crate::relay::Account::load(self.ui.m.keys_dir()) {
+                    Some(a) => crate::relay::send_files(&self.feed, a, paths),
+                    None => self.sync_news(crate::relay::Event::FileSent(Err("Accès à la synchro introuvable".into()))),
+                },
                 Cmd::Pass(d) => {
                     let a = crate::relay::Account::load(self.ui.m.keys_dir());
                     self.passes.run(&self.feed, a, platform::downloads().map(|d| d.join("Aeria")), d);
@@ -631,6 +632,7 @@ impl Dock {
                 if self.ui.m.absorb(&c, last) {
                     self.ui.synced();
                     self.ui.orders(now);
+                    self.ui.direct_tick(now);
                 }
                 self.get_files();
             }
@@ -682,7 +684,10 @@ impl Dock {
                 if !matches!(n, crate::pass::News::Pct(_)) {
                     self.passes.stop(&id);
                 }
-                let paths = self.ui.friends_pass(&id, n, now);
+                let paths = match self.ui.direct_pass(&id, n, now) {
+                    Ok(paths) => paths,
+                    Err(n) => self.ui.friends_pass(&id, n, now),
+                };
                 if crate::shelf::ON && !paths.is_empty() {
                     let kept = crate::shelf::read(&paths);
                     self.ui.m.shelf_add(kept);

@@ -64,7 +64,7 @@ impl Ui {
 
 impl Model {
     /// Identité de ce PC pour le téléphone, gardée avec ses données.
-    fn pc_id(&self) -> String {
+    pub(super) fn pc_id(&self) -> String {
         if let Some(Value::String(s)) = self.load_key("pcId") {
             return s;
         }

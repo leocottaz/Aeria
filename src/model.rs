@@ -404,6 +404,8 @@ pub struct Model {
     pub pc_orders: Vec<Map<String, Value>>,
     /// les PC du compte et leur mode en cours (synchronisée)
     pub pcs: Vec<Map<String, Value>>,
+    /// gros fichiers en route entre PC et téléphone (synchronisée)
+    pub direct: Vec<Map<String, Value>>,
     /// photos de profil : `me` et les amis
     faces: Vec<Map<String, Value>>,
     /// change avec elles
@@ -447,6 +449,7 @@ impl Model {
             phone_low: list(store.load("phoneLow")),
             pc_orders: list(store.load("pcOrders")),
             pcs: list(store.load("pcs")),
+            direct: list(store.load("direct")),
             faces: list(store.load("faces")),
             faces_rev: 0,
             notes_rev: 0,
@@ -497,6 +500,7 @@ impl Model {
             "phoneLow" => objects(&self.phone_low),
             "pcOrders" => objects(&self.pc_orders),
             "pcs" => objects(&self.pcs),
+            "direct" => objects(&self.direct),
             "faces" => objects(&self.faces),
             "activeMode" => self.active.as_ref().map_or(Value::Null, |(id, t)| json!({"id": id, "since": t})),
             _ => Value::Object(self.raw_settings.clone()),
@@ -555,6 +559,7 @@ impl Model {
         // Restes d'un ancien compte : ils ne concernent pas celui-ci.
         self.pc_orders.clear();
         self.pcs.clear();
+        self.direct.clear();
         self.track_all_at(if join { 1 } else { now_ms() });
         // Rien à envoyer (dock tout neuf) : la synchro doit quand même se retrouver au prochain lancement.
         let l = self.ledger.borrow().as_ref().map(Ledger::json);
@@ -612,6 +617,7 @@ impl Model {
                     "phoneLow" => sync::apply_list(&mut self.phone_low, c),
                     "pcOrders" => sync::apply_list(&mut self.pc_orders, c),
                     "pcs" => sync::apply_list(&mut self.pcs, c),
+                    "direct" => sync::apply_list(&mut self.direct, c),
                     "faces" => sync::apply_list(&mut self.faces, c),
                     "settings" => sync::apply_setting(&mut self.raw_settings, c),
                     _ => continue,
@@ -695,6 +701,9 @@ impl Model {
     pub fn pc_orders_done(&mut self, done: impl Fn(&Map<String, Value>) -> bool) {
         self.pc_orders.retain(|o| !done(o));
         self.save("pcOrders");
+    }
+    pub fn save_direct(&self) {
+        self.save("direct");
     }
     pub fn save_pcs(&self) {
         self.save("pcs");

@@ -16,6 +16,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.util.Base64
 import android.util.Log
 import android.webkit.MimeTypeMap
 import android.widget.Toast
@@ -34,8 +35,11 @@ object ShareToPc {
     private const val TAG = "Aeria"
     const val LIST = "pcFiles"
     private const val CHANNEL = "envois-pc"
-    /** Mêmes limites que le dock. */
-    const val MAX_FILE = 100_000_000L
+    /** Mêmes limites que le dock : au-delà de `KEPT`, le relais ne garde pas le fichier, il part en direct (`Direct`). */
+    const val KEPT = 100_000_000L
+    const val MAX_FILE = 1_000_000_000L
+    /** Place à laisser libre sur le téléphone, le temps de la copie. */
+    private const val ROOM = 500_000_000L
     const val PART = 2 shl 20
     private const val KEEP = 7 * 86_400_000L
 
@@ -79,13 +83,15 @@ object ShareToPc {
                         val n = i.read(buf)
                         if (n < 0) break
                         size += n
-                        if (size > MAX_FILE) throw Refused("$name : trop gros (100 Mo au plus)")
+                        if (size > MAX_FILE) throw Refused("$name : trop gros (1 Go au plus)")
+                        if (size > KEPT && dir(c).usableSpace < ROOM) throw Refused("$name : plus assez de place sur le téléphone")
                         o.write(buf, 0, n)
                     }
                 }
             }
             val tmp = File(dir(c), "$id.tmp")
-            tmp.writeText(JSONObject().put("id", id).put("name", name).put("size", size).put("queued", System.currentTimeMillis()).toString())
+            tmp.writeText(JSONObject().put("id", id).put("name", name).put("size", size).put("queued", System.currentTimeMillis())
+                .put("key", Base64.encodeToString(ByteArray(32).also { SecureRandom().nextBytes(it) }, Base64.NO_WRAP)).toString())
             if (!tmp.renameTo(File(dir(c), "$id.json"))) throw IOException("copie impossible")
         } catch (e: Exception) {
             f.delete()
@@ -93,10 +99,16 @@ object ShareToPc {
         }
     }
 
+    /** Ce fichier est-il encore à envoyer ? */
+    fun waiting(c: Context, id: String) = File(dir(c), "$id.json").exists()
+    /** Un des fichiers en attente part-il en direct ? Leur taille en tout, sinon 0. */
+    fun big(c: Context): Long = dir(c).listFiles().orEmpty().filter { it.length() > KEPT }.sumOf { it.length() }
+
     /** Envoie ce qui attend. Faux s'il reste quelque chose à retenter. `stop` : le système demande d'arrêter. */
     @Synchronized
     fun send(c: Context, stop: () -> Boolean): Boolean {
         var all = true
+        var away = false
         // Copies interrompues (appli tuée) : jamais complétées, elles prendraient de la place pour rien.
         dir(c).listFiles().orEmpty().filter {
             !it.name.endsWith(".json") && !File(dir(c), it.name + ".json").exists() && System.currentTimeMillis() - it.lastModified() > 86_400_000L
@@ -116,6 +128,18 @@ object ShareToPc {
             }
             try {
                 val size = data.length()
+                val key = Base64.decode(v.optString("key"), Base64.DEFAULT)
+                // En direct si le PC est là. Pas de réponse pour l'un : les suivants vont droit au relais. Copie faite
+                // par une version d'avant : pas de clé.
+                if (size > KEPT || !away && key.size == 32) try {
+                    notify(c, id, "Envoi au PC", if (size > KEPT) "$name · en attente du PC" else name, 0, true)
+                    Direct.send(c, a, id, key, name, data, stop) { notify(c, id, "Envoi au PC", name, it, true) }
+                    done()
+                    notify(c, id, "Reçu par le PC", "$name · dans Téléchargements/Aeria", -1)
+                    continue
+                } catch (_: Passage.Silent) {
+                    away = true
+                }
                 val parts = parts(size)
                 notify(c, id, "Envoi au PC", name, 0)
                 data.inputStream().use { i ->
@@ -130,6 +154,8 @@ object ShareToPc {
                     .put("created", System.currentTimeMillis()).put("from", "tel"), System.currentTimeMillis() - KEEP)
                 done()
                 notify(c, id, "Envoyé au PC", "$name · il arrivera dans Téléchargements/Aeria", -1)
+            } catch (_: Passage.Cancelled) {
+                return false
             } catch (e: Exception) {
                 Log.w(TAG, "envoi au PC", e)
                 if (e is Refused || System.currentTimeMillis() - v.optLong("queued") > KEEP) {
@@ -145,8 +171,12 @@ object ShareToPc {
         return all
     }
 
-    /** `pct` : avancement, ou -1 quand c'est fini. */
-    private fun notify(c: Context, id: String, title: String, text: String, pct: Int) {
+    /** `pct` : avancement, ou -1 quand c'est fini. `stop` : avec un bouton « Annuler » (envois en direct). */
+    fun notify(c: Context, id: String, title: String, text: String, pct: Int, stop: Boolean = false) {
+        try { c.getSystemService(NotificationManager::class.java).notify(id.hashCode(), notification(c, id, title, text, pct, stop)) } catch (_: SecurityException) { }
+    }
+
+    fun notification(c: Context, id: String, title: String, text: String, pct: Int, stop: Boolean): Notification {
         val nm = c.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Envois au PC", NotificationManager.IMPORTANCE_LOW).apply {
             description = "Fichiers partagés vers le PC"
@@ -161,8 +191,9 @@ object ShareToPc {
             .setContentIntent(open)
             .setOnlyAlertOnce(true)
             .setAutoCancel(true)
-        if (pct >= 0) b.setProgress(100, pct, false)
-        try { nm.notify(id.hashCode(), b.build()) } catch (_: SecurityException) { }
+        if (pct >= 0) b.setProgress(100, pct, stop && pct == 0)
+        if (stop) b.addAction(Notification.Action.Builder(null, "Annuler", Direct.cancelIntent(c, id)).build())
+        return b.build()
     }
 }
 
@@ -222,6 +253,10 @@ class SendJob : JobService() {
 
     override fun onStartJob(p: JobParameters): Boolean {
         val stopped = AtomicBoolean().also { current = it }
+        // Tâche demandée par l'utilisateur : Android exige sa notification tout de suite.
+        if (Build.VERSION.SDK_INT >= 34 && p.isUserInitiatedJob) {
+            setNotification(p, ID, ShareToPc.notification(this, "envoi", "Envoi au PC", "Gros fichier, en direct", 0, false), JOB_END_NOTIFICATION_POLICY_REMOVE)
+        }
         Thread {
             val done = ShareToPc.send(this) { stopped.get() }
             // L'annonce doit partir avant que la tâche s'arrête.
@@ -241,9 +276,18 @@ class SendJob : JobService() {
 
         fun start(c: Context) {
             val js = c.getSystemService(JobScheduler::class.java) ?: return
-            fun job(fast: Boolean) = JobInfo.Builder(ID, ComponentName(c, SendJob::class.java))
+            fun base() = JobInfo.Builder(ID, ComponentName(c, SendJob::class.java))
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                 .setBackoffCriteria(30_000, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
+            val big = ShareToPc.big(c)
+            if (big > 0 && Build.VERSION.SDK_INT >= 34) try {
+                // Android coupe les autres tâches après quelques minutes : trop court pour 1 Go.
+                val job = base().setUserInitiated(true).setEstimatedNetworkBytes(0, big).build()
+                if (js.schedule(job) == JobScheduler.RESULT_SUCCESS) return
+            } catch (e: Exception) {
+                Log.w("Aeria", "tâche longue refusée", e)
+            }
+            fun job(fast: Boolean) = base()
                 .apply { if (fast && Build.VERSION.SDK_INT >= 31) setExpedited(true) else setPersisted(true) }
                 .build()
             try {

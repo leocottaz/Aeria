@@ -27,7 +27,7 @@ import javax.crypto.spec.SecretKeySpec
 object AeriaSync {
     private const val TAG = "Aeria"
     val LISTS = listOf("todos", "reminders", "notes", "noteFolders", "modes", "phoneChat", "phoneFiles", "pcFiles", "phoneLinks", PhoneBattery.LIST,
-        PcOrders.LIST, PcOrders.PCS)
+        PcOrders.LIST, PcOrders.PCS, Direct.LIST)
     private val SETTINGS = listOf("theme", "accent", "customInstr")
 
     const val HOST = "aeria.leocottaz.fr"
@@ -388,6 +388,23 @@ object AeriaSync {
         con.inputStream.use { it.readBytes() }
     }
 
+    /** Requête brute, pour les envois en direct (`Passage`) : code et contenu de la réponse. */
+    fun raw(a: Account, method: String, path: String, body: ByteArray?): Pair<Int, ByteArray> {
+        val con = URL("https://${a.host}$path").openConnection() as HttpURLConnection
+        con.requestMethod = method
+        con.connectTimeout = 15_000
+        con.readTimeout = 60_000
+        con.setRequestProperty("Authorization", "Bearer ${a.token}")
+        if (body != null) {
+            con.doOutput = true
+            con.setFixedLengthStreamingMode(body.size)
+            con.setRequestProperty("Content-Type", "application/octet-stream")
+            con.outputStream.use { it.write(body) }
+        }
+        val code = con.responseCode
+        return code to ((if (code < 400) con.inputStream else con.errorStream)?.use { it.readBytes() } ?: ByteArray(0))
+    }
+
     /** Efface un fichier du relais. */
     fun dropFile(a: Account, id: String) { call(a, "DELETE", "/v1/files/$id", null) }
 
@@ -396,6 +413,7 @@ object AeriaSync {
     private fun filesSoon(c: Context) {
         if (load(c, PhoneLinks.LIST).length() > 0) aside(c) { PhoneLinks.show(c) }
         if (load(c, "phoneFiles").length() > 0) aside(c) { PhoneFiles.fetch(c) }
+        if (load(c, Direct.LIST).length() > 0) aside(c) { Direct.check(c) }
     }
 
     /** À part, en gardant le téléphone éveillé jusqu'au bout (dix minutes au plus). */

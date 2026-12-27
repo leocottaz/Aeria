@@ -478,6 +478,8 @@ impl State {
                 friends: self.social.friends(&me.space),
                 other: body["uid"].as_str().and_then(|u| self.social.space_of(u)),
                 me: me.space,
+                dev: me.id,
+                own: body["own"] == true,
                 method: method.into(),
                 id: id.to_lowercase(),
                 part,

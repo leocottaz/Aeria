@@ -107,7 +107,7 @@ pas (les données restent sur les appareils, mais celles du serveur ne sont plus
 
 Texte clair : `{"dev": "pc", "changes": [{"k": "todos", "id": "…", "t": 1734…, "d": {…} | null}]}`
 
-- `k` : `todos`, `reminders`, `notes`, `noteFolders`, `modes`, `phoneChat` (questions du téléphone et réponses du PC), `phoneFiles` et `pcFiles` (fichiers à prendre par le téléphone, par un PC), `phoneLinks` (liens, numéros et adresses à montrer sur le téléphone), `phoneLow` (téléphone presque déchargé, tant qu'il n'est pas branché), `pcOrders` (ordres du téléphone : verrouiller, démarrer ou arrêter un mode ; retirés par le PC qui les exécute), `pcs` (les PC du compte et leur mode en cours), `faces` (photos de profil : la sienne et celles des amis, ignorées du téléphone), ou `settings` (alors `id` = nom du réglage et
+- `k` : `todos`, `reminders`, `notes`, `noteFolders`, `modes`, `phoneChat` (questions du téléphone et réponses du PC), `phoneFiles` et `pcFiles` (fichiers à prendre par le téléphone, par un PC), `phoneLinks` (liens, numéros et adresses à montrer sur le téléphone), `phoneLow` (téléphone presque déchargé, tant qu'il n'est pas branché), `pcOrders` (ordres du téléphone : verrouiller, démarrer ou arrêter un mode ; retirés par le PC qui les exécute), `pcs` (les PC du compte et leur mode en cours), `direct` (gros fichiers en route entre PC et téléphone, voir plus bas), `faces` (photos de profil : la sienne et celles des amis, ignorées du téléphone), ou `settings` (alors `id` = nom du réglage et
   `d` = `{"v": valeur}` ; seuls `theme`, `accent` et `customInstr` passent).
 - `t` : heure de la modification (ms). Le plus récent l'emporte, élément par élément ; à égalité, la plus grande
   empreinte. `d: null` = supprimé (pierre tombale, gardée pour qu'un appareil en retard ne fasse pas revenir
@@ -121,6 +121,16 @@ Le PC dépose les morceaux (2 Mio avant chiffrement, 100 Mo par fichier), puis a
 liste et du serveur, qui ne connaît ni son nom ni son contenu.
 
 Dans l'autre sens, le téléphone fait de même avec la liste `pcFiles` ; le premier PC qui le prend le range et l'efface.
+
+### En direct, si les deux appareils sont là
+
+Essayé d'abord, quelle que soit la taille (1 Go par fichier au plus) : rien n'est stocké. L'expéditeur annonce l'envoi dans la liste
+`direct` (`{"id","to":"phone"|"pc","from","name","b","created"}`, `b` = fichiers et clé tirée au hasard). L'autre ouvre
+le passage aussitôt : `POST /v1/pass/<id>` avec `{"own": true, "next": n}`. Ensuite, comme entre amis : le relais ne
+garde que quelques morceaux en mémoire. Entre appareils d'un même compte, celui qui a ouvert reçoit et tous les autres
+envoient ; un second qui voudrait ouvrir reçoit 409. À la fin, le destinataire écrit `state` (`done`, ou `error` et
+`why`) et l'expéditeur retire l'annonce. Sans réponse en 8 secondes, le fichier
+passe par `phoneFiles` ou `pcFiles` ; au-delà de 100 Mo, l'envoi est abandonné après une minute.
 
 La clé de l'espace (32 octets) ne passe jamais par le serveur : chaque PC la recalcule du mot de passe, et elle
 va au téléphone dans le QR code de jumelage (`aeria://pair#<base64url de {"h","s","t","k"}>`).

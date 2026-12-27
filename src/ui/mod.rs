@@ -5,6 +5,7 @@
 mod aeria;
 mod bar;
 mod devices;
+mod direct;
 mod modes_page;
 mod listen;
 mod update;
@@ -337,6 +338,8 @@ pub enum Cmd {
     SyncStop,
     /// fichiers échangés avec un ami
     Pass(crate::pass::Do),
+    /// fichiers à laisser sur le relais : le téléphone n'est pas là pour les prendre en direct
+    Store(Vec<std::path::PathBuf>),
     /// demande au relais sur le profil ou les amis
     Social { method: &'static str, path: String, body: serde_json::Value, want: crate::relay::Want },
     Quit,
@@ -563,6 +566,7 @@ pub struct Ui {
     notice: Option<mini::Notice>,
     offers: offer::Offers,
     low: low::Low,
+    direct: direct::Direct,
     /// personne devant le PC depuis un moment (`Dock`)
     pub away: bool,
     write: Option<write::Write>,
@@ -660,6 +664,7 @@ impl Ui {
             music: music::Music::new(&Theme::new(&m.settings)),
             t: Theme::new(&m.settings),
             low: low::Low::new(&m),
+            direct: Default::default(),
             away: false,
             m,
             state: State::Hidden,
@@ -1397,6 +1402,7 @@ impl Ui {
         self.cmds.push(Cmd::Mini);
         self.low_tick();
         self.orders(now);
+        self.direct_tick(now);
         self.phone_tick(now);
         self.friends_tick();
         if self.state != State::Hidden {

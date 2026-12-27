@@ -3,6 +3,9 @@
 //! quelques-uns d'avance au plus ; un morceau est oublié dès que l'autre dit l'avoir écrit. Chacun peut en faire
 //! passer plusieurs à la fois (`free`, `have`) ; les docks d'avant, un par un, marchent toujours.
 //!
+//! Le même passage sert entre deux appareils d'un compte (gros fichiers PC ↔ téléphone) : celui qui ouvre reçoit, les
+//! autres envoient ; le premier qui ouvre est le seul à recevoir.
+//!
 //! Rien n'est gardé au redémarrage : celui qui reçoit rouvre le passage là où il en était, l'envoi reprend de là.
 
 use crate::{error, reply, Reply};
@@ -28,6 +31,8 @@ struct Lane {
     /// espaces de l'expéditeur et du destinataire
     from: String,
     to: String,
+    /// entre appareils d'un même compte : celui qui reçoit
+    dev: Option<String>,
     /// premier morceau que le destinataire n'a pas encore
     base: usize,
     parts: BTreeMap<usize, Vec<u8>>,
@@ -55,6 +60,10 @@ impl Lane {
 /// Requête déjà identifiée (`State::route`).
 pub struct Ask {
     pub me: String,
+    /// appareil qui demande
+    pub dev: String,
+    /// à l'ouverture : l'expéditeur est un autre appareil du même compte
+    pub own: bool,
     /// espaces de ses amis, en ce moment
     pub friends: Vec<String>,
     /// expéditeur, à l'ouverture
@@ -107,8 +116,8 @@ impl Pass {
             let all: usize = lanes.values().flat_map(|l| l.parts.values()).map(Vec::len).sum();
             let mine = |l: &&mut Lane| l.from == a.me || l.to == a.me;
             let Some(l) = lanes.get_mut(&a.id).filter(mine) else { return closed() };
-            let sender = l.from == a.me;
-            if a.method == "DELETE" || !a.friends.contains(if sender { &l.to } else { &l.from }) {
+            let sender = l.dev.as_ref().map_or(l.from == a.me, |d| *d != a.dev);
+            if a.method == "DELETE" || l.dev.is_none() && !a.friends.contains(if sender { &l.to } else { &l.from }) {
                 lanes.remove(&a.id);
                 self.moved.notify_all();
                 return if a.method == "DELETE" { reply(200, json!({"ok": true})) } else { closed() };
@@ -164,12 +173,14 @@ impl Pass {
 
     /// Le destinataire a accepté : l'expéditeur peut déposer à partir du morceau `next`.
     fn open(&self, mut lanes: MutexGuard<HashMap<String, Lane>>, a: Ask) -> Reply {
-        let Some(from) = a.other.filter(|o| a.friends.contains(o)) else { return error(403, "vous n'êtes pas amis") };
+        let from = if a.own { Some(a.me.clone()) } else { a.other.filter(|o| a.friends.contains(o)) };
+        let Some(from) = from else { return error(403, "vous n'êtes pas amis") };
+        let dev = a.own.then_some(a.dev);
         if a.next > MAX_PARTS {
             return error(400, "morceau invalide");
         }
         match lanes.get_mut(&a.id) {
-            Some(l) if l.from != from || l.to != a.me => return error(409, "identifiant déjà pris"),
+            Some(l) if l.from != from || l.to != a.me || l.dev != dev => return error(409, "identifiant déjà pris"),
             Some(l) => {
                 l.seen = Instant::now();
                 if (l.base..=l.end()).contains(&a.next) {
@@ -183,7 +194,7 @@ impl Pass {
                 if lanes.values().filter(|l| l.to == a.me).count() >= MAX_OPEN {
                     return error(429, "trop de fichiers à la fois");
                 }
-                lanes.insert(a.id, Lane { from, to: a.me, base: a.next, parts: BTreeMap::new(), seen: Instant::now() });
+                lanes.insert(a.id, Lane { from, to: a.me, dev, base: a.next, parts: BTreeMap::new(), seen: Instant::now() });
             }
         }
         self.moved.notify_all();
@@ -204,7 +215,7 @@ mod tests {
 
     fn ask(me: &str, method: &str, part: Option<usize>) -> Ask {
         let friends = if me == "eve" { vec![] } else { vec!["lea".into(), "bob".into()] };
-        Ask { me: me.into(), friends, other: Some("lea".into()), method: method.into(), id: "f1".into(), part, next: 0, have: None, wait: 0 }
+        Ask { me: me.into(), dev: format!("d-{me}"), own: false, friends, other: Some("lea".into()), method: method.into(), id: "f1".into(), part, next: 0, have: None, wait: 0 }
     }
     fn want(r: Reply) -> Value {
         assert_eq!(r.status, 200, "{}", r.body);
@@ -271,6 +282,23 @@ mod tests {
         assert_eq!(put(9), json!([3, 4, 5, 6, 7, 8]));
         // Il prétend avoir ce qui n'est jamais passé, ou demande trop loin : fermé.
         assert_eq!(get(9, 9).body["error"], "passage fermé");
+        assert!(p.lock().is_empty());
+    }
+
+    #[test]
+    fn entre_ses_appareils() {
+        let p = Pass::default();
+        let of = |dev: &str, method: &str, part: Option<usize>| Ask { me: "lea".into(), dev: dev.into(), own: true, friends: vec![], other: None, ..ask("lea", method, part) };
+        assert_eq!(p.serve(of("tel", "POST", None), vec![]).status, 200);
+        assert_eq!(p.serve(of("portable", "POST", None), vec![]).status, 409, "un seul reçoit");
+        assert_eq!(p.serve(of("tel", "POST", None), vec![]).status, 200, "reprise");
+        assert_eq!(want(p.serve(of("pc", "POST", Some(0)), vec![7])), 1);
+        assert_eq!(p.serve(of("tel", "POST", Some(1)), vec![7]).status, 404, "celui qui reçoit n'envoie pas");
+        assert_eq!(p.serve(of("tel", "GET", Some(0)), vec![]).raw, Some(vec![7]));
+        // Un ami n'y a pas accès, même s'il connaît l'identifiant.
+        assert_eq!(p.serve(ask("bob", "GET", Some(0)), vec![]).status, 404);
+        assert_eq!(p.serve(ask("bob", "POST", None), vec![]).status, 409);
+        assert_eq!(p.serve(of("tel", "DELETE", None), vec![]).status, 200);
         assert!(p.lock().is_empty());
     }
 

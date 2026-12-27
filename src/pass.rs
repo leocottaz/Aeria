@@ -16,6 +16,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+/// Réponse du relais quand un autre appareil du compte reçoit déjà cet envoi.
+pub const TAKEN: &str = "identifiant déjà pris";
+
 /// Fichiers par envoi, taille d'un fichier et de l'envoi, au plus.
 const MAX_FILES: usize = 20;
 const MAX_FILE: u64 = 1_000_000_000;
@@ -42,7 +45,7 @@ pub struct Bundle {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Out {
     pub bundle: Bundle,
-    /// `uid` de l'ami
+    /// `uid` de l'ami ; vide : le téléphone de ce compte (`ui/direct.rs`)
     pub to: String,
     pub t: i64,
     /// il a accepté
@@ -55,6 +58,7 @@ pub struct Out {
 #[derive(Clone, PartialEq, Debug)]
 pub struct In {
     pub bundle: Bundle,
+    /// `uid` de l'ami ; vide : le téléphone de ce compte
     pub from: String,
     pub t: i64,
 }
@@ -371,6 +375,10 @@ impl Job<'_, '_> {
                     let one = std::slice::from_ref(&v["want"]);
                     let free: Vec<usize> = v["free"].as_array().map_or(one, |l| l).iter().filter_map(|n| Some(n.as_u64()? as usize)).collect();
                     let mut f = lock(flow);
+                    // Le téléphone vient d'ouvrir le passage : il est là, même si le premier morceau met du temps.
+                    if part.is_none() && o.to.is_empty() && f.done.is_empty() {
+                        (self.step)(0);
+                    }
                     if let Some(n) = part {
                         f.flying.remove(&n);
                         f.done.insert(n, Instant::now());
@@ -385,14 +393,20 @@ impl Job<'_, '_> {
                 }
                 Err(No::Never(e)) => return Err(format!("{} non envoyé : {e}", b.label())),
                 Err(e) => {
+                    let closed = matches!(e, No::Closed);
                     if let No::Later(e) = e {
                         eprintln!("Envoi à un ami en pause : {e}");
                     }
                     if let Some(n) = part {
                         lock(flow).flying.remove(&n);
                     }
-                    rest = pause;
-                    pause = (pause * 2).min(30);
+                    // Le téléphone ouvre en une seconde ou deux, ou n'est pas là ; un ami peut mettre longtemps à revenir.
+                    if closed && o.to.is_empty() {
+                        rest = 1;
+                    } else {
+                        rest = pause;
+                        pause = (pause * 2).min(30);
+                    }
                 }
             }
             if rest > 0 {
@@ -423,12 +437,13 @@ impl Job<'_, '_> {
         std::fs::create_dir_all(dir).map_err(disk)?;
         let mut n = resume(b, dir).map_err(disk)?;
         let (mut net, mut pause) = ((self.line)(), 2);
+        let who = |n: usize| if i.from.is_empty() { json!({"own": true, "next": n}) } else { json!({"uid": i.from, "next": n}) };
         // Un tour par ouverture du passage : coupure ou relais redémarré, on le rouvre au premier morceau qui manque.
         while n < parts.len() {
             if self.stopped() {
                 return Ok(None);
             }
-            match net("POST", &base, json!({"uid": i.from, "next": n}).to_string().as_bytes()) {
+            match net("POST", &base, who(n).to_string().as_bytes()) {
                 Ok(r) => {
                     let ahead = serde_json::from_slice::<Value>(&r).unwrap_or_default()["ahead"].as_u64().map(|a| a as usize);
                     let flow = Mutex::new(Taking { next: n, have: n, got: BTreeMap::new(), again: false, err: None });
@@ -447,6 +462,8 @@ impl Job<'_, '_> {
                         pause = 2;
                     }
                 }
+                // Un relais d'avant ne connaît que les amis.
+                Err(No::Never(e)) if i.from.is_empty() && e.contains("pas amis") => return Err("le serveur n'est pas à jour".into()),
                 Err(No::Never(e)) => return Err(e),
                 Err(No::Later(e)) => eprintln!("Fichier d'un ami en pause : {e}"),
                 Err(_) => {}

@@ -11,7 +11,7 @@ class ShareToPcTest {
     fun nombreDeMorceaux() {
         val p = ShareToPc.PART.toLong()
         assertEquals(listOf(1, 1, 1, 2), listOf(0L, 1L, p, p + 1).map { ShareToPc.parts(it) })
-        assertEquals("le relais en prend 64", true, ShareToPc.parts(ShareToPc.MAX_FILE) <= 64)
+        assertEquals("le relais en prend 64", true, ShareToPc.parts(ShareToPc.KEPT) <= 64)
     }
 
     /** Un flux qui rend peu à la fois ne doit pas faire de morceaux à moitié vides. */
