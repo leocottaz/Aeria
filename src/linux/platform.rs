@@ -146,25 +146,6 @@ pub fn play(wav: &'static [u8]) {
     });
 }
 
-/// Orbe de l'icône, en RVBA non prémultiplié.
-pub fn orb_icon(size: i32) -> Vec<u8> {
-    let n = size as f64;
-    let mut px = Vec::with_capacity((size * size * 4) as usize);
-    for i in 0..size * size {
-        let (x, y) = ((i % size) as f64, (i / size) as f64);
-        let (dx, dy) = (x + 0.5 - n / 2.0, y + 0.5 - n / 2.0);
-        let cov = (n / 2.0 - dx.hypot(dy)).clamp(0.0, 1.0);
-        let t = (x + y) / (2.0 * n);
-        let shine = (1.0 - (x - n * 0.34).hypot(y - n * 0.3) / (n * 0.38)).max(0.0) * 0.65;
-        let c = |a: f64, b: f64| {
-            let v = a + (b - a) * t;
-            (v + (255.0 - v) * shine) as u8
-        };
-        px.extend([c(150.0, 80.0), c(110.0, 210.0), c(255.0, 250.0), (cov * 255.0) as u8]);
-    }
-    px
-}
-
 /// Dossier Téléchargements de l'utilisateur, tel que le bureau le connaît.
 pub fn downloads() -> Option<std::path::PathBuf> {
     let home = std::path::PathBuf::from(std::env::var_os("HOME")?);

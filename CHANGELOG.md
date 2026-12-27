@@ -11,6 +11,14 @@ la place du texte, qui reste derrière « Lire le détail ». Elle ne se lance j
 Les versions 1.4.0 et précédentes (version C++) : voir les
 [releases GitHub](https://github.com/leocottaz/Aeria/releases).
 
+## 2.6.1
+
+**Ajustements :**
+- Nouveau logo : l'orbe du dock et son halo, sur PC comme sur téléphone
+
+**Bugs résolus :**
+- Fichiers entre PC et téléphone : l'envoi démarre plus vite, et le téléphone l'affiche dès le début
+
 ## 2.6.0
 
 **Nouveautés :**

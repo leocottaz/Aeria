@@ -25,6 +25,7 @@ mod gfx;
 mod http;
 mod icons;
 mod keys;
+mod logo;
 mod lyrics;
 mod media;
 mod model;

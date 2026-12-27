@@ -188,22 +188,14 @@ pub fn play(wav: &'static [u8]) {
     }
 }
 
-/// Orbe de l'icône, dessiné au lancement.
-pub fn orb_icon(size: i32) -> HICON {
-    let n = size as f64;
-    let mut px = Vec::with_capacity((size * size) as usize);
-    for i in 0..size * size {
-        let (x, y) = ((i % size) as f64, (i / size) as f64);
-        let (dx, dy) = (x + 0.5 - n / 2.0, y + 0.5 - n / 2.0);
-        let cov = (n / 2.0 - dx.hypot(dy)).clamp(0.0, 1.0);
-        let t = (x + y) / (2.0 * n);
-        let shine = (1.0 - (x - n * 0.34).hypot(y - n * 0.3) / (n * 0.38)).max(0.0) * 0.65;
-        let c = |a: f64, b: f64| {
-            let v = a + (b - a) * t;
-            ((v + (255.0 - v) * shine) * cov) as u32
-        };
-        px.push(((cov * 255.0) as u32) << 24 | c(150.0, 80.0) << 16 | c(110.0, 210.0) << 8 | c(255.0, 250.0));
-    }
+/// Logo d'Aeria, pour la fenêtre et la zone de notification.
+pub fn logo_icon(size: i32) -> HICON {
+    // Couleurs multipliées par l'opacité, rangées en BVRA.
+    let pixel = |p: &[u8]| {
+        let c = |i: usize| p[i] as u32 * p[3] as u32 / 255;
+        (p[3] as u32) << 24 | c(0) << 16 | c(1) << 8 | c(2)
+    };
+    let px: Vec<u32> = crate::logo::rgba(size).chunks(4).map(pixel).collect();
     unsafe {
         let color = CreateBitmap(size, size, 1, 32, Some(px.as_ptr() as _));
         let mask = CreateBitmap(size, size, 1, 1, None);

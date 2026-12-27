@@ -537,7 +537,7 @@ impl Host {
             connect(screen, "monitors-changed", on_screen as GCallback, null_mut());
             connect(screen, "size-changed", on_screen as GCallback, null_mut());
 
-            let icon = crate::platform::orb_icon(64);
+            let icon = crate::logo::rgba(64);
             let pix = gdk_pixbuf_new_from_data(Box::leak(icon.into_boxed_slice()).as_ptr(), 0, 1, 8, 64, 64, 256, null_mut(), null_mut());
             gtk_window_set_default_icon(pix);
             let tray = gtk_status_icon_new_from_pixbuf(pix);

@@ -189,7 +189,7 @@ impl Host {
     pub fn new() -> Result<Host, String> {
         unsafe {
             let instance: HINSTANCE = GetModuleHandleW(None).map_err(|e| e.to_string())?.into();
-            let icon = platform::orb_icon(64);
+            let icon = platform::logo_icon(64);
             let window_class = WNDCLASSEXW {
                 cbSize: size_of::<WNDCLASSEXW>() as u32,
                 style: CS_DBLCLKS,

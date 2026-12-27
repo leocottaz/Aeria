@@ -54,7 +54,8 @@ class Passage(private val id: String, private val key: ByteArray, private val si
             if (since(last) > STALL) throw Silent(n > 0)
             val opened = try { ask("POST", base, "{\"own\":true,\"next\":$n}".toByteArray()) } catch (e: IOException) { nap(PAUSE); continue }
             when (opened.first) {
-                200 -> {}
+                // Affiché tout de suite : le premier morceau peut mettre plusieurs secondes.
+                200 -> if (n == 0) step(0)
                 409 -> throw Taken()
                 401, 403 -> throw Refused("le serveur n'est pas à jour, ou refuse ce téléphone")
                 else -> { nap(PAUSE); continue }
@@ -105,7 +106,8 @@ class Passage(private val id: String, private val key: ByteArray, private val si
             if (since(last) > if (started) STALL else wait) throw Silent(started)
             val r = try { ask("GET", "$base?wait=$WAIT", null) } catch (_: IOException) { nap(PAUSE); continue }
             if (r.first == 401) throw Refused("ce téléphone n'a plus accès au compte")
-            if (r.first != 200) { nap(700); continue } // pas encore ouvert, ou en train de se rouvrir
+            // Pas encore ouvert, ou en train de se rouvrir. Le PC répond en général en moins d'une seconde.
+            if (r.first != 200) { nap(if (!started && since(last) < EAGER) 200 else 700); continue }
             if (!started) { started = true; last = System.nanoTime(); step(0) } // il est là
             val free = free(String(r.second))
             val now = free.filter { it < parts.size }.take(2 * LINES)
@@ -131,6 +133,8 @@ class Passage(private val id: String, private val key: ByteArray, private val si
         private const val LINES = 3
         private const val WAIT = 20
         private const val PAUSE = 2_000L
+        /** Au départ, temps pendant lequel on guette l'ouverture de près (ms). */
+        private const val EAGER = 10_000L
         /** Sans signe de l'autre appareil au départ, puis en cours de route (ms) ; mêmes délais que le dock. `SOON` : quand
          *  le relais peut prendre la suite. */
         const val OPEN = 60_000L

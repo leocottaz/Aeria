@@ -273,6 +273,9 @@ struct Job<'a, 'n> {
     line: &'a (dyn Fn() -> Net<'n> + Sync),
 }
 
+/// Vers le téléphone, temps pendant lequel on guette son ouverture de près.
+const EAGER: Duration = Duration::from_secs(10);
+
 /// Envoi en cours, partagé entre ses connexions.
 #[derive(Default)]
 struct Giving {
@@ -310,7 +313,11 @@ impl Job<'_, '_> {
         self.stop.load(Ordering::SeqCst)
     }
     fn nap(&self, secs: u64) {
-        for _ in 0..secs * 5 {
+        self.ticks(secs * 5);
+    }
+    /// Pause en cinquièmes de seconde.
+    fn ticks(&self, n: u64) {
+        for _ in 0..n {
             if self.stopped() {
                 return;
             }
@@ -339,6 +346,7 @@ impl Job<'_, '_> {
     fn give(&self, o: &Out, parts: &[(usize, u64, u64)], flow: &Mutex<Giving>, moved: &Condvar) -> Result<(), String> {
         let (b, mut net, mut pause) = (&o.bundle, (self.line)(), 2);
         let base = format!("/v1/pass/{}", b.id);
+        let born = Instant::now();
         loop {
             // Un morceau à déposer ; sinon, si rien n'est en route, demander au relais ce qu'il attend.
             let mut f = lock(flow);
@@ -400,9 +408,14 @@ impl Job<'_, '_> {
                     if let Some(n) = part {
                         lock(flow).flying.remove(&n);
                     }
-                    // Le téléphone ouvre en une seconde ou deux, ou n'est pas là ; un ami peut mettre longtemps à revenir.
+                    // Le téléphone ouvre en général en moins d'une seconde : on redemande souvent au début, sinon ce
+                    // serait du temps perdu à chaque envoi. Un ami peut mettre longtemps à revenir.
                     if closed && o.to.is_empty() {
-                        rest = 1;
+                        if born.elapsed() < EAGER {
+                            self.ticks(1);
+                        } else {
+                            rest = 1;
+                        }
                     } else {
                         rest = pause;
                         pause = (pause * 2).min(30);

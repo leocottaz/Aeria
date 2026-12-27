@@ -143,7 +143,7 @@ class LinkService : Service() {
         val open = PendingIntent.getActivity(this, 2, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, CHANNEL)
-            .setSmallIcon(R.drawable.ic_aeria)
+            .setSmallIcon(R.drawable.ic_notif)
             .setColor(AeriaStyle.accent(this))
             .setContentTitle("Prêt à recevoir du PC")
             .setContentIntent(open)

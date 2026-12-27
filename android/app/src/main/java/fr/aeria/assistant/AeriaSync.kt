@@ -413,7 +413,12 @@ object AeriaSync {
     private fun filesSoon(c: Context) {
         if (load(c, PhoneLinks.LIST).length() > 0) aside(c) { PhoneLinks.show(c) }
         if (load(c, "phoneFiles").length() > 0) aside(c) { PhoneFiles.fetch(c) }
-        if (load(c, Direct.LIST).length() > 0) aside(c) { Direct.check(c) }
+        directNow(c)
+    }
+
+    /** Annonces d'envoi direct : jamais derrière un téléchargement de la file. Chaque réception a son propre fil. */
+    private fun directNow(c: Context) {
+        if (load(c, Direct.LIST).length() > 0) runCatching { Direct.check(c) }.onFailure { Log.w(TAG, "envoi direct", it) }
     }
 
     /** À part, en gardant le téléphone éveillé jusqu'au bout (dix minutes au plus). */
@@ -458,6 +463,8 @@ object AeriaSync {
                 val items = r.getJSONArray("items")
                 more = items.length() > 0 && r.getLong("last") != seen
                 changed = absorb(c, a, items, r.getLong("last")) || changed
+                // Le PC attend : on ouvre le passage sans finir ce tour de synchro.
+                directNow(c)
                 if (items.length() == 0) break
             }
             online = true

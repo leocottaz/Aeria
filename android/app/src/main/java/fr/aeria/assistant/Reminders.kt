@@ -146,7 +146,7 @@ object Reminders {
         val open = PendingIntent.getActivity(c, 1, Intent(c, MainActivity::class.java).putExtra("tab", "rappels"),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val n = Notification.Builder(c, CHANNEL)
-            .setSmallIcon(R.drawable.ic_aeria)
+            .setSmallIcon(R.drawable.ic_notif)
             .setContentTitle(text)
             .setContentText("Rappel d'Aeria")
             .setCategory(Notification.CATEGORY_REMINDER)

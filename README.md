@@ -173,6 +173,7 @@ confirmation la première fois). Toutes les APK doivent être signées par la m�
 | `src/media.rs`, `src/lyrics.rs`, `src/http.rs` | lecture en cours, pochette ; paroles ; requêtes HTTPS |
 | `src/appnotifs.rs` | notifications des autres applis |
 | `src/when.rs` | dates et durées en français (« demain à 14h », « 1h20 ») |
+| `src/logo.rs` | logo (fenêtre, zone de notification) ; `tools/logo.py` en tire `assets/aeria.ico` |
 | `src/platform.rs` | presse-papiers, son, icône, lancement au démarrage |
 | `src/engine.rs`, `src/chat/`, `src/ui/chat.rs` | conversation : moteurs, outils, affichage |
 | `src/modes.rs` | Modes |

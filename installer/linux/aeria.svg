@@ -1,16 +1,27 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Orbe de Aeria : même dégradé que l'icône dessinée par platform.rs -->
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+<!-- Logo d'Aeria, le même que l'appli Android : nombres de src/logo.rs -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="64" height="64">
   <defs>
-    <linearGradient id="body" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#966eff"/>
-      <stop offset="1" stop-color="#50d2fa"/>
+    <linearGradient id="back" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1d2030"/>
+      <stop offset="1" stop-color="#0f1119"/>
     </linearGradient>
-    <radialGradient id="shine" cx="0.34" cy="0.30" r="0.38">
-      <stop offset="0" stop-color="#ffffff" stop-opacity="0.65"/>
-      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    <radialGradient id="halo">
+      <stop offset="0.55" stop-color="#9b6bff" stop-opacity="0.6"/>
+      <stop offset="1" stop-color="#9b6bff" stop-opacity="0"/>
     </radialGradient>
+    <linearGradient id="orb" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ff8fd0"/>
+      <stop offset="0.5" stop-color="#9b6bff"/>
+      <stop offset="1" stop-color="#4fd3fa"/>
+    </linearGradient>
+    <linearGradient id="shine" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.85"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
   </defs>
-  <circle cx="32" cy="32" r="31" fill="url(#body)"/>
-  <circle cx="32" cy="32" r="31" fill="url(#shine)"/>
+  <rect width="100" height="100" rx="22.5" fill="url(#back)"/>
+  <circle cx="50" cy="50" r="46" fill="url(#halo)"/>
+  <circle cx="50" cy="50" r="27" fill="url(#orb)"/>
+  <ellipse cx="45" cy="35" rx="14" ry="8" fill="url(#shine)"/>
 </svg>
