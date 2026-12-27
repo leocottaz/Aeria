@@ -728,6 +728,25 @@ impl State {
         }
     }
 
+    /// Départ des clés d'amis, chiffré par le dock : gardé s'il va avec la clé publiée. Une réponse seulement en cas d'erreur.
+    fn keep_seal(&mut self, space: &str, body: &Value) -> Option<Reply> {
+        let seal = body["seal"].as_str().filter(|s| !s.is_empty() && s.len() <= 1024)?;
+        if !body["key"].as_str()?.eq_ignore_ascii_case(self.social.key(space)) {
+            return None;
+        }
+        let acc = self.accounts.values_mut().find(|a| a.space == space)?;
+        if acc.friends == seal {
+            return None;
+        }
+        let was = std::mem::replace(&mut acc.friends, seal.into());
+        if self.save_accounts().is_ok() {
+            return None;
+        }
+        // Le dock voit qu'il manque et le renvoie.
+        self.accounts.values_mut().filter(|a| a.space == space).for_each(|a| a.friends = was.clone());
+        Some(error(500, "enregistrement impossible"))
+    }
+
     fn route(&mut self, r: &Req) -> Route {
         let (method, token) = (r.method.as_str(), r.token.as_str());
         let (path, query) = r.target.split_once('?').unwrap_or((&r.target, ""));
@@ -768,6 +787,9 @@ impl State {
             });
         }
         if let Some(r) = self.social.route(method, path, &me.space, &body) {
+            if (method, path) == ("PUT", "/v1/profile") && r.status == 200 {
+                return now(self.keep_seal(&me.space, &body).unwrap_or(r));
+            }
             return now(r);
         }
         match (method, path) {
@@ -882,7 +904,11 @@ impl State {
 
     /// Ce qu'il y a de neuf pour un appareil : des blocs, et ses amis et messages s'ils ont changé depuis `mail`.
     fn news(&self, space: &str, since: u64, mail: Option<u64>) -> Option<Reply> {
-        let social = mail.is_some_and(|m| m != self.social.version(space)).then(|| self.social.view(space));
+        let social = mail.is_some_and(|m| m != self.social.version(space)).then(|| {
+            let mut v = self.social.view(space);
+            v["seal"] = self.accounts.values().find(|a| a.space == space).map_or("", |a| &a.friends).into();
+            v
+        });
         let blocks = self.blocks(space, since);
         let Some(social) = social else { return blocks };
         let mut r = blocks.unwrap_or_else(|| self.nothing(space));
@@ -1659,13 +1685,45 @@ mod tests {
         assert_eq!(set(&mut s, &b, "bob", "abcd"), 400);
         assert_eq!(set(&mut s, &b, "@LEA_1", A), 409);
         assert_eq!(set(&mut s, &b, "@Bob", A), 200);
-        // Même profil : rien ne bouge ; un seul changement de pseudo par jour, la clé quand on veut.
+        // Même profil : rien ne bouge ; un seul changement de pseudo par jour.
         let v = s.social.version(&sa);
         assert_eq!(set(&mut s, &a, "lea_1", A), 200);
         assert_eq!(s.social.version(&sa), v);
         assert_eq!(set(&mut s, &a, "lea_2", A), 429);
+        // Un vieux dock ne remet pas sa clé par-dessus celle du compte.
         assert_eq!(set(&mut s, &a, "lea_1", B), 200);
+        assert_eq!(s.social.key(&sa), A);
         assert_eq!(go(&mut s, "PUT", "/v1/profile", "", json!({"pseudo": "zoe", "key": A})).status, 401);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn cle_d_amis_changee() {
+        let (mut s, dir) = state();
+        let ((sa, a), (sb, b), (sc, c)) = (person(&mut s, "lea"), person(&mut s, "bob"), person(&mut s, "zoe"));
+        ask(&mut s, &b, "lea");
+        let v = s.social.view(&sa);
+        let bob = v["requests"][0]["uid"].as_str().unwrap().to_string();
+        assert_eq!(go(&mut s, "POST", &format!("/v1/friends/{bob}/accept"), &a, Value::Null).status, 200);
+        ask(&mut s, &c, "lea");
+        let zoe = s.social.view(&sa)["requests"][0]["uid"].as_str().unwrap().to_string();
+        let put = |s: &mut State, was: &str, proofs: Value| {
+            go(s, "PUT", "/v1/profile", &a, json!({"pseudo": "lea", "key": B, "was": was, "seal": "scelle", "proofs": proofs})).status
+        };
+        // Un ami oublié ne reconnaîtrait plus personne ; une autre clé de départ : rien ne bouge.
+        assert_eq!(put(&mut s, A, json!({&bob: "preuve"})), 409);
+        assert_eq!((put(&mut s, B, json!({})), s.social.key(&sa)), (200, A));
+        assert!(s.accounts["lea@x.fr"].friends.is_empty());
+        let ver = s.social.version(&sb);
+        assert_eq!((put(&mut s, A, json!({&bob: "preuve", &zoe: "", "x": "y"})), s.social.key(&sa)), (200, B));
+        assert!(s.social.version(&sb) > ver);
+        let s = State::open(&dir, 50);
+        let (vb, vc) = (s.social.view(&sb), s.social.view(&sc));
+        assert_eq!((&vb["friends"][0]["key"], &vb["friends"][0]["proof"]), (&json!(B), &json!("preuve")));
+        assert!(vc["sent"][0].get("proof").is_none());
+        let me = s.news(&sa, 0, Some(1)).unwrap();
+        assert_eq!((&me.body["social"]["seal"], &me.body["social"]["key"]), (&json!("scelle"), &json!(B)));
+        assert_eq!(s.news(&sb, 0, Some(1)).unwrap().body["social"]["seal"], "");
         let _ = fs::remove_dir_all(dir);
     }
 

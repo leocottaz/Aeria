@@ -612,7 +612,7 @@ impl Dock {
         }
         let Some(a) = crate::relay::Account::load(self.ui.m.keys_dir()) else { return };
         self.ui.sync.email = a.email.clone();
-        self.ui.friends_start(crate::friends::Keys::of(&a.circle()));
+        self.ui.friends_start(a.keys());
         let r = crate::relay::Relay::start(a, self.ui.m.sync_seen(), self.feed.clone());
         r.send(self.ui.m.sync_outbox());
         self.relay = Some(r);

@@ -18,6 +18,7 @@ Les versions 1.4.0 et précédentes (version C++) : voir les
 - Un mode qui ouvre un programme ou un fichier prévient quand le téléphone peut le démarrer
 
 **Sécurité :**
+- Amis : la clé qu'ils reçoivent n'a plus aucun lien avec ton mot de passe. Le changement est automatique ; un ami qui n'a pas encore cette version verra « Sa clé a changé » jusqu'à sa mise à jour
 - Android : Aeria demande confirmation avant de jumeler le téléphone à un compte, et n'accepte que son propre serveur
 - Android : l'accès au compte ne part plus dans la sauvegarde Google
 - Fichiers reçus : ils gardent la marque « venu d'Internet » de Windows, et les noms trompeurs sont corrigés

@@ -1,8 +1,9 @@
 //! Client du serveur relais de synchro (`server/`). Deux fils de fond : l'un envoie les changements faits ici dès
-//! qu'il y en a, l'autre attend ceux des autres appareils (requête longue de 25 s). Tout ce qui sort est chiffré
+//! qu'il y en a, l'autre attend ceux des autres appareils (requête longue). Tout ce qui sort est chiffré
 //! (voir `sync`) ; le serveur ne voit que des blocs illisibles. Les nouvelles reviennent par `News::Sync`.
 
 use crate::feed::{Feed, News};
+use crate::friends::Keys;
 use crate::http::{self, End};
 use crate::stop::Stop;
 use crate::sync::{self, Change};
@@ -63,14 +64,26 @@ pub struct Account {
     pub dev: String,
     /// adresse du compte (vide si jumelé par QR code)
     pub email: String,
-    /// de quoi tirer les clés d'amis, si le mot de passe a déjà changé (sinon, la clé de l'espace)
+    /// départ des clés d'amis, tiré au hasard (`None` : pas encore, c'est la clé de l'espace qui sert)
     pub friends: Option<[u8; 32]>,
+    /// départ d'avant celui-là
+    pub past: Option<[u8; 32]>,
+}
+
+/// Ce que l'état des amis demande de faire des clés (`Account::renew`).
+#[derive(Debug, PartialEq)]
+pub enum Renew {
+    Keep,
+    /// clés choisies ici ou reçues d'un autre PC du compte : à enregistrer
+    Save(Account),
+    /// à enregistrer, puis à publier à la place de l'ancienne
+    Publish(Account),
 }
 
 impl Account {
     fn json(&self) -> Value {
         json!({"host": self.host, "space": self.space, "token": self.token, "key": sync::b64(&self.key), "dev": self.dev, "email": self.email,
-            "friends": self.friends.map(|k| sync::b64(&k))})
+            "friends": self.friends.map(|k| sync::b64(&k)), "past": self.past.map(|k| sync::b64(&k))})
     }
     fn read(v: &Value) -> Option<Account> {
         let s = |k: &str| v.get(k).and_then(Value::as_str).filter(|s| !s.is_empty()).map(String::from);
@@ -82,11 +95,52 @@ impl Account {
             dev: s("dev").unwrap_or_else(|| "pc".into()),
             email: s("email").unwrap_or_default(),
             friends: s("friends").and_then(|k| sync::unb64(&k)?.try_into().ok()),
+            past: s("past").and_then(|k| sync::unb64(&k)?.try_into().ok()),
         })
     }
-    /// Départ des clés d'amis : il survit à un changement de mot de passe, sinon chaque ami verrait un inconnu.
-    pub fn circle(&self) -> [u8; 32] {
-        self.friends.unwrap_or(self.key)
+    /// Clés d'amis. Elles survivent à un changement de mot de passe, sinon chaque ami verrait un inconnu.
+    pub fn keys(&self) -> Keys {
+        Keys::of(&self.friends.unwrap_or(self.key)).with_past(self.past)
+    }
+    /// Celles tirées du mot de passe, d'avant la 2.6.2.
+    pub fn first_keys(&self) -> Keys {
+        Keys::of(&self.past.unwrap_or(self.key))
+    }
+
+    /// Départ des clés d'amis, chiffré pour les autres PC du compte.
+    pub fn seal(&self) -> Option<String> {
+        let plain = [&self.friends?[..], self.past.as_ref().map_or(&[], |p| &p[..])].concat();
+        Some(sync::seal(&self.key, &circle_aad(&self.space), &plain))
+    }
+    fn unseal(&mut self, blob: &str) -> bool {
+        let plain = sync::open(&self.key, &circle_aad(&self.space), blob).unwrap_or_default();
+        let (start, past) = plain.split_at(plain.len().min(32));
+        let Ok(start) = start.try_into() else { return false };
+        (self.friends, self.past) = (Some(start), past.try_into().ok());
+        true
+    }
+
+    /// `v` : état des amis donné par le relais. Une clé tirée du mot de passe laisse essayer des mots de passe à qui la
+    /// reçoit : elle est remplacée par une clé au hasard, la même sur tous les PC du compte.
+    pub fn renew(mut self, v: &Value) -> Renew {
+        // Relais d'avant : il ne saurait pas la garder.
+        let Some(seal) = v["seal"].as_str() else { return Renew::Keep };
+        let Some(published) = v["key"].as_str() else {
+            if self.friends.is_some() {
+                return Renew::Keep;
+            }
+            self.friends = Some(sync::random());
+            return Renew::Save(self);
+        };
+        if self.friends.is_some() && self.keys().public() == published {
+            return if seal.is_empty() { Renew::Publish(self) } else { Renew::Keep };
+        }
+        if self.first_keys().public() == published {
+            self.past = Some(self.past.unwrap_or(self.key));
+            self.friends = Some(self.friends.unwrap_or_else(sync::random));
+            return Renew::Publish(self);
+        }
+        if self.unseal(seal) && self.keys().public() == published { Renew::Save(self) } else { Renew::Keep }
     }
     pub fn load(keys: &Path) -> Option<Account> {
         let mut text = crate::keys::get(keys, crate::keys::SYNC)?;
@@ -182,6 +236,8 @@ pub enum Event {
 pub enum Want {
     /// pseudo choisi
     Name,
+    /// nouvelle clé publiée
+    Keys,
     /// demande d'ami ; début de clé attendu, si un code complet a été donné
     Ask(Option<String>),
     /// toc toc envoyé à cet ami (`uid`)
@@ -302,13 +358,10 @@ pub fn join(feed: &Feed, host: String, email: String, mut password: String, new:
         let path = if new { "/v1/accounts" } else { "/v1/login" };
         let r = match call(&host, "", "POST", path, &json!({"email": email, "auth": auth, "name": dev})) {
             Ok(v) => match (v["space"].as_str(), v["token"].as_str()) {
-                (Some(space), Some(token)) => match v["friends"].as_str() {
-                    None => Ok(Account { host, space: space.into(), token: token.into(), key, dev, email, friends: None }),
-                    Some(f) => match sync::open(&key, &circle_aad(space), f).and_then(|k| k.try_into().ok()) {
-                        Some(k) => Ok(Account { host, space: space.into(), token: token.into(), key, dev, email, friends: Some(k) }),
-                        None => Err("réponse illisible".into()),
-                    },
-                },
+                (Some(space), Some(token)) => {
+                    let mut a = Account { host, space: space.into(), token: token.into(), key, dev, email, friends: None, past: None };
+                    if v["friends"].as_str().is_none_or(|f| a.unseal(f)) { Ok(a) } else { Err("réponse illisible".into()) }
+                }
                 _ => Err("réponse illisible".into()),
             },
             Err(Fail::Refused(e) | Fail::Net(e)) => Err(e),
@@ -384,6 +437,10 @@ fn change_key(a: &Account, was: &(String, [u8; 32]), now: &(String, [u8; 32]), a
         Fail::Net(e) if e == "inconnu" => "Le serveur ne sait pas encore changer un mot de passe".into(),
         Fail::Net(e) => format!("Mot de passe non changé : {e}"),
     };
+    // Sinon, la clé donnée aux amis serait perdue avec l'ancien mot de passe.
+    if a.friends.is_none() {
+        return Err("Synchro pas encore prête : réessaie dans un instant".into());
+    }
     let mut tries = 0;
     loop {
         let (all, upto) = whole(a, ask).map_err(say)?;
@@ -391,11 +448,13 @@ fn change_key(a: &Account, was: &(String, [u8; 32]), now: &(String, [u8; 32]), a
         if blobs.iter().map(String::len).sum::<usize>() > 7 << 20 {
             return Err("Trop de données pour changer le mot de passe : supprime de grosses notes d'abord".into());
         }
-        let friends = sync::seal(&now.1, &circle_aad(&a.space), &a.circle());
+        let mut b = Account { key: now.1, ..a.clone() };
+        let friends = b.seal();
         match ask("POST", "/v1/rekey", &json!({"auth": was.0, "new": now.0, "upto": upto, "blobs": blobs, "friends": friends})) {
             Ok(v) => {
                 let token = v["token"].as_str().ok_or("Réponse illisible : reconnecte-toi avec le nouveau mot de passe")?;
-                return Ok(Account { token: token.into(), key: now.1, friends: Some(a.circle()), ..a.clone() });
+                b.token = token.into();
+                return Ok(b);
             }
             // Un autre appareil vient d'écrire : on reprend avec ses changements.
             Err(Fail::Net(e)) if e.starts_with("des changements") && tries < 4 => tries += 1,
@@ -840,7 +899,7 @@ mod tests {
 
     #[test]
     fn compte_relu_et_lien() {
-        let a = Account { host: "h.fr".into(), space: "s1".into(), token: "t1".into(), key: [7; 32], dev: "pc".into(), email: "a@b.fr".into(), friends: Some([9; 32]) };
+        let a = Account { host: "h.fr".into(), space: "s1".into(), token: "t1".into(), key: [7; 32], dev: "pc".into(), email: "a@b.fr".into(), friends: Some([9; 32]), past: Some([8; 32]) };
         assert_eq!(Account::read(&a.json()), Some(a.clone()));
         let link = a.link("t2");
         let b64 = link.strip_prefix("aeria://pair#").unwrap();
@@ -852,7 +911,7 @@ mod tests {
 
     #[test]
     fn fichier_envoye_par_morceaux() {
-        let a = Account { host: "h".into(), space: "s1".into(), token: "t".into(), key: [7; 32], dev: "pc".into(), email: String::new(), friends: None };
+        let a = Account { host: "h".into(), space: "s1".into(), token: "t".into(), key: [7; 32], dev: "pc".into(), email: String::new(), friends: None, past: None };
         let dir = std::env::temp_dir().join(format!("aeria-envoi-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("Été.bin");
@@ -897,7 +956,7 @@ mod tests {
 
     #[test]
     fn fichier_recu_du_telephone() {
-        let a = Account { host: "h".into(), space: "s1".into(), token: "t".into(), key: [7; 32], dev: "pc".into(), email: String::new(), friends: None };
+        let a = Account { host: "h".into(), space: "s1".into(), token: "t".into(), key: [7; 32], dev: "pc".into(), email: String::new(), friends: None, past: None };
         let dir = std::env::temp_dir().join(format!("aeria-recu-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let f = |name: &str, size: u64| json!({"id": "ab12", "name": name, "size": size, "parts": 2}).as_object().cloned().unwrap();
@@ -941,7 +1000,7 @@ mod tests {
         let k = |n: u8| (format!("{n:02x}").repeat(32), [n; 32]);
         let v = ok(call(&host, "", "POST", "/v1/accounts", &json!({"email": email, "auth": k(1).0, "name": "pc"})));
         let s = |k: &str| v[k].as_str().unwrap().to_string();
-        let a = Account { host: host.clone(), space: s("space"), token: s("token"), key: [1; 32], dev: "pc".into(), email, friends: None };
+        let a = Account { host: host.clone(), space: s("space"), token: s("token"), key: [1; 32], dev: "pc".into(), email, friends: Some([7; 32]), past: Some([1; 32]) };
         let ask = |m: &str, p: &str, b: &Value| call(&host, &a.token, m, p, b);
         let tel = ok(ask("POST", "/v1/devices", &json!({"name": "tel"})))["token"].as_str().unwrap().to_string();
         let c = |id: &str, t: i64, text: &str| Change { kind: "notes".into(), id: id.into(), t, data: Some(json!({"id": id, "text": text})) };
@@ -963,12 +1022,38 @@ mod tests {
 
         assert!(change_key(&a, &k(3), &k(2), &ask).is_err_and(|e| e.contains("incorrect")));
         let b = change_key(&a, &k(1), &k(2), &ask).unwrap();
-        assert_eq!((b.key, b.circle()), ([2; 32], [1; 32]));
+        assert_eq!((b.key, b.keys().public()), ([2; 32], a.keys().public()));
         assert_eq!(full(&b, &b.token).0, before);
         assert!([&tel, &a.token].iter().all(|t| matches!(call(&host, t, "GET", "/v1/changes?since=0", &Value::Null), Err(Fail::Refused(_)))));
-        // Une seconde fois : les clés d'amis viennent toujours du tout premier mot de passe.
+        // Une seconde fois : les clés d'amis ne bougent toujours pas.
         let b2 = change_key(&b, &k(2), &k(4), &|m, p, v| call(&host, &b.token, m, p, v)).unwrap();
-        assert_eq!((b2.circle(), full(&b2, &b2.token).0 == before), ([1; 32], true));
+        assert_eq!((b2.keys().public(), full(&b2, &b2.token).0 == before), (a.keys().public(), true));
+    }
+
+    #[test]
+    fn cle_d_amis_au_hasard() {
+        let a = Account { host: "h".into(), space: "s".into(), token: "t".into(), key: [1; 32], dev: "pc".into(), email: String::new(), friends: None, past: None };
+        let old = Keys::of(&[1; 32]).public();
+        // Relais d'avant : rien ne change.
+        assert_eq!(a.clone().renew(&json!({"key": old})), Renew::Keep);
+        // Pas encore de pseudo : une clé au hasard, dès le début.
+        let Renew::Save(new) = a.clone().renew(&json!({"pseudo": null, "seal": ""})) else { panic!() };
+        assert!(new.friends.is_some() && new.past.is_none());
+        assert_eq!(new.clone().renew(&json!({"pseudo": null, "seal": ""})), Renew::Keep);
+        // Clé tirée du mot de passe : remplacée. Tant que le relais ne l'a pas, la même est proposée.
+        let Renew::Publish(b) = a.clone().renew(&json!({"key": old, "seal": ""})) else { panic!() };
+        assert_eq!((b.past, b.first_keys().public()), (Some([1; 32]), old.clone()));
+        assert_ne!(b.keys().public(), old);
+        assert_eq!(b.clone().renew(&json!({"key": old, "seal": ""})), Renew::Publish(b.clone()));
+        let done = json!({"key": b.keys().public(), "seal": b.seal()});
+        assert_eq!(b.clone().renew(&done), Renew::Keep);
+        // Un autre PC du compte la reprend, même s'il en avait choisi une ; sans la clé de l'espace, impossible.
+        for other in [a.clone(), Account { friends: Some([5; 32]), past: Some([1; 32]), ..a.clone() }] {
+            assert_eq!(other.renew(&done), Renew::Save(b.clone()));
+        }
+        assert_eq!(Account { key: [6; 32], ..a }.renew(&done), Renew::Keep);
+        // Clé publiée, mais départ perdu en route : renvoyé.
+        assert!(matches!(b.clone().renew(&json!({"key": b.keys().public(), "seal": ""})), Renew::Publish(_)));
     }
 
     #[test]

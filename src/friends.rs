@@ -24,18 +24,29 @@ pub fn read_key(s: &str) -> Option<[u8; 32]> {
     Some(k)
 }
 
-/// Clés d'un compte. Tirées de la clé de l'espace : tous ses appareils ont les mêmes, sans rien échanger.
+/// Clés d'un compte, tirées d'un départ au hasard gardé chiffré dans le compte (`relay::Account::keys`). Avant la
+/// 2.6.2, ce départ était la clé de l'espace : la clé publique permettait alors d'essayer des mots de passe.
 /// Changer ce calcul couperait chacun de ses amis.
 pub struct Keys {
     secret: StaticSecret,
     public: [u8; 32],
+    /// celles d'avant : des messages leur sont encore adressés
+    past: Option<Box<Keys>>,
 }
 
 impl Keys {
     pub fn of(space_key: &[u8; 32]) -> Keys {
         let secret = StaticSecret::from(sha256::pbkdf2(space_key, b"aeria-amis-secret", 1));
         let public = PublicKey::from(&secret).to_bytes();
-        Keys { secret, public }
+        Keys { secret, public, past: None }
+    }
+    pub fn with_past(self, start: Option<[u8; 32]>) -> Keys {
+        Keys { past: start.map(|s| Box::new(Keys::of(&s))), ..self }
+    }
+
+    /// Preuve pour un ami que `new` remplace cette clé : lui seul peut la lire, et elle seule a pu l'écrire.
+    pub fn hand_over(&self, friend: &[u8; 32], new: &str) -> Option<String> {
+        self.seal(friend, json!({"k": "key", "key": new}).to_string().as_bytes())
     }
     /// Clé publique, telle que donnée au relais.
     pub fn public(&self) -> String {
@@ -58,7 +69,8 @@ impl Keys {
     }
     /// Message d'un ami ; `None` s'il a été modifié ou ne vient pas de lui.
     pub fn open(&self, friend: &[u8; 32], blob: &str) -> Option<Vec<u8>> {
-        sync::open(&self.shared(friend)?, &format!("{}>{}", hex(friend), self.public()), blob)
+        let mine = self.shared(friend).and_then(|k| sync::open(&k, &format!("{}>{}", hex(friend), self.public()), blob));
+        mine.or_else(|| self.past.as_ref()?.open(friend, blob))
     }
 }
 
@@ -189,6 +201,25 @@ pub struct Letter {
     pub msg: Msg,
 }
 
+/// Où est retenue la clé précédente d'un ami.
+pub fn before(uid: &str) -> String {
+    format!("{uid}/avant")
+}
+
+/// Retient la nouvelle clé des amis qui en ont changé, s'ils le prouvent avec l'ancienne.
+pub fn catch_up(v: &Value, keys: &Keys, pins: &mut BTreeMap<String, String>) {
+    for p in v["friends"].as_array().into_iter().flatten() {
+        let (Some(uid), Some(key), Some(proof)) = (p["uid"].as_str(), p["key"].as_str(), p["proof"].as_str()) else { continue };
+        let Some(old) = pins.get(uid).filter(|p| *p != key).cloned() else { continue };
+        let said = read_key(&old).and_then(|k| keys.open(&k, proof));
+        let said: Value = said.and_then(|p| serde_json::from_slice(&p).ok()).unwrap_or_default();
+        if said["k"] == "key" && said["key"] == key && read_key(key).is_some() {
+            pins.insert(uid.into(), key.into());
+            pins.insert(before(uid), old);
+        }
+    }
+}
+
 /// État envoyé par le relais, lu et déchiffré.
 #[derive(Default)]
 pub struct Circle {
@@ -202,7 +233,8 @@ pub struct Circle {
 }
 
 impl Circle {
-    /// `pins` : clé retenue pour chacun ; celles des nouveaux amis s'y ajoutent.
+    /// `pins` : clé retenue pour chacun ; celles des nouveaux amis s'y ajoutent. Une clé changée n'est crue qu'avec
+    /// une preuve de l'ancienne, gardée ensuite sous `<uid>/avant` pour ce qui était en route.
     pub fn read(v: &Value, keys: &Keys, pins: &mut BTreeMap<String, String>) -> Circle {
         // Les identifiants repartent dans des adresses : rien d'autre que des lettres et des chiffres.
         let uid = |v: &Value| v.as_str().filter(|s| !s.is_empty() && s.len() <= 64 && s.bytes().all(|b| b.is_ascii_alphanumeric())).map(String::from);
@@ -224,6 +256,7 @@ impl Circle {
             blocked: list("blocked"),
             mail: Vec::new(),
         };
+        catch_up(v, keys, pins);
         for f in &mut c.friends {
             f.odd = read_key(&f.key).is_none() || *pins.entry(f.uid.clone()).or_insert_with(|| f.key.clone()) != f.key;
         }
@@ -231,7 +264,8 @@ impl Circle {
             let read = || {
                 let (id, from) = (uid(&m["id"])?, uid(&m["from"])?);
                 let f = c.friends.iter().find(|f| f.uid == from && !f.odd)?;
-                let msg = Msg::read(&keys.open(&read_key(&f.key)?, m["blob"].as_str()?)?)?;
+                let open = |key: &String| keys.open(&read_key(key)?, m["blob"].as_str()?);
+                let msg = Msg::read(&open(&f.key).or_else(|| open(pins.get(&before(&from))?))?)?;
                 Some(Letter { id, from, t: m["t"].as_i64()?, msg })
             };
             let letter = read();
@@ -296,6 +330,38 @@ mod tests {
         // La plus lourde des photos tient dans un message du relais (32 Kio).
         let photo = Msg::Photo(sync::b64(&[7; 14_000])).json();
         assert!(Keys::of(&[1; 32]).seal(&Keys::of(&[2; 32]).public, photo.as_bytes()).unwrap().len() < 32 << 10);
+    }
+
+    #[test]
+    fn cle_changee_reconnue() {
+        let (old_a, old_b) = (Keys::of(&[1; 32]), Keys::of(&[2; 32]));
+        let (new_a, new_b) = (Keys::of(&[3; 32]).with_past(Some([1; 32])), Keys::of(&[4; 32]).with_past(Some([2; 32])));
+        let view = |key: &str, proof: Option<String>, blob: Option<String>| {
+            json!({"ver": 5, "pseudo": "bob", "friends": [{"uid": "aa", "pseudo": "lea", "key": key, "proof": proof}],
+                   "mail": [{"id": "1", "from": "aa", "t": 9, "blob": blob}]})
+        };
+        let pinned = || BTreeMap::from([("aa".to_string(), old_a.public())]);
+        let knock = Msg::Knock.json();
+        let proof = old_a.hand_over(&old_b.public, &new_a.public());
+        // Bob pas encore passé, ou passé lui aussi depuis ; un message parti juste avant se lit encore.
+        for bob in [&old_b, &new_b] {
+            let mut pins = pinned();
+            let c = Circle::read(&view(&new_a.public(), proof.clone(), old_a.seal(&old_b.public, knock.as_bytes())), bob, &mut pins);
+            assert!(!c.friends[0].odd && c.mail.len() == 1);
+            assert_eq!((&pins["aa"], &pins["aa/avant"]), (&new_a.public(), &old_a.public()));
+            let c = Circle::read(&view(&new_a.public(), proof.clone(), new_a.seal(&bob.public, knock.as_bytes())), bob, &mut pins);
+            assert!(!c.friends[0].odd && c.mail.len() == 1);
+        }
+        // Sans preuve, avec celle d'une autre clé, ou écrite par quelqu'un d'autre : on n'y croit pas.
+        let eve = Keys::of(&[9; 32]);
+        for (key, proof) in [(new_a.public(), None), (eve.public(), proof.clone()), (eve.public(), eve.hand_over(&old_b.public, &eve.public()))] {
+            let mut pins = pinned();
+            let c = Circle::read(&view(&key, proof, None), &old_b, &mut pins);
+            assert!(c.friends[0].odd && pins == pinned());
+        }
+        // Une preuve remise comme message n'en est pas un.
+        let c = Circle::read(&view(&old_a.public(), None, proof), &old_b, &mut pinned());
+        assert!(c.mail.is_empty());
     }
 
     #[test]

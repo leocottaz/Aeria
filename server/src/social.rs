@@ -64,6 +64,8 @@ struct Person {
     /// demandes envoyées ; y reste même si l'autre a refusé ou bloqué, pour ne pas le révéler
     sent: BTreeMap<String, i64>,
     blocked: BTreeSet<String>,
+    /// clé changée : pour chaque ami, la preuve chiffrée avec l'ancienne que la nouvelle est bien d'ici
+    moved: BTreeMap<String, String>,
     mail: Vec<Mail>,
     /// change à chaque nouveauté ; pas enregistré : après un redémarrage, chacun relit tout une fois
     ver: u64,
@@ -78,6 +80,7 @@ impl Person {
     fn unlink(&mut self, other: &str) -> bool {
         let n = self.mail.len();
         self.mail.retain(|m| m.from != other);
+        self.moved.remove(other);
         let links = [self.friends.remove(other), self.requests.remove(other), self.sent.remove(other)];
         links.iter().any(Option::is_some) || n != self.mail.len()
     }
@@ -123,6 +126,7 @@ impl Social {
                 requests: dates("requests"),
                 sent: dates("sent"),
                 blocked: p["blocked"].as_array().into_iter().flatten().filter_map(|b| b.as_str().map(str::to_string)).collect(),
+                moved: p["moved"].as_object().into_iter().flatten().filter_map(|(s, b)| Some((s.clone(), b.as_str()?.to_string()))).collect(),
                 mail: mail.collect(),
                 ver: 0,
             };
@@ -141,7 +145,7 @@ impl Social {
             .map(|(s, p)| {
                 let v = json!({
                     "uid": p.uid, "pseudo": p.pseudo, "key": p.key, "named": p.named,
-                    "friends": p.friends, "requests": p.requests, "sent": p.sent, "blocked": p.blocked,
+                    "friends": p.friends, "requests": p.requests, "sent": p.sent, "blocked": p.blocked, "moved": p.moved,
                 });
                 (s.clone(), v)
             })
@@ -171,6 +175,10 @@ impl Social {
         }
     }
 
+    pub fn key(&self, space: &str) -> &str {
+        self.people.get(space).map_or("", |p| &p.key)
+    }
+
     /// Numéro de la dernière nouveauté d'un compte (0 : pas de pseudo).
     pub fn version(&self, space: &str) -> u64 {
         self.people.get(space).map_or(0, |p| p.ver)
@@ -192,7 +200,11 @@ impl Social {
             m.iter()
                 .filter_map(|(s, t)| {
                     let p = self.people.get(s)?;
-                    Some(json!({"uid": p.uid, "pseudo": p.pseudo, "key": p.key, "t": t}))
+                    let mut v = json!({"uid": p.uid, "pseudo": p.pseudo, "key": p.key, "t": t});
+                    if let Some(proof) = p.moved.get(space) {
+                        v["proof"] = proof.as_str().into();
+                    }
+                    Some(v)
                 })
                 .collect()
         };
@@ -271,7 +283,8 @@ impl Social {
         }
     }
 
-    /// Pseudo et clé publique, au premier choix ou plus tard.
+    /// Pseudo et clé publique, au premier choix ou plus tard. La clé d'un compte ne change qu'avec `was` (la clé
+    /// remplacée) et une preuve pour chacun de ses amis : un vieux dock ne remet pas la sienne par-dessus.
     fn profile(&mut self, me: &str, body: &Value) -> Reply {
         let Some(name) = pseudo(&body["pseudo"]) else {
             return error(400, "pseudo invalide : 3 à 20 lettres sans accent, chiffres ou _");
@@ -282,11 +295,22 @@ impl Social {
         if self.people.iter().any(|(s, p)| s != me && p.pseudo == name) {
             return error(409, "ce pseudo est déjà pris");
         }
+        let proofs: BTreeMap<String, String> = (body["proofs"].as_object().into_iter().flatten())
+            .filter_map(|(uid, b)| Some((self.space_of(uid)?, b.as_str().filter(|b| b.len() <= 1024)?.to_string())))
+            .collect();
         let now = now_ms();
         let new = !self.people.contains_key(me);
         let p = self.people.entry(me.into()).or_default();
         if new {
             p.uid = random_hex(8);
+        }
+        let swap = !new && p.key != key && body["was"].as_str() == Some(&p.key);
+        let key = if new || swap { key } else { p.key.clone() };
+        if swap {
+            if p.friends.keys().chain(p.requests.keys()).any(|f| !proofs.contains_key(f)) {
+                return error(409, "tes amis viennent de changer, réessaie");
+            }
+            p.moved = proofs.into_iter().filter(|(_, b)| !b.is_empty()).collect();
         }
         if p.pseudo == name && p.key == key {
             return reply(200, json!({"ok": true}));

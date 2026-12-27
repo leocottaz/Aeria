@@ -4,9 +4,9 @@
 use super::mini::Ask;
 use super::settings::{FOOT, HINT};
 use super::*;
-use crate::friends::{code, read_code, read_key, valid_name, Answer, Circle, Keys, Letter, Msg, Person};
+use crate::friends::{before, catch_up, code, read_code, read_key, valid_name, Answer, Circle, Keys, Letter, Msg, Person};
 use crate::pass::{self, Bundle, In, Out};
-use crate::relay::Want;
+use crate::relay::{Account, Renew, Want};
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
@@ -224,9 +224,10 @@ impl Ui {
     /// Le relais envoie l'état des amis, demandes et messages.
     pub fn friends_news(&mut self, v: &Value, now: f64) {
         self.now = now;
+        self.renew_keys(v);
         let f = &mut self.friends;
         let Some(keys) = &f.keys else { return };
-        let before = f.pins.len();
+        let before = f.pins.clone();
         let c = Circle::read(v, keys, &mut f.pins);
         f.done.retain(|id| c.mail.iter().any(|m| m.id == *id));
         f.hushed.retain(|id| c.requests.iter().any(|p| p.uid == *id) || c.mail.iter().any(|m| m.id == *id));
@@ -235,7 +236,7 @@ impl Ui {
         // Plus amis : sa photo s'en va. Rajouté plus tard, il l'enverra de nouveau.
         let gone: Vec<String> = f.circle.iter().flat_map(|old| &old.friends).filter(|p| c.friend(&p.uid).is_none()).map(|p| p.uid.clone()).collect();
         f.circle = Some(c);
-        if f.pins.len() != before {
+        if f.pins != before {
             self.m.save_key("friendKeys", &json!(self.friends.pins));
         }
         for (uid, who) in news {
@@ -251,6 +252,48 @@ impl Ui {
         self.send_queue();
         self.cmds.push(Cmd::Mini);
         self.next = now;
+    }
+
+    /// Clé d'amis au hasard à la place de celle tirée du mot de passe, ou reprise d'un autre PC du compte. Chaque ami
+    /// reçoit une preuve de l'ancienne clé ; faute de réponse, tout est reproposé à la prochaine nouvelle.
+    fn renew_keys(&mut self, v: &Value) {
+        if self.friends.keys.is_none() || !v["seal"].is_string() {
+            return;
+        }
+        let Some(old) = Account::load(self.m.keys_dir()) else { return };
+        let (a, publish) = match old.clone().renew(v) {
+            Renew::Keep => return,
+            Renew::Save(a) => (a, false),
+            Renew::Publish(a) => (a, true),
+        };
+        if a != old && !a.save(self.m.keys_dir()) {
+            return eprintln!("Toc toc : nouvelle clé pas enregistrée");
+        }
+        let (keys, first) = (a.keys(), a.first_keys());
+        if publish {
+            // Un ami qui vient de changer la sienne, lui aussi, a droit à sa preuve.
+            let f = &mut self.friends;
+            let pins = f.pins.clone();
+            if let Some(k) = &f.keys {
+                catch_up(v, k, &mut f.pins);
+            }
+            if f.pins != pins {
+                self.m.save_key("friendKeys", &json!(f.pins));
+            }
+            let mut proofs = serde_json::Map::new();
+            for (list, pinned) in [("friends", true), ("requests", false)] {
+                for p in v[list].as_array().into_iter().flatten() {
+                    let (Some(uid), Some(key)) = (p["uid"].as_str(), p["key"].as_str()) else { continue };
+                    // Clé douteuse : pas de preuve pour elle.
+                    let sure = !pinned || self.friends.pins.get(uid).is_none_or(|k| k == key);
+                    let proof = read_key(key).filter(|_| sure).and_then(|k| first.hand_over(&k, &keys.public()));
+                    proofs.insert(uid.into(), proof.unwrap_or_default().into());
+                }
+            }
+            let body = json!({"pseudo": v["pseudo"], "key": keys.public(), "was": v["key"], "seal": a.seal(), "proofs": proofs});
+            self.social("PUT", "/v1/profile".into(), body, Want::Keys);
+        }
+        self.friends.keys = Some(keys);
     }
 
     /// Traite les messages en attente : un toc toc récent reste jusqu'à la réponse, le reste s'efface aussitôt.
@@ -709,7 +752,8 @@ impl Ui {
         let f = &mut self.friends;
         match (want, r) {
             (Want::Quiet, Err(e)) => return eprintln!("Toc toc : message non effacé : {e}"),
-            (Want::Quiet | Want::Other | Want::Knock(_) | Want::Offer(_), Ok(_)) => {}
+            (Want::Keys, Err(e)) => return eprintln!("Toc toc : nouvelle clé pas encore publiée : {e}"),
+            (Want::Keys | Want::Quiet | Want::Other | Want::Knock(_) | Want::Offer(_), Ok(_)) => {}
             (Want::Out(n), Ok(_)) => {
                 f.queue.retain(|q| q.n != n);
                 self.save_queue();
@@ -795,7 +839,8 @@ impl Ui {
                 }
                 (self.friends.busy, self.friends.note) = (true, None);
                 self.set_focus(None);
-                self.social("PUT", "/v1/profile".into(), json!({"pseudo": name, "key": key}), Want::Name);
+                let seal = Account::load(self.m.keys_dir()).and_then(|a| a.seal());
+                self.social("PUT", "/v1/profile".into(), json!({"pseudo": name, "key": key, "seal": seal}), Want::Name);
             }
             FriendDo::Ask => {
                 if self.friends.busy {
@@ -823,6 +868,7 @@ impl Ui {
             FriendDo::Remove(uid) => {
                 // Rajouté plus tard, sa clé sera celle du moment.
                 self.friends.pins.remove(&uid);
+                self.friends.pins.remove(&before(&uid));
                 self.m.save_key("friendKeys", &json!(self.friends.pins));
                 self.social("DELETE", format!("/v1/friends/{uid}"), Value::Null, Want::Other);
             }
@@ -1798,70 +1844,125 @@ mod tests {
         assert!(b.ui.friends.circle.is_none());
     }
 
+    use crate::feed::{Feed, News};
+    use crate::relay::{self, Event, Relay};
+    struct Dock {
+        ui: Ui,
+        feed: Feed,
+        news: std::sync::mpsc::Receiver<News>,
+        relay: Option<Relay>,
+        now: f64,
+        passes: pass::Runner,
+        inbox: PathBuf,
+        got: Vec<PathBuf>,
+    }
+    impl Dock {
+        /// Comme la boucle du dock : exécute les demandes, lit les nouvelles, jusqu'à ce que `ok` soit vrai.
+        #[track_caller]
+        fn until(&mut self, what: &str, ok: impl Fn(&Ui) -> bool) {
+            for _ in 0..200 {
+                for c in std::mem::take(&mut self.ui.cmds) {
+                    let a = Account::load(self.ui.m.keys_dir());
+                    match c {
+                        Cmd::Social { method, path, body, want } => relay::social(&self.feed, a.unwrap(), method, path, body, want),
+                        Cmd::Pass(d) => self.passes.run(&self.feed, a, Some(self.inbox.clone()), d),
+                        _ => {}
+                    }
+                }
+                while let Ok(n) = self.news.try_recv() {
+                    match n {
+                        News::Sync(Event::Joined(r, _)) => {
+                            let a = r.unwrap();
+                            assert!(a.save(self.ui.m.keys_dir()));
+                            self.ui.m.sync_start(false);
+                            self.ui.m.sync_sent(&[]); // enregistre l'activation
+                            self.ui.friends_start(a.keys());
+                            self.relay = Some(Relay::start(a, 0, self.feed.clone()));
+                        }
+                        News::Sync(Event::Circle(v)) => self.ui.friends_news(&v, self.now),
+                        News::Sync(Event::Pass(id, n)) => {
+                            if !matches!(n, pass::News::Pct(_)) {
+                                self.passes.stop(&id);
+                            }
+                            self.got.extend(self.ui.friends_pass(&id, n, self.now));
+                        }
+                        News::Sync(Event::Social(w, r)) => self.ui.friends_done(w, r, self.now),
+                        _ => {}
+                    }
+                }
+                if ok(&self.ui) {
+                    return;
+                }
+                self.now += 50.0;
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            panic!("rien au bout de 10 s : {what} ({:?})", self.ui.friends.note);
+        }
+    }
+
+    /// Suite de `deux_docks` fait sur un relais **d'avant la 2.6.2**, les mêmes données servies par le nouveau : les
+    /// clés tirées du mot de passe sont remplacées, sans qu'aucun ami ne se perde, même absent à ce moment-là.
+    #[test]
+    #[ignore]
+    fn anciennes_cles_remplacees() {
+        let root = std::path::PathBuf::from(std::env::var_os("AERIA_DATA").expect("AERIA_DATA"));
+        let open = |name: &str| {
+            let (feed, news) = Feed::new(std::sync::Arc::new(|| {}));
+            let mut ui = Ui::new(Model::load(Store::at(root.join(name))));
+            ui.set_state(State::Mini, 1e5);
+            let a = Account::load(ui.m.keys_dir()).unwrap();
+            assert!(a.host.starts_with("127.0.0.1:"), "relais local seulement");
+            ui.friends_start(a.keys());
+            let relay = Some(Relay::start(a.clone(), 0, feed.clone()));
+            (Dock { ui, feed, news, relay, now: 1e5, passes: Default::default(), inbox: root.join("recu"), got: vec![] }, a)
+        };
+        let mine = |d: &Dock| Account::load(d.ui.m.keys_dir()).unwrap();
+        let fine = |ui: &Ui| ui.friends.circle.as_ref().is_some_and(|c| c.friends.len() == 1 && !c.friends[0].odd);
+        // Second PC de Léa, éteint pendant le changement.
+        let _ = std::fs::remove_dir_all(root.join("lea2"));
+        std::fs::create_dir_all(root.join("lea2")).unwrap();
+        for f in std::fs::read_dir(root.join("lea")).unwrap().flatten().filter(|f| f.path().is_file()) {
+            std::fs::copy(f.path(), root.join("lea2").join(f.file_name())).unwrap();
+        }
+        let (mut lea, before) = open("lea");
+        assert!(before.friends.is_none(), "compte d'avant");
+        lea.until("clé de Léa publiée", |ui| fine(ui) && ui.cmds.is_empty());
+        let a = mine(&lea);
+        assert_ne!(a.keys().public(), before.keys().public());
+        std::thread::sleep(std::time::Duration::from_millis(500));
+
+        // Bob arrive après : il croit la nouvelle clé grâce à la preuve, puis change la sienne.
+        let (mut bob, old) = open("bob");
+        bob.until("Léa reconnue", |ui| fine(ui) && ui.cmds.is_empty());
+        assert!(old.friends.is_none() && mine(&bob).friends.is_some());
+        let uid = |d: &Dock| d.ui.friends.circle.as_ref().unwrap().friends[0].uid.clone();
+        assert_eq!(bob.ui.friends.circle.as_ref().unwrap().friends[0].key, a.keys().public());
+        let his = mine(&bob).keys().public();
+        lea.until("Bob reconnu", |ui| fine(ui) && ui.friends.circle.as_ref().unwrap().friends[0].key == his);
+
+        // Les messages passent dans les deux sens, et le second PC de Léa a repris la même clé.
+        let (mut two, _) = open("lea2");
+        two.until("clé reprise", |ui| fine(ui) && ui.friends.keys.as_ref().unwrap().public() == a.keys().public());
+        assert_eq!(mine(&two).friends, a.friends);
+        two.ui.friend_do(FriendDo::Knock(uid(&two)));
+        two.until("toc toc parti", |ui| ui.cmds.is_empty());
+        bob.until("toc toc reçu", |ui| !ui.knocks().is_empty());
+        let act = bob.ui.friend_ask().unwrap().buttons[0].1.clone();
+        bob.ui.click(act);
+        bob.until("réponse partie", |ui| ui.cmds.is_empty());
+        let him = uid(&lea);
+        lea.until("réponse reçue", |ui| ui.friends.told.get(&him).is_some_and(|t| t.0 == Answer::Yes));
+    }
+
     /// Deux docks (sans fenêtre) avec les vrais fils réseau, sur un relais local :
     /// `AERIA_RELAY_TEST=127.0.0.1:8480 AERIA_DATA=<dossier> cargo test deux_docks -- --ignored`.
     /// Laisse les deux comptes dans `<dossier>/lea` et `<dossier>/bob`, prêts pour de vrais docks d'essai.
     #[test]
     #[ignore]
     fn deux_docks_sur_un_relais() {
-        use crate::feed::{Feed, News};
-        use crate::relay::{self, Account, Event, Relay};
         let host = std::env::var("AERIA_RELAY_TEST").expect("AERIA_RELAY_TEST");
         assert!(host.starts_with("127.0.0.1:"), "relais local seulement");
         let root = std::path::PathBuf::from(std::env::var_os("AERIA_DATA").expect("AERIA_DATA"));
-        struct Dock {
-            ui: Ui,
-            feed: Feed,
-            news: std::sync::mpsc::Receiver<News>,
-            relay: Option<Relay>,
-            now: f64,
-            passes: pass::Runner,
-            inbox: PathBuf,
-            got: Vec<PathBuf>,
-        }
-        impl Dock {
-            /// Comme la boucle du dock : exécute les demandes, lit les nouvelles, jusqu'à ce que `ok` soit vrai.
-            #[track_caller]
-            fn until(&mut self, what: &str, ok: impl Fn(&Ui) -> bool) {
-                for _ in 0..200 {
-                    for c in std::mem::take(&mut self.ui.cmds) {
-                        let a = Account::load(self.ui.m.keys_dir());
-                        match c {
-                            Cmd::Social { method, path, body, want } => relay::social(&self.feed, a.unwrap(), method, path, body, want),
-                            Cmd::Pass(d) => self.passes.run(&self.feed, a, Some(self.inbox.clone()), d),
-                            _ => {}
-                        }
-                    }
-                    while let Ok(n) = self.news.try_recv() {
-                        match n {
-                            News::Sync(Event::Joined(r, _)) => {
-                                let a = r.unwrap();
-                                assert!(a.save(self.ui.m.keys_dir()));
-                                self.ui.m.sync_start(false);
-                                self.ui.m.sync_sent(&[]); // enregistre l'activation
-                                self.ui.friends_start(Keys::of(&a.circle()));
-                                self.relay = Some(Relay::start(a, 0, self.feed.clone()));
-                            }
-                            News::Sync(Event::Circle(v)) => self.ui.friends_news(&v, self.now),
-                            News::Sync(Event::Pass(id, n)) => {
-                                if !matches!(n, pass::News::Pct(_)) {
-                                    self.passes.stop(&id);
-                                }
-                                self.got.extend(self.ui.friends_pass(&id, n, self.now));
-                            }
-                            News::Sync(Event::Social(w, r)) => self.ui.friends_done(w, r, self.now),
-                            _ => {}
-                        }
-                    }
-                    if ok(&self.ui) {
-                        return;
-                    }
-                    self.now += 50.0;
-                    std::thread::sleep(std::time::Duration::from_millis(50));
-                }
-                panic!("rien au bout de 10 s : {what} ({:?})", self.ui.friends.note);
-            }
-        }
         let run: String = crate::sync::random::<3>().iter().map(|b| format!("{b:02x}")).collect();
         let dock = |name: &str| {
             let (feed, news) = Feed::new(std::sync::Arc::new(|| {}));

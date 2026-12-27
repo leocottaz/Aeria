@@ -51,6 +51,7 @@ Les requêtes d'un appareil portent `Authorization: Bearer <jeton>` ; corps et r
 | `GET /v1/files/<id>/<n>` | appareil | les octets du morceau |
 | `DELETE /v1/files/<id>` | appareil | efface le fichier |
 | `PUT /v1/profile` `{"pseudo","key"}` | appareil | `{"ok"}` : pseudo unique (3 à 20 : `a-z 0-9 _`, un changement par jour) et clé publique |
+| `PUT /v1/profile` avec aussi `{"was","seal","proofs"}` | appareil | remplace la clé publique `was` ; `seal` = départ des clés, chiffré ; `proofs` = `{uid: preuve}` pour chaque ami et demande reçue (409 s'il en manque). Sans `was`, la clé déjà publiée reste |
 | `POST /v1/friends` `{"pseudo"}` | appareil | `{"uid","pseudo","key"}` : demande d'ami, par le pseudo exact |
 | `POST /v1/friends/<uid>/accept` (ou `refuse`, `block`, `unblock`) | appareil | `{"ok"}` |
 | `DELETE /v1/friends/<uid>` | appareil | retire un ami, ou annule une demande envoyée |
@@ -98,8 +99,12 @@ Un appareil qui ajoute `&mail=<version>` à `GET /v1/changes` reçoit aussi, dè
   retire de sa liste, comme un simple retrait.
 - **Limites** : 50 amis, 20 demandes par heure, 60 messages par ami en 10 minutes, 20 en attente par ami, 2 Mio par
   boîte, 7 jours de garde.
-- **Clés** : X25519. Clé privée = PBKDF2(clé de l'espace, `"aeria-amis-secret"`, 1 tour), la même sur tous les
-  appareils du compte. Clé commune = PBKDF2(secret partagé, `"aeria-amis-commun"` ‖ les deux clés publiques, la plus
+- **Clés** : X25519. Clé privée = PBKDF2(départ, `"aeria-amis-secret"`, 1 tour). Le départ est tiré au hasard et gardé
+  par le relais, chiffré avec la clé de l'espace (`seal`, donnée associée `<espace>:amis`) : tous les PC du compte ont le même.
+  Avant la 2.6.2, c'était la clé de l'espace elle-même : avec la clé publique et l'e-mail, on pouvait essayer des mots de
+  passe hors ligne. Au premier lancement, un dock à jour la remplace (`Account::renew`) ; chaque ami reçoit une preuve
+  chiffrée par l'ancienne clé (`proof`) et accepte la nouvelle sans rien faire. Un ami pas encore à jour voit « Sa clé a
+  changé » jusqu'à sa mise à jour. Clé commune = PBKDF2(secret partagé, `"aeria-amis-commun"` ‖ les deux clés publiques, la plus
   petite d'abord, 1 tour). Message = même format qu'un bloc, donnée associée `<clé de l'expéditeur>><clé du destinataire>`.
 - **Données** : `social.json` et `mail/<espace>.json`. Si `social.json` est abîmé, le relais refuse de démarrer
   plutôt que d'écraser les amis de tout le monde.
@@ -124,9 +129,8 @@ Le serveur ne peut donc pas tirer la clé de ce qu'il reçoit. Revers : un mot d
 pas (les données restent sur les appareils, mais celles du serveur ne sont plus lisibles).
 
 **Changement** (`change_key`, `src/relay.rs`) : le dock relit tout, rechiffre avec la nouvelle clé et envoie le tout d'un
-coup (7 Mio au plus). Les clés d'amis restent celles du premier mot de passe : `friends` est leur départ, chiffré avec la
-nouvelle clé (donnée associée `<espace>:amis`). Un dock d'avant la 2.6.2 ignore ce champ : reconnecté après un
-changement, il publierait une autre clé. Mettre à jour tous les PC avant.
+coup (7 Mio au plus). Les clés d'amis ne changent pas : `friends` est leur départ, chiffré avec la nouvelle clé. Un dock
+d'avant la 2.6.2 ne le lit pas : ses amis ne marchent plus jusqu'à sa mise à jour, sans gêner les autres PC.
 
 ## Contenu d'un bloc (côté appareils)
 
