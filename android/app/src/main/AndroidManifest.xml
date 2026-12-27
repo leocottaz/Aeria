@@ -92,6 +92,12 @@
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
 
+        <!-- Retrait du compte sur le serveur, après « Se déconnecter ». -->
+        <service
+            android:name=".LeaveJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
         <!-- Réception instantanée. « specialUse » : « dataSync » est limité à 6 h par jour et interdit au démarrage. -->
         <service
             android:name=".LinkService"

@@ -63,6 +63,9 @@ object AeriaSync {
             for (k in LISTS + listOf("settings", "sync")) File(c.filesDir, "$k.json").delete()
         }
         if (account(c)?.space != space) File(c.filesDir, "sync.json").delete()
+        // Nouvel accès par-dessus un autre (QR code) : l'ancien ne reste pas dans la liste des appareils.
+        account(c)?.takeIf { it.token != token }?.let { LeaveJob.start(c, it) }
+        LeaveJob.cancel(c, Account(host, space, token, key, email))
         prefs(c).edit().clear().putString("host", host).putString("space", space).putString("token", token)
             .putString("key", Base64.encodeToString(key, Base64.NO_WRAP)).putString("email", email).commit()
             .also { Log.i(TAG, "keep: accès enregistré ($it), espace ${space.take(4)}…") }
@@ -116,7 +119,29 @@ object AeriaSync {
         }
     }
 
-    fun forget(c: Context) {
+    /** « Se déconnecter » : l'accès est effacé d'ici tout de suite, et du serveur dès qu'il y a du réseau. */
+    fun quit(c: Context) {
+        val a = account(c) ?: return
+        LeaveJob.start(c, a)
+        forget(c)
+    }
+
+    /** Retire du compte l'appareil qui a ce jeton. Faux : à réessayer. */
+    fun leave(host: String, token: String): Boolean = try {
+        val list = request(host, token, "GET", "/v1/devices", null, 0).getJSONArray("devices")
+        val me = (0 until list.length()).map { list.getJSONObject(it) }.first { it.optBoolean("self") }
+        request(host, token, "DELETE", "/v1/devices/${me.getString("id")}", null, 0)
+        true
+    } catch (_: Refused) {
+        // Jeton inconnu : déjà retiré.
+        true
+    } catch (e: Exception) {
+        Log.w(TAG, "appareil non retiré du compte : ${e.message}")
+        false
+    }
+
+    /** Efface l'accès d'ici seulement (le serveur l'a déjà refusé). */
+    private fun forget(c: Context) {
         Log.w(TAG, "forget", Throwable("trace"))
         prefs(c).edit().clear().apply()
         File(c.filesDir, "sync.json").delete()

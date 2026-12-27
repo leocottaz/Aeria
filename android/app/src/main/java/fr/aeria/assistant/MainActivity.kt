@@ -976,9 +976,9 @@ class MainActivity : Activity() {
             c.addView(Ui.row(this, Ui.button(this, "Synchroniser maintenant") { AeriaSync.syncSoon(this) },
                 Ui.button(this, "Se déconnecter") {
                     AlertDialog.Builder(this).setTitle("Se déconnecter ?")
-                        .setMessage("Les données restent sur ce téléphone, mais ne suivront plus tes autres appareils.")
+                        .setMessage("Les données restent sur ce téléphone, mais ne suivront plus tes autres appareils. Il disparaît aussi de la liste des appareils du compte.")
                         .setPositiveButton("Se déconnecter") { _, _ ->
-                            AeriaSync.stopLive(); AeriaSync.forget(this); SyncJob.plan(this); show()
+                            AeriaSync.stopLive(); AeriaSync.quit(this); SyncJob.plan(this); show()
                         }
                         .setNegativeButton("Annuler", null).show()
                 }))

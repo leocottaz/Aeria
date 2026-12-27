@@ -11,6 +11,11 @@ la place du texte, qui reste derrière « Lire le détail ». Elle ne se lance j
 Les versions 1.4.0 et précédentes (version C++) : voir les
 [releases GitHub](https://github.com/leocottaz/Aeria/releases).
 
+## 2.6.0
+
+**Ajustements :**
+- Android : « Se déconnecter » retire aussi le téléphone de la liste des appareils du compte, dès qu'il a du réseau.
+
 ## 2.5.0
 
 **Nouveautés :**
