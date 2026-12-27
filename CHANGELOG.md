@@ -11,7 +11,7 @@ la place du texte, qui reste derrière « Lire le détail ». Elle ne se lance j
 Les versions 1.4.0 et précédentes (version C++) : voir les
 [releases GitHub](https://github.com/leocottaz/Aeria/releases).
 
-## 2.6.2
+## 2.6.3
 
 - Aeria à été entièrement refactorisé pour simplifier le travail du développeur
 
