@@ -9,7 +9,7 @@
 //! Rien n'est gardé au redémarrage : celui qui reçoit rouvre le passage là où il en était, l'envoi reprend de là.
 
 use crate::{error, reply, Reply};
-use serde_json::{json, Value};
+use serde_json::json;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -20,6 +20,9 @@ const AHEAD: usize = 8;
 const MAX_PART: usize = (2 << 20) + 64;
 /// Morceaux en mémoire, tous passages confondus.
 const MAX_ALL: usize = 128 << 20;
+/// Part d'un compte qui reçoit : large tant qu'il y a de la place, puis deux morceaux pour que tous avancent.
+const SHARE: usize = 48 << 20;
+const SMALL_SHARE: usize = 2 * MAX_PART;
 /// Passages ouverts par un même compte, et numéro de morceau, au plus.
 const MAX_OPEN: usize = 5;
 const MAX_PARTS: usize = 1000;
@@ -41,13 +44,17 @@ struct Lane {
 }
 
 impl Lane {
+    fn size(&self) -> usize {
+        self.parts.values().map(Vec::len).sum()
+    }
     /// Premier morceau qui manque.
     fn end(&self) -> usize {
         (self.base..).find(|n| !self.parts.contains_key(n)).unwrap_or(self.base)
     }
-    /// Morceaux à déposer, le plus pressé d'abord ; `all` : octets en mémoire, tous passages confondus.
-    fn free(&self, all: usize) -> Vec<usize> {
-        let room = MAX_ALL.saturating_sub(all) / MAX_PART;
+    /// Morceaux à déposer, le plus pressé d'abord ; octets en mémoire : `all` en tout, `mine` pour ce destinataire.
+    fn free(&self, all: usize, mine: usize) -> Vec<usize> {
+        let share = if all > MAX_ALL / 2 { SMALL_SHARE } else { SHARE };
+        let room = MAX_ALL.saturating_sub(all).min(share.saturating_sub(mine)) / MAX_PART;
         (self.base..self.base + AHEAD).filter(|n| !self.parts.contains_key(n)).take(room).collect()
     }
     /// Le destinataire a tout ce qui précède `n`.
@@ -113,7 +120,9 @@ impl Pass {
         let end = Instant::now() + Duration::from_secs(a.wait.min(MAX_WAIT));
         // Tout est revérifié après chaque attente : le passage a pu se fermer.
         loop {
-            let all: usize = lanes.values().flat_map(|l| l.parts.values()).map(Vec::len).sum();
+            let all: usize = lanes.values().map(Lane::size).sum();
+            let to = lanes.get(&a.id).map(|l| l.to.clone());
+            let his: usize = lanes.values().filter(|l| Some(&l.to) == to.as_ref()).map(Lane::size).sum();
             let mine = |l: &&mut Lane| l.from == a.me || l.to == a.me;
             let Some(l) = lanes.get_mut(&a.id).filter(mine) else { return closed() };
             let sender = l.dev.as_ref().map_or(l.from == a.me, |d| *d != a.dev);
@@ -122,7 +131,7 @@ impl Pass {
                 self.moved.notify_all();
                 return if a.method == "DELETE" { reply(200, json!({"ok": true})) } else { closed() };
             }
-            let free = l.free(all);
+            let free = l.free(all, his);
             match (a.method.as_str(), a.part) {
                 // Expéditeur : quel morceau déposer ? (aucun tant qu'il n'y a pas de place)
                 ("GET", None) if sender => {
@@ -138,10 +147,10 @@ impl Pass {
                     if !free.contains(&n) {
                         return todo(free);
                     }
-                    let all = all + body.len();
+                    let (all, his) = (all + body.len(), his + body.len());
                     l.parts.insert(n, body);
                     self.moved.notify_all();
-                    return todo(l.free(all));
+                    return todo(l.free(all, his));
                 }
                 // Destinataire : sans `have`, demander un morceau, c'est avoir bien reçu ceux d'avant.
                 ("GET", Some(n)) if !sender => {
@@ -158,7 +167,7 @@ impl Pass {
                         self.moved.notify_all();
                     }
                     if let Some(p) = l.parts.get(&n) {
-                        return Reply { status: 200, body: Value::Null, raw: Some(p.clone()) };
+                        return crate::bytes(p.clone());
                     }
                     if Instant::now() >= end {
                         return error(404, "pas encore");
@@ -211,6 +220,7 @@ impl Pass {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::Value;
     use std::sync::Arc;
 
     fn ask(me: &str, method: &str, part: Option<usize>) -> Ask {
@@ -283,6 +293,24 @@ mod tests {
         // Il prétend avoir ce qui n'est jamais passé, ou demande trop loin : fermé.
         assert_eq!(get(9, 9).body["error"], "passage fermé");
         assert!(p.lock().is_empty());
+    }
+
+    #[test]
+    fn une_part_pour_chacun() {
+        let p = Pass::default();
+        let of = |who: &str, dev: &str, method: &str, id: String, part| Ask { me: who.into(), dev: dev.into(), own: true, friends: vec![], other: None, id, ..ask(who, method, part) };
+        // Deux comptes prennent tout ce qu'ils peuvent sans jamais rien lire.
+        for (who, i) in ["max", "tom", "zed"].iter().flat_map(|w| (0..MAX_OPEN).map(move |i| (*w, i))) {
+            let id = format!("{who}{i}");
+            p.serve(of(who, "a", "POST", id.clone(), None), vec![]);
+            for n in 0..AHEAD {
+                p.serve(of(who, "b", "POST", id.clone(), Some(n)), vec![0; MAX_PART]);
+            }
+        }
+        let kept = p.lock().values().map(Lane::size).sum::<usize>();
+        assert!(kept < MAX_ALL * 3 / 4, "{kept}");
+        p.serve(of("lea", "a", "POST", "l".into(), None), vec![]);
+        assert_eq!(p.serve(of("lea", "b", "POST", "l".into(), Some(0)), vec![0; MAX_PART]).body["free"], json!([1]));
     }
 
     #[test]

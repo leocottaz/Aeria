@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 ; voir backup.xml. -->
+<full-backup-content>
+    <exclude domain="sharedpref" path="sync.xml" />
+    <exclude domain="sharedpref" path="leaving.xml" />
+    <exclude domain="file" path="sync.json" />
+    <exclude domain="external" path="models" />
+</full-backup-content>

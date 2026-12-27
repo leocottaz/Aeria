@@ -1839,7 +1839,7 @@ mod tests {
                                 assert!(a.save(self.ui.m.keys_dir()));
                                 self.ui.m.sync_start(false);
                                 self.ui.m.sync_sent(&[]); // enregistre l'activation
-                                self.ui.friends_start(Keys::of(&a.key));
+                                self.ui.friends_start(Keys::of(&a.circle()));
                                 self.relay = Some(Relay::start(a, 0, self.feed.clone()));
                             }
                             News::Sync(Event::Circle(v)) => self.ui.friends_news(&v, self.now),

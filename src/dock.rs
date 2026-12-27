@@ -546,7 +546,9 @@ impl Dock {
                 Cmd::ClaudeLogin => engine::login(),
                 Cmd::Search { id, words, ext, from, to } => pc::search(&self.feed, id, &words, &ext, &from, &to),
                 Cmd::Shot { id, file } => screen::capture(&self.feed, id, file, self.host.owner()),
-                Cmd::Url(url) => appnotifs::open(&url),
+                // L'adresse vient souvent d'une réponse d'IA : une page web, jamais un programme ou un fichier.
+                Cmd::Url(url) if ["https://", "http://"].iter().any(|p| url.starts_with(p)) => appnotifs::open(&url),
+                Cmd::Url(_) => {}
                 Cmd::Copy(t) => platform::set_clipboard(&t.encode_utf16().collect::<Vec<_>>()),
                 Cmd::File(path) => pc::open_file(&path),
                 Cmd::Steps(steps) => {
@@ -561,6 +563,14 @@ impl Dock {
                 Cmd::SyncPair => match crate::relay::Account::load(self.ui.m.keys_dir()) {
                     Some(a) => crate::relay::invite(&self.feed, a, "téléphone"),
                     None => self.sync_news(crate::relay::Event::Invite(Err("accès à la synchro introuvable".into()))),
+                },
+                Cmd::SyncPassword { old, new } => match crate::relay::Account::load(self.ui.m.keys_dir()) {
+                    Some(a) => {
+                        // Rien ne doit partir avec l'ancienne clé pendant ce temps ; la synchro reprend après.
+                        self.relay = None;
+                        crate::relay::rekey(&self.feed, a, old, new);
+                    }
+                    None => self.sync_news(crate::relay::Event::Rekeyed(Err("accès à la synchro introuvable".into()))),
                 },
                 Cmd::SyncDevices(remove) => match crate::relay::Account::load(self.ui.m.keys_dir()) {
                     Some(a) => crate::relay::devices(&self.feed, a, remove),
@@ -602,7 +612,7 @@ impl Dock {
         }
         let Some(a) = crate::relay::Account::load(self.ui.m.keys_dir()) else { return };
         self.ui.sync.email = a.email.clone();
-        self.ui.friends_start(crate::friends::Keys::of(&a.key));
+        self.ui.friends_start(crate::friends::Keys::of(&a.circle()));
         let r = crate::relay::Relay::start(a, self.ui.m.sync_seen(), self.feed.clone());
         r.send(self.ui.m.sync_outbox());
         self.relay = Some(r);
@@ -626,7 +636,7 @@ impl Dock {
         let s = &mut self.ui.sync;
         match e {
             // Réponses arrivées après « Désactiver » : elles ne concernent plus personne.
-            Event::Refused | Event::Devices(_) | Event::Removed(_) | Event::Circle(_) | Event::Social(..) | Event::Pass(..) if !self.ui.m.sync_on() => {}
+            Event::Refused | Event::Devices(_) | Event::Removed(_) | Event::Rekeyed(_) | Event::Stuck(_) | Event::Circle(_) | Event::Social(..) | Event::Pass(..) if !self.ui.m.sync_on() => {}
             Event::Sent(c) => self.ui.m.sync_sent(&c),
             Event::Got(c, last) => {
                 if self.ui.m.absorb(&c, last) {
@@ -642,6 +652,16 @@ impl Dock {
                     s.devices_at = 0.0;
                     self.get_files();
                 }
+            }
+            Event::Stuck(why) => s.stuck = why,
+            Event::Rekeyed(r) => {
+                s.busy = false;
+                match r {
+                    Ok(a) if a.save(self.ui.m.keys_dir()) => s.password_done(),
+                    Ok(_) => s.error = Some("Mot de passe changé, mais pas enregistré ici : désactive puis reconnecte-toi".into()),
+                    Err(e) => s.error = Some(e),
+                }
+                self.relay_start();
             }
             Event::Refused => {
                 s.refused = true;

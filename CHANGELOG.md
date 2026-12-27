@@ -11,6 +11,22 @@ la place du texte, qui reste derrière « Lire le détail ». Elle ne se lance j
 Les versions 1.4.0 et précédentes (version C++) : voir les
 [releases GitHub](https://github.com/leocottaz/Aeria/releases).
 
+## 2.6.2
+
+**Nouveautés :**
+- Changer le mot de passe du compte (Réglages › Compte) : tes données sont rechiffrées et tes autres appareils déconnectés, utile après une perte ou un vol
+- Un mode qui ouvre un programme ou un fichier prévient quand le téléphone peut le démarrer
+
+**Sécurité :**
+- Android : Aeria demande confirmation avant de jumeler le téléphone à un compte, et n'accepte que son propre serveur
+- Android : l'accès au compte ne part plus dans la sauvegarde Google
+- Fichiers reçus : ils gardent la marque « venu d'Internet » de Windows, et les noms trompeurs sont corrigés
+- Le dock ne lance pas les programmes trouvés par la recherche, même sous une extension peu connue
+
+**Ajustements :**
+- Synchro : bien moins de données et de connexions, et un historique qui ne grossit plus sans fin
+- Synchro : si le serveur refuse un changement, Réglages › Compte dit pourquoi
+
 ## 2.6.1
 
 **Ajustements :**

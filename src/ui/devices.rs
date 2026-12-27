@@ -12,6 +12,8 @@ const QR: f32 = 196.0;
 const DEVICE: f32 = 46.0;
 /// La liste est redemandée quand la page est dessinée et qu'elle a plus de 30 s.
 const DEVICES_OLD: f64 = 30_000.0;
+const PASSWORD: &str = "Tes données seront rechiffrées et tes autres appareils déconnectés : tu t'y reconnecteras avec le \
+nouveau mot de passe. Un appareil perdu ne pourra plus rien lire de nouveau.";
 /// Temps pour confirmer un retrait.
 const CONFIRM: f64 = 3_000.0;
 
@@ -25,6 +27,12 @@ pub struct SyncView {
     /// une demande est en cours
     pub busy: bool,
     pub error: Option<String>,
+    /// le serveur refuse les changements d'ici, et pourquoi
+    pub stuck: Option<String>,
+    /// formulaire du mot de passe ouvert
+    password: bool,
+    /// il vient d'être changé
+    changed: bool,
     /// QR code du lien de jumelage : côté, modules (ligne par ligne)
     pub qr: Option<(usize, Vec<bool>)>,
     /// adresse du compte connecté
@@ -51,6 +59,10 @@ impl SyncView {
             }
             None => self.error = Some("QR code impossible à créer".into()),
         }
+    }
+
+    pub fn password_done(&mut self) {
+        (self.password, self.changed, self.error, self.devices, self.devices_at) = (false, true, None, None, 0.0);
     }
 
     pub fn got_devices(&mut self, r: Result<Vec<Device>, String>) {
@@ -104,6 +116,9 @@ pub enum SyncDo {
     Signup,
     Pair,
     HideQr,
+    /// montrer ou cacher le formulaire du mot de passe, puis le valider
+    Password,
+    SetPassword,
     /// retirer un appareil du compte (son identifiant)
     Remove(String),
     Stop,
@@ -149,6 +164,9 @@ impl Ui {
             };
             let who = if s.email.is_empty() { String::new() } else { format!(" ({})", s.email) };
             match s.online {
+                Some(true) if s.stuck.is_some() && pending > 0 => {
+                    format!("Synchro en panne : {}.{wait}", s.stuck.as_deref().unwrap_or("").trim_end_matches('.'))
+                }
                 Some(true) => format!("Synchronisé avec {}{who}.{wait}", crate::relay::HOST),
                 Some(false) => format!("Serveur injoignable : les changements partiront dès son retour.{wait}"),
                 None => "Connexion au serveur…".into(),
@@ -159,7 +177,15 @@ impl Ui {
         let lh = l.as_ref().map_or(0.0, |l| l.h);
         let err = s.error.clone();
         let qr = if on { s.qr.clone() } else { None };
-        let form = if on { 34.0 + 12.0 + 40.0 + 40.0 } else { 34.0 * 3.0 + 8.0 + 12.0 };
+        // Sans adresse (jumelé par QR code), rien ne permet de vérifier le mot de passe.
+        let can = on && !s.refused && !s.email.is_empty();
+        let (open, changed) = (s.password, s.changed);
+        self.fields[SYNC_PW].set_hint(if can && open { "Mot de passe actuel" } else { "Mot de passe" });
+        let say = if open { PASSWORD } else { "Mot de passe changé. Reconnecte tes autres appareils avec le nouveau." };
+        let hint = if can && (open || changed) { cv.layout(say, &HINT, w, true) } else { None };
+        let hint_h = hint.as_ref().map_or(0.0, |l| l.h + 10.0);
+        let pass = if !can { 0.0 } else { 12.0 + 34.0 + hint_h + if open { 84.0 } else { 0.0 } };
+        let form = if on { 34.0 + 12.0 + 40.0 + 40.0 + pass } else { 34.0 * 3.0 + 8.0 + 12.0 };
         let h = 42.4 + lh + 12.0 + form + if err.is_some() { 22.0 } else { 0.0 } + if qr.is_some() { QR + 14.0 } else { 0.0 };
         let c = self.section(cv, Rect::new(r.x, r.y, r.w, h + FOOT + 6.0), "Synchro");
         let mut y = r.y + 42.4;
@@ -195,6 +221,30 @@ impl Ui {
             y += 6.0;
         }
         y += 34.0;
+        if can {
+            y += 12.0;
+            if let Some(l) = &hint {
+                cv.draw(l, c.x, y, self.t.fg3);
+                y += hint_h;
+            }
+            if open {
+                for (i, f) in [SYNC_PW, SYNC_NEW].into_iter().enumerate() {
+                    let b = Rect::new(c.x, y + i as f32 * 42.0, c.w.min(360.0), 34.0);
+                    self.field_box(cv, &b, f, self.focus == Some(f));
+                    self.input(cv, f, &Rect::new(b.x + 11.0, b.y + 8.0, b.w - 22.0, b.h - 16.0), &text(12.5, 400));
+                }
+                y += 84.0;
+                let label = if busy { "Un instant…" } else { "Changer" };
+                let pw = cv.width("Un instant…", &text(13.0, 600)) + 32.0;
+                self.primary_text(cv, Act::Sync(SyncDo::SetPassword), label, &Rect::new(c.x, y, pw, 34.0));
+                let gw = cv.width("Annuler", &text(13.0, 400)) + 32.0;
+                self.ghost(cv, Act::Sync(SyncDo::Password), "Annuler", &Rect::new(c.x + pw + 8.0, y, gw, 34.0));
+            } else {
+                let gw = cv.width("Changer le mot de passe", &text(13.0, 400)) + 32.0;
+                self.ghost(cv, Act::Sync(SyncDo::Password), "Changer le mot de passe", &Rect::new(c.x, y, gw, 34.0));
+            }
+            y += 34.0;
+        }
         if let Some(e) = err {
             cv.text(&e, &HINT, c.x, y + 7.0, c.w, Color::hex(0xff7b8a));
             y += 22.0;
@@ -336,6 +386,35 @@ impl Ui {
                 self.cmds.push(Cmd::SyncPair);
             }
             SyncDo::HideQr => self.sync.qr = None,
+            SyncDo::Password => {
+                let open = !self.sync.password;
+                (self.sync.password, self.sync.changed, self.sync.error, self.sync.qr) = (open, false, None, None);
+                self.fields[SYNC_PW].clear();
+                self.fields[SYNC_NEW].clear();
+                self.set_focus(open.then_some(SYNC_PW));
+            }
+            SyncDo::SetPassword => {
+                let (old, new) = (self.fields[SYNC_PW].text(), self.fields[SYNC_NEW].text());
+                let problem = if old.is_empty() {
+                    Some(("Indique ton mot de passe actuel", SYNC_PW))
+                } else if new.chars().count() < 8 {
+                    Some(("Choisis un mot de passe d'au moins 8 caractères", SYNC_NEW))
+                } else if new == old {
+                    Some(("Choisis un mot de passe différent de l'actuel", SYNC_NEW))
+                } else {
+                    None
+                };
+                if let Some((msg, f)) = problem {
+                    self.sync.error = Some(msg.into());
+                    self.set_focus(Some(f));
+                    return;
+                }
+                self.fields[SYNC_PW].clear();
+                self.fields[SYNC_NEW].clear();
+                self.set_focus(None);
+                (self.sync.busy, self.sync.error) = (true, None);
+                self.cmds.push(Cmd::SyncPassword { old, new });
+            }
             SyncDo::Remove(id) => {
                 let s = &mut self.sync;
                 if s.removing.is_some() {
@@ -359,6 +438,12 @@ impl Ui {
 /// Captures : compte connecté, avec des appareils inventés.
 #[cfg(any(test, feature = "shot"))]
 impl Ui {
+    /// Formulaire du mot de passe, validé vide.
+    pub fn password_demo(&mut self) {
+        self.devices_demo(false);
+        self.sync_do(SyncDo::Password);
+        self.sync_do(SyncDo::SetPassword);
+    }
     /// `sure` : un retrait attend d'être confirmé.
     pub fn devices_demo(&mut self, sure: bool) {
         self.m.sync_start(false);
@@ -376,6 +461,27 @@ mod tests {
     use super::*;
     use crate::gfx::{Px, Surface};
     use crate::store::Store;
+
+    #[test]
+    fn mot_de_passe_change() {
+        let dir = std::env::temp_dir().join(format!("aeria-page-mdp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut ui = Ui::new(Model::load(Store::at(dir.clone())));
+        ui.devices_demo(false);
+        ui.sync_do(SyncDo::Password);
+        ui.fields[SYNC_PW].set_text("ancien mot");
+        for bad in ["", "court", "ancien mot"] {
+            ui.fields[SYNC_NEW].set_text(bad);
+            ui.sync_do(SyncDo::SetPassword);
+            assert!(ui.sync.error.is_some() && !ui.sync.busy, "{bad}");
+        }
+        ui.fields[SYNC_NEW].set_text("nouveau mot");
+        ui.cmds.clear();
+        ui.submit(SYNC_NEW);
+        assert!(matches!(&ui.cmds[..], [Cmd::SyncPassword { old, new }] if old == "ancien mot" && new == "nouveau mot"));
+        assert!(ui.sync.busy && ui.fields[SYNC_PW].text().is_empty() && ui.fields[SYNC_NEW].text().is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn retrait_en_deux_pressions() {

@@ -8,7 +8,7 @@
 use super::settings::FOOT;
 use super::*;
 use crate::model::ACCENTS;
-use crate::modes::{app_file, app_id, app_name, default_value, step_line, step_text, summary, MUSIC, MUTE, STEPS};
+use crate::modes::{app_file, app_id, app_name, default_value, runs_things, step_line, step_text, summary, MUSIC, MUTE, STEPS};
 use serde_json::{json, Map, Value};
 
 /// Ce qu'on fait à un mode.
@@ -56,6 +56,9 @@ const BEHAVIORS: [(&str, &str, &str, &str); 5] = [
     ("voice", "on", "mic", "Réveil par « Aeria » actif"),
 ];
 const HINT: Style = text(11.0, 400);
+const ORANGE: Color = Color::hex(0xffb547);
+const PHONE_RUNS: &str = "Ce mode ouvre un programme ou un fichier sur ce PC, et ton téléphone peut le démarrer. \
+Si tu perds ton téléphone, retire-le dans Réglages › Compte.";
 const SMALL: Style = text(12.0, 400);
 const BODY: Style = text(13.0, 400);
 const SEC: Style = text(12.5, 600);
@@ -188,6 +191,13 @@ impl Ui {
             y = self.step(cv, id, i, kind, value, x, y, w);
         }
         y = self.add_row(cv, Act::Md(id.into(), Md::StepAdd), "Ajouter une action", x, y, w);
+        if self.phone_may_run(m) {
+            if let Some(l) = cv.layout(PHONE_RUNS, &HINT.line(15.4), w - 28.0, true) {
+                cv.icon("phone", &Rect::new(x + 2.0, y + 4.0, 15.0, 15.0), ORANGE, 2.0, false);
+                cv.draw(&l, x + 28.0, y + 4.0, self.t.fg2);
+                y += l.h + 8.0;
+            }
+        }
 
         y = self.sec(cv, x, y, w, "Pendant qu’il est actif");
         for (k, v, icon, label) in BEHAVIORS {
@@ -246,6 +256,11 @@ impl Ui {
         cv.icon("trash", &Rect::new(x + 2.0, y + ROW / 2.0 - 7.5, 15.0, 15.0), col, 2.0, false);
         cv.text("Supprimer ce mode", &BODY, x + 28.0, y + (ROW - BODY.line) / 2.0, w - 28.0, col);
         y + ROW
+    }
+
+    /// Avertir : ce mode lance quelque chose sur ce PC, et le téléphone peut le démarrer.
+    fn phone_may_run(&self, m: &Map<String, Value>) -> bool {
+        self.m.sync_on() && self.m.settings.phone_orders && runs_things(m)
     }
 
     /// Démarrer ou Arrêter, calé sur son bord droit et centré sur `cy`.
@@ -901,6 +916,22 @@ mod tests {
         fn type_in(&mut self, s: &str) {
             s.encode_utf16().for_each(|c| self.ui.char(c));
         }
+    }
+
+    #[test]
+    fn avertissement_des_actions_sensibles() {
+        let dir = std::env::temp_dir().join(format!("aeria-modes-avis-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut ui = Ui::new(Model::load(Store::at(dir.clone())));
+        let mode = |v: &str| json!({"steps": [{"type": "volume", "value": 20}, {"type": "open", "value": v}]}).as_object().unwrap().clone();
+        let exe = mode("C:\\Jeux\\jeu.exe");
+        assert!(!ui.phone_may_run(&exe), "sans compte, aucun téléphone ne le démarre");
+        ui.m.sync_start(false);
+        assert!(ui.phone_may_run(&exe) && ui.phone_may_run(&mode("firefox")) && ui.phone_may_run(&mode("steam://run/1")));
+        assert!(!ui.phone_may_run(&mode("HTTPS://exemple.fr")) && !ui.phone_may_run(&mode(" ")));
+        ui.m.set("phoneOrders", false);
+        assert!(!ui.phone_may_run(&exe));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

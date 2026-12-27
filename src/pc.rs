@@ -297,13 +297,23 @@ fn demo() -> Vec<Found> {
 // ------------------------------------------------------------------ ouverture
 
 #[cfg(windows)]
-const RUNNABLE: &str = " exe com bat cmd ps1 psm1 vbs vbe js jse wsf wsh msi msp scr lnk url hta cpl jar reg pif appref-ms ";
+const RUNNABLE: &str = " exe com bat cmd ps1 psm1 vbs vbe js jse wsf wsh msi msp scr lnk url hta cpl jar reg pif appref-ms \
+wsc ws sct scf inf ins isp gadget application appinstaller appx appxbundle msix msixbundle msu xll chm diagcab library-ms search-ms \
+settingcontent-ms theme themepack iso img vhd vhdx py pyw pyz sh rdp ";
+
+/// Programme ou script, d'après son nom. Windows ignore les points et espaces de la fin : « a.exe. » est « a.exe ».
+#[cfg(windows)]
+fn runnable(path: &str) -> bool {
+    let name = path.rsplit(['\\', '/']).next().unwrap_or("").trim_end_matches(['.', ' ']);
+    // « a.exe:x » désigne un flux caché de a.exe.
+    let name = name.split(':').next().unwrap_or("").trim_end_matches(['.', ' ']);
+    name.rsplit_once('.').is_some_and(|(_, e)| !e.is_empty() && RUNNABLE.contains(&format!(" {} ", e.to_lowercase())))
+}
 
 /// Ouvre un fichier trouvé. Un programme ou un script n'est jamais lancé : on le montre dans son dossier.
 #[cfg(windows)]
 pub fn open_file(path: &str) {
-    let ext = path.rsplit('\\').next().and_then(|n| n.rsplit_once('.')).map_or("", |e| e.1).to_lowercase();
-    if !RUNNABLE.contains(&format!(" {ext} ")) || ext.is_empty() {
+    if !runnable(path) {
         return open(path);
     }
     if !crate::store::trial() {
@@ -523,6 +533,17 @@ mod tests {
         let sql = q.sql("C:\\Users\\l'été", false, false, 5);
         assert!(sql.contains("SCOPE='file:C:/Users/l''été'") && sql.contains("<= '2026-03-01 23:59:59'"));
         assert!(Query::new(" !? ", "", "hier", "").empty());
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn programmes_jamais_lances() {
+        for p in ["C:\\a\\x.exe", "C:\\a\\x.EXE. ", "C:\\a\\x.pdf.js", "C:/a/x.iso", "C:\\a\\x.exe:y", "C:\\a\\x.settingcontent-ms"] {
+            assert!(runnable(p), "{p}");
+        }
+        for p in ["C:\\a.exe\\x.pdf", "C:\\a\\exe", "C:\\a\\x.docx", "C:\\a\\x"] {
+            assert!(!runnable(p), "{p}");
+        }
     }
 
     #[test]

@@ -20,8 +20,8 @@ use std::time::{Duration, Instant};
 const BASE: u64 = 1 << 48;
 /// Une question plus vieille reste sans réponse : le PC était éteint trop longtemps.
 const FRESH_MS: i64 = 60 * 60 * 1000;
-/// Écart entre deux envois de la réponse en cours d'écriture.
-const PUSH_EVERY: Duration = Duration::from_millis(600);
+/// Écart entre deux envois de la réponse en cours d'écriture : chacun la renvoie en entier.
+const PUSH_EVERY: Duration = Duration::from_millis(1500);
 
 pub fn owns(id: u64) -> bool {
     id >= BASE

@@ -18,6 +18,12 @@ use std::time::Duration;
 pub const HOST: &str = "aeria.leocottaz.fr";
 /// Taille d'un envoi au plus (avant chiffrement).
 const MAX_SEND: usize = 1 << 20;
+/// Élément le plus gros que le serveur accepte (8 Mio une fois chiffré et mis en base64).
+const MAX_ITEM: usize = 5 << 20;
+/// Attente d'une requête longue (s) : assez pour ne pas rouvrir une connexion chiffrée à tout bout de champ.
+const WAIT: u32 = 120;
+/// Journal du serveur à partir duquel on le résume.
+const LONG_LOG: u64 = 8 << 20;
 /// Fichier envoyé au téléphone : taille au plus, et taille d'un morceau (avant chiffrement ; 64 morceaux au plus
 /// côté serveur).
 pub const MAX_FILE: u64 = 100_000_000;
@@ -57,11 +63,14 @@ pub struct Account {
     pub dev: String,
     /// adresse du compte (vide si jumelé par QR code)
     pub email: String,
+    /// de quoi tirer les clés d'amis, si le mot de passe a déjà changé (sinon, la clé de l'espace)
+    pub friends: Option<[u8; 32]>,
 }
 
 impl Account {
     fn json(&self) -> Value {
-        json!({"host": self.host, "space": self.space, "token": self.token, "key": sync::b64(&self.key), "dev": self.dev, "email": self.email})
+        json!({"host": self.host, "space": self.space, "token": self.token, "key": sync::b64(&self.key), "dev": self.dev, "email": self.email,
+            "friends": self.friends.map(|k| sync::b64(&k))})
     }
     fn read(v: &Value) -> Option<Account> {
         let s = |k: &str| v.get(k).and_then(Value::as_str).filter(|s| !s.is_empty()).map(String::from);
@@ -72,7 +81,12 @@ impl Account {
             key: sync::unb64(&s("key")?)?.try_into().ok()?,
             dev: s("dev").unwrap_or_else(|| "pc".into()),
             email: s("email").unwrap_or_default(),
+            friends: s("friends").and_then(|k| sync::unb64(&k)?.try_into().ok()),
         })
+    }
+    /// Départ des clés d'amis : il survit à un changement de mot de passe, sinon chaque ami verrait un inconnu.
+    pub fn circle(&self) -> [u8; 32] {
+        self.friends.unwrap_or(self.key)
     }
     pub fn load(keys: &Path) -> Option<Account> {
         let mut text = crate::keys::get(keys, crate::keys::SYNC)?;
@@ -133,6 +147,10 @@ pub enum Event {
     Got(Vec<Change>, u64),
     /// serveur joignable ou non
     Online(bool),
+    /// serveur joignable, mais il refuse ces changements : pourquoi ; `None` quand c'est réglé
+    Stuck(Option<String>),
+    /// mot de passe changé
+    Rekeyed(Result<Account, String>),
     /// jeton refusé : appareil retiré de l'espace
     Refused,
     /// compte créé (`true`) ou rejoint
@@ -284,13 +302,110 @@ pub fn join(feed: &Feed, host: String, email: String, mut password: String, new:
         let path = if new { "/v1/accounts" } else { "/v1/login" };
         let r = match call(&host, "", "POST", path, &json!({"email": email, "auth": auth, "name": dev})) {
             Ok(v) => match (v["space"].as_str(), v["token"].as_str()) {
-                (Some(space), Some(token)) => Ok(Account { host, space: space.into(), token: token.into(), key, dev, email }),
+                (Some(space), Some(token)) => match v["friends"].as_str() {
+                    None => Ok(Account { host, space: space.into(), token: token.into(), key, dev, email, friends: None }),
+                    Some(f) => match sync::open(&key, &circle_aad(space), f).and_then(|k| k.try_into().ok()) {
+                        Some(k) => Ok(Account { host, space: space.into(), token: token.into(), key, dev, email, friends: Some(k) }),
+                        None => Err("réponse illisible".into()),
+                    },
+                },
                 _ => Err("réponse illisible".into()),
             },
             Err(Fail::Refused(e) | Fail::Net(e)) => Err(e),
         };
         feed.send(News::Sync(Event::Joined(r, new)));
     });
+}
+
+fn circle_aad(space: &str) -> String {
+    format!("{space}:amis")
+}
+
+type Ask<'a> = &'a dyn Fn(&str, &str, &Value) -> Result<Value, Fail>;
+
+/// Tout le journal du serveur, réduit au dernier état de chaque élément, et le numéro du dernier bloc.
+fn whole(a: &Account, ask: Ask) -> Result<(sync::Whole, u64), Fail> {
+    let (mut all, mut seen) = (sync::Whole::new(), 0);
+    loop {
+        let v = ask("GET", &format!("/v1/changes?since={seen}"), &Value::Null)?;
+        let items = v["items"].as_array().filter(|l| !l.is_empty());
+        let (Some(items), Some(last)) = (items, v["last"].as_u64()) else { return Ok((all, seen)) };
+        for it in items {
+            let read = sync::open(&a.key, &a.space, it["blob"].as_str().unwrap_or("")).is_some_and(|p| sync::merge(&mut all, &p));
+            if !read {
+                return Err(Fail::Net("un ancien envoi est illisible".into()));
+            }
+        }
+        if last <= seen {
+            return Err(Fail::Net("réponse illisible".into()));
+        }
+        seen = last;
+    }
+}
+
+/// Résume le journal du serveur : le dernier état de tout est renvoyé, puis ce qui précédait est effacé. Un autre
+/// appareil en retard retrouve tout dans le résumé ; ce qui arrive pendant ce temps reste. Renvoie la taille gardée.
+fn squash(a: &Account, log: u64, ask: Ask) -> Result<u64, Fail> {
+    let (all, upto) = whole(a, ask)?;
+    let parts = sync::repack(&a.dev, &all, MAX_SEND);
+    let size = parts.iter().map(|p| p.len() as u64 * 4 / 3).sum::<u64>();
+    // Presque rien à gagner : le journal est déjà fait de choses utiles.
+    if parts.is_empty() || size > log / 5 * 3 {
+        return Ok(log);
+    }
+    for p in &parts {
+        ask("POST", "/v1/changes", &json!({"blob": sync::seal(&a.key, &a.space, p)}))?;
+    }
+    ask("DELETE", &format!("/v1/changes?upto={upto}"), &Value::Null)?;
+    Ok(size)
+}
+
+/// Nouveau mot de passe, donc nouvelle clé : tout est repris du serveur, rechiffré et remis d'un coup. Les autres
+/// appareils sont déconnectés. La synchro doit être arrêtée ici pendant ce temps. Fil de fond.
+pub fn rekey(feed: &Feed, a: Account, mut old: String, mut new: String) {
+    let feed = feed.clone();
+    std::thread::spawn(move || {
+        let (was, now) = (derive(&a.email, &old), derive(&a.email, &new));
+        unsafe {
+            crate::keys::wipe(old.as_bytes_mut());
+            crate::keys::wipe(new.as_bytes_mut());
+        }
+        let r = change_key(&a, &was, &now, &|m, p, b| call(&a.host, &a.token, m, p, b));
+        feed.send(News::Sync(Event::Rekeyed(r)));
+    });
+}
+
+fn change_key(a: &Account, was: &(String, [u8; 32]), now: &(String, [u8; 32]), ask: Ask) -> Result<Account, String> {
+    if was.1 != a.key {
+        return Err("Mot de passe actuel incorrect".into());
+    }
+    let say = |e| match e {
+        Fail::Refused(_) => "Ce PC n'a plus accès au compte".to_string(),
+        Fail::Net(e) if e == "inconnu" => "Le serveur ne sait pas encore changer un mot de passe".into(),
+        Fail::Net(e) => format!("Mot de passe non changé : {e}"),
+    };
+    let mut tries = 0;
+    loop {
+        let (all, upto) = whole(a, ask).map_err(say)?;
+        let blobs: Vec<String> = sync::repack(&a.dev, &all, MAX_SEND).iter().map(|p| sync::seal(&now.1, &a.space, p)).collect();
+        if blobs.iter().map(String::len).sum::<usize>() > 7 << 20 {
+            return Err("Trop de données pour changer le mot de passe : supprime de grosses notes d'abord".into());
+        }
+        let friends = sync::seal(&now.1, &circle_aad(&a.space), &a.circle());
+        match ask("POST", "/v1/rekey", &json!({"auth": was.0, "new": now.0, "upto": upto, "blobs": blobs, "friends": friends})) {
+            Ok(v) => {
+                let token = v["token"].as_str().ok_or("Réponse illisible : reconnecte-toi avec le nouveau mot de passe")?;
+                return Ok(Account { token: token.into(), key: now.1, friends: Some(a.circle()), ..a.clone() });
+            }
+            // Un autre appareil vient d'écrire : on reprend avec ses changements.
+            Err(Fail::Net(e)) if e.starts_with("des changements") && tries < 4 => tries += 1,
+            // La demande est peut-être passée quand même : ne pas dire que rien n'a changé.
+            Err(Fail::Net(e)) if e.starts_with("serveur injoignable") || e == "réponse illisible" => {
+                return Err("Connexion coupée : si ce PC est déconnecté, reconnecte-toi avec le nouveau mot de passe".into());
+            }
+            Err(e) => return Err(say(e)),
+        }
+    }
 }
 
 /// Demande un jeton pour un nouvel appareil et renvoie son lien de jumelage. Fil de fond.
@@ -477,10 +592,15 @@ fn valid_file_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// Caractères invisibles qui changent le sens de lecture : « facture\u{202E}fdp.exe » se lirait « factureexe.pdf ».
+fn hidden(c: char) -> bool {
+    matches!(c, '\u{61C}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}')
+}
+
 /// Nom utilisable sous Windows comme sous Linux, sans chemin.
 pub fn safe_name(name: &str) -> String {
     let last = name.rsplit(['/', '\\']).next().unwrap_or("");
-    let n: String = last.chars().map(|c| if c.is_control() || "<>:\"|?*".contains(c) { '_' } else { c }).collect();
+    let n: String = last.chars().map(|c| if c.is_control() || hidden(c) || "<>:\"|?*".contains(c) { '_' } else { c }).collect();
     let n = n.trim().trim_end_matches(['.', ' ']);
     // 255 octets au plus sous Linux : on garde la fin, donc l'extension.
     let mut from = n.len().saturating_sub(180);
@@ -546,6 +666,7 @@ fn get_file(a: &Account, f: &Map<String, Value>, dir: &Path, get: &mut dyn FnMut
             let _ = std::fs::remove_file(&path);
             disk(e)
         })?;
+        crate::pass::mark(&path);
         Ok(path)
     })();
     if r.is_err() {
@@ -581,8 +702,15 @@ impl Relay {
                     q.push(c);
                 }
             };
-            let mut pause = 2;
+            let (mut pause, mut stuck) = (2, false);
             loop {
+                // Trop gros pour le serveur : il bloquerait tout ce qui le suit.
+                let before = queue.len();
+                queue.retain(|c| c.json().to_string().len() <= MAX_ITEM);
+                if queue.len() < before {
+                    stuck = true;
+                    feed2.send(News::Sync(Event::Stuck(Some("un élément trop gros reste sur ce PC".into()))));
+                }
                 if queue.is_empty() {
                     match rx.recv() {
                         Ok(c) => add(&mut queue, c),
@@ -606,11 +734,16 @@ impl Relay {
                     Ok(_) => {
                         queue.drain(..n);
                         pause = 2;
+                        if std::mem::take(&mut stuck) {
+                            feed2.send(News::Sync(Event::Stuck(None)));
+                        }
                         feed2.send(News::Sync(Event::Sent(batch)));
                     }
                     Err(Fail::Refused(_)) if !live.load(Ordering::SeqCst) => return,
                     Err(Fail::Refused(_)) => return feed2.send(News::Sync(Event::Refused)),
-                    Err(Fail::Net(_)) => {
+                    Err(Fail::Net(e)) => {
+                        stuck = true;
+                        feed2.send(News::Sync(Event::Stuck(Some(e))));
                         match rx.recv_timeout(Duration::from_secs(pause)) {
                             Ok(c) => add(&mut queue, c),
                             Err(RecvTimeoutError::Disconnected) => return,
@@ -622,15 +755,17 @@ impl Relay {
             }
         });
 
-        // Réception : requête longue ; le serveur répond dès qu'un changement arrive, sinon au bout de 25 s.
+        // Réception : requête longue ; le serveur répond dès qu'un changement arrive, sinon au bout de `WAIT`.
         let live = alive.clone();
         std::thread::spawn(move || {
             // Version connue des amis et messages. 1 n'est jamais la bonne : le relais répond tout de suite, même à un
             // compte qui n'a pas encore de pseudo.
             let mut mail = 1;
             let (mut seen, mut pause, mut online) = (seen, 2, None);
+            // Taille du journal après le dernier résumé ; un seul à la fois, à part : la réception continue.
+            let kept = Arc::new(std::sync::Mutex::new(0u64));
             while live.load(Ordering::SeqCst) {
-                let path = format!("/v1/changes?since={seen}&wait=25&mail={mail}");
+                let path = format!("/v1/changes?since={seen}&wait={WAIT}&mail={mail}");
                 match call(&a.host, &a.token, "GET", &path, &Value::Null) {
                     Ok(v) => {
                         pause = 2;
@@ -649,6 +784,20 @@ impl Relay {
                             match sync::open(&a.key, &a.space, it["blob"].as_str().unwrap_or("")) {
                                 Some(p) => got.extend(sync::unpack(&p)),
                                 None => eprintln!("Synchro : envoi n° {} illisible (autre clé ?)", it["seq"]),
+                            }
+                        }
+                        let log = v["log"].as_u64().unwrap_or(0);
+                        if let Ok(k) = kept.try_lock().map(|k| *k).as_ref() {
+                            if log > LONG_LOG.max(k.saturating_mul(2)) {
+                                let (a, kept) = (a.clone(), kept.clone());
+                                std::thread::spawn(move || {
+                                    let Ok(mut k) = kept.try_lock() else { return };
+                                    *k = squash(&a, log, &|m, p, b| call(&a.host, &a.token, m, p, b)).unwrap_or_else(|e| {
+                                        let (Fail::Net(e) | Fail::Refused(e)) = e;
+                                        eprintln!("Synchro : journal non résumé : {e}");
+                                        log
+                                    });
+                                });
                             }
                         }
                         let last = v["last"].as_u64().unwrap_or(seen);
@@ -691,7 +840,7 @@ mod tests {
 
     #[test]
     fn compte_relu_et_lien() {
-        let a = Account { host: "h.fr".into(), space: "s1".into(), token: "t1".into(), key: [7; 32], dev: "pc".into(), email: "a@b.fr".into() };
+        let a = Account { host: "h.fr".into(), space: "s1".into(), token: "t1".into(), key: [7; 32], dev: "pc".into(), email: "a@b.fr".into(), friends: Some([9; 32]) };
         assert_eq!(Account::read(&a.json()), Some(a.clone()));
         let link = a.link("t2");
         let b64 = link.strip_prefix("aeria://pair#").unwrap();
@@ -703,7 +852,7 @@ mod tests {
 
     #[test]
     fn fichier_envoye_par_morceaux() {
-        let a = Account { host: "h".into(), space: "s1".into(), token: "t".into(), key: [7; 32], dev: "pc".into(), email: String::new() };
+        let a = Account { host: "h".into(), space: "s1".into(), token: "t".into(), key: [7; 32], dev: "pc".into(), email: String::new(), friends: None };
         let dir = std::env::temp_dir().join(format!("aeria-envoi-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("Été.bin");
@@ -748,7 +897,7 @@ mod tests {
 
     #[test]
     fn fichier_recu_du_telephone() {
-        let a = Account { host: "h".into(), space: "s1".into(), token: "t".into(), key: [7; 32], dev: "pc".into(), email: String::new() };
+        let a = Account { host: "h".into(), space: "s1".into(), token: "t".into(), key: [7; 32], dev: "pc".into(), email: String::new(), friends: None };
         let dir = std::env::temp_dir().join(format!("aeria-recu-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let f = |name: &str, size: u64| json!({"id": "ab12", "name": name, "size": size, "parts": 2}).as_object().cloned().unwrap();
@@ -771,10 +920,55 @@ mod tests {
         bad.insert("id".into(), "../x".into());
         assert!(matches!(get_file(&a, &bad, &dir, &mut |_| panic!()), Err(Get::Lost(_))));
 
+        #[cfg(windows)]
+        assert!(std::fs::read_to_string(dir.join("Été.txt:Zone.Identifier")).unwrap().contains("ZoneId=3"));
+
+        assert_eq!(safe_name("facture\u{202E}fdp.exe"), "facture_fdp.exe");
         let names = ["C:\\a\\b?.txt", "..", "con.txt", "COM1", "Command.txt", "a. "].map(safe_name);
         assert_eq!(names, ["b_.txt", "fichier", "_con.txt", "_COM1", "Command.txt", "a"]);
         assert!(safe_name(&("é".repeat(300) + ".pdf")).ends_with(".pdf"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Avec un relais local : `AERIA_RELAY_TEST=127.0.0.1:8480 AERIA_DATA=<dossier> cargo test resume_et_mot_de_passe -- --ignored`.
+    #[test]
+    #[ignore]
+    fn resume_et_mot_de_passe() {
+        let host = std::env::var("AERIA_RELAY_TEST").expect("AERIA_RELAY_TEST");
+        assert!(host.starts_with("127.0.0.1:") && crate::store::trial(), "relais local seulement");
+        let ok = |r: Result<Value, Fail>| r.unwrap_or_else(|(Fail::Net(e) | Fail::Refused(e))| panic!("{e}"));
+        let email = format!("cle.{}@exemple.fr", sync::random::<4>().iter().map(|b| format!("{b:02x}")).collect::<String>());
+        let k = |n: u8| (format!("{n:02x}").repeat(32), [n; 32]);
+        let v = ok(call(&host, "", "POST", "/v1/accounts", &json!({"email": email, "auth": k(1).0, "name": "pc"})));
+        let s = |k: &str| v[k].as_str().unwrap().to_string();
+        let a = Account { host: host.clone(), space: s("space"), token: s("token"), key: [1; 32], dev: "pc".into(), email, friends: None };
+        let ask = |m: &str, p: &str, b: &Value| call(&host, &a.token, m, p, b);
+        let tel = ok(ask("POST", "/v1/devices", &json!({"name": "tel"})))["token"].as_str().unwrap().to_string();
+        let c = |id: &str, t: i64, text: &str| Change { kind: "notes".into(), id: id.into(), t, data: Some(json!({"id": id, "text": text})) };
+        for i in 0..60 {
+            let list = [c("n", i, &"x".repeat(20_000)), c(&format!("u{i}"), i, "court")];
+            ok(ask("POST", "/v1/changes", &json!({"blob": sync::seal(&a.key, &a.space, &sync::pack("pc", &list))})));
+        }
+        let full = |a: &Account, tok: &str| whole(a, &|m: &str, p: &str, b: &Value| call(&host, tok, m, p, b)).unwrap_or_else(|_| panic!("illisible"));
+        let (before, at) = full(&a, &a.token);
+        assert_eq!((before.len(), at), (61, 60));
+        let log = |t: &str| ok(call(&host, t, "GET", "/v1/changes?since=0", &Value::Null))["log"].as_u64().unwrap();
+        let big = log(&a.token);
+        assert!(squash(&a, big, &ask).is_ok_and(|n| n < big / 10));
+        assert!(log(&a.token) < big / 10);
+        // Un appareil en retard, arrêté au milieu de ce qui est effacé, retrouve tout.
+        let late = ok(call(&host, &tel, "GET", "/v1/changes?since=30", &Value::Null));
+        assert_eq!((late["items"].as_array().unwrap().len(), late["last"].as_u64()), (1, Some(61)));
+        assert_eq!(full(&a, &tel).0, before);
+
+        assert!(change_key(&a, &k(3), &k(2), &ask).is_err_and(|e| e.contains("incorrect")));
+        let b = change_key(&a, &k(1), &k(2), &ask).unwrap();
+        assert_eq!((b.key, b.circle()), ([2; 32], [1; 32]));
+        assert_eq!(full(&b, &b.token).0, before);
+        assert!([&tel, &a.token].iter().all(|t| matches!(call(&host, t, "GET", "/v1/changes?since=0", &Value::Null), Err(Fail::Refused(_)))));
+        // Une seconde fois : les clés d'amis viennent toujours du tout premier mot de passe.
+        let b2 = change_key(&b, &k(2), &k(4), &|m, p, v| call(&host, &b.token, m, p, v)).unwrap();
+        assert_eq!((b2.circle(), full(&b2, &b2.token).0 == before), ([1; 32], true));
     }
 
     #[test]

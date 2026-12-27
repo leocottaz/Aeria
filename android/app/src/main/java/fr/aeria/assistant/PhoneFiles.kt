@@ -45,7 +45,9 @@ object PhoneFiles {
 
     /** Nom sans chemin ni caractère de contrôle. */
     fun safeName(name: String): String {
-        val n = name.substringAfterLast('/').substringAfterLast('\\').filter { !it.isISOControl() }.trim()
+        // Invisibles, ils changent le sens de lecture : « fdp.apk » se lirait « kpa.pdf ».
+        fun hidden(ch: Char) = ch == '\u061C' || ch in '\u200B'..'\u200F' || ch in '\u202A'..'\u202E' || ch in '\u2060'..'\u2069' || ch == '\uFEFF'
+        val n = name.substringAfterLast('/').substringAfterLast('\\').filter { !it.isISOControl() && !hidden(it) }.trim()
         return if (n.isEmpty() || n.all { it == '.' }) "fichier" else n
     }
 

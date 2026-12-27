@@ -5,7 +5,8 @@ Petit serveur qui fait passer les changements entre les docks PC et l'appli Andr
 en bout** : le serveur n'a pas la clé et ne peut pas les lire.
 
 - Code : `src/main.rs` (Rust, sans dépendance hors `serde_json`). Tests : `cargo test` (Linux).
-- Déploiement : `deploy/` (service systemd, bloc Caddy, `deploy.sh` pour une mise à jour).
+- Déploiement : `deploy/` (service systemd, bloc Caddy, `deploy.sh` pour une mise à jour ; il ne copie que le binaire :
+  si `aeria-relay.service` a changé, le copier dans `/etc/systemd/system/` puis `systemctl daemon-reload`).
 - Sur le VPS : binaire `/opt/aeria-relay/aeria-relay`, utilisateur `aeria`, données `/home/aeria/sync/data`,
   réglages `/etc/aeria-relay.env` (lisible par root seul), écoute sur `127.0.0.1:8480`, servi par Caddy sur
   `https://aeria.leocottaz.fr/v1/…`.
@@ -38,12 +39,14 @@ Les requêtes d'un appareil portent `Authorization: Bearer <jeton>` ; corps et r
 | Requête | Jeton | Réponse |
 |---|---|---|
 | `POST /v1/accounts` `{"email","auth","name"}` | aucun | `{"space", "token"}` : nouveau compte et jeton du premier appareil |
-| `POST /v1/login` `{"email","auth","name"}` | aucun | `{"space", "token"}` : jeton d'un nouvel appareil du compte |
+| `POST /v1/login` `{"email","auth","name"}` | aucun | `{"space", "token"}` : jeton d'un nouvel appareil du compte ; `friends` en plus si le mot de passe a déjà changé |
+| `POST /v1/rekey` `{"auth","new","upto","blobs","friends"}` | appareil | `{"token"}` : nouveau mot de passe, journal remplacé par `blobs` (nouvelle clé) ; tous les anciens jetons sont refusés. 409 si `upto` n'est plus le dernier numéro |
 | `POST /v1/devices` `{"name"}` | appareil | `{"token"}` : jeton d'un nouvel appareil du même espace |
 | `GET /v1/devices` | appareil | `{"devices": [{"id","name","created","self"}]}` |
 | `DELETE /v1/devices/<id>` | appareil | retire un appareil (téléphone perdu) |
 | `POST /v1/changes` `{"blob"}` | appareil | `{"seq"}` : bloc ajouté au journal |
-| `GET /v1/changes?since=N&wait=S` | appareil | `{"items": [{"seq","dev","blob"}], "last"}` ; attend jusqu'à `S` s (300 au plus) s'il n'y a rien après `N` |
+| `GET /v1/changes?since=N&wait=S` | appareil | `{"items": [{"seq","dev","blob","t"}], "last"}` (`t` : heure de réception) ; attend jusqu'à `S` s (300 au plus) s'il n'y a rien après `N`. Avec des blocs, `log` = taille du journal en octets |
+| `DELETE /v1/changes?upto=N` | appareil | `{"ok"}` : efface les blocs jusqu'à `N` (jamais le dernier) |
 | `POST /v1/files/<id>/<n>` (octets) | appareil | `{"ok"}` : morceau `n` (0 à 63) d'un fichier pour le téléphone |
 | `GET /v1/files/<id>/<n>` | appareil | les octets du morceau |
 | `DELETE /v1/files/<id>` | appareil | efface le fichier |
@@ -60,10 +63,29 @@ Les requêtes d'un appareil portent `Authorization: Bearer <jeton>` ; corps et r
 | `DELETE /v1/pass/<id>` | appareil | l'un ou l'autre : terminé ou annulé |
 | `GET /v1/health` | aucun | `{"ok": true}` |
 
-Le serveur ne garde que l'empreinte SHA-256 des jetons. Limites : 8 Mio par requête, 4 Mio par réponse
-(la suite vient à la requête suivante), 256 Mio par espace, 16 appareils par espace, 300 Mio de fichiers en attente
+Le serveur ne garde que l'empreinte SHA-256 des jetons. Limites : 8 Mio par requête (64 Kio sans jeton connu), 4 Mio par
+réponse (la suite vient à la requête suivante), 256 Mio par espace (5 Gio en tout), 3000 blocs par espace en 10 minutes, 16 appareils par espace, 300 Mio de fichiers en attente
 par espace (5 Gio en tout, gardés 7 jours), 3 comptes créés par heure
-et par adresse IP, 10 connexions ratées par quart d'heure et par compte.
+et par adresse IP, par quart d'heure 10 connexions ratées par adresse IP et compte, 40 par
+adresse IP, 200 par compte. Quand la moitié de la place commune est prise, chaque compte n'a plus droit qu'à une petite
+part : 101 Mio de fichiers en attente, 2 morceaux en mémoire par passage direct.
+
+Au-delà de 128 connexions par adresse IP (réseau /64 en IPv6) : 429. Au-delà de 64 Mio de requêtes et réponses en cours
+par espace, ou 224 Mio en tout : 503, à réessayer. Une requête trop lente (moins de 16 Kio/s environ) est coupée.
+
+### Journaux et pannes
+
+Chaque espace a son fichier `<espace>.log`, une ligne JSON par bloc ; en mémoire, le relais ne garde que la place de chaque
+ligne. Une dernière ligne coupée (arrêt brutal, disque plein) est retirée au démarrage ou à l'écriture suivante : l'appareil
+n'avait pas eu de réponse, il renvoie son bloc. Si `accounts.json`, `devices.json` ou `social.json` est abîmé, le relais
+refuse de démarrer (`journalctl -u aeria-relay` dit lequel) plutôt que de l'écraser : le réparer ou reprendre une sauvegarde.
+
+### Journal résumé
+
+Quand `log` dépasse 8 Mio (et le double du dernier résumé), un dock relit tout, garde le dernier état de chaque élément
+(pierres tombales et sortes inconnues comprises), le renvoie en blocs ordinaires, puis efface ce qui précédait. Un
+appareil en retard retrouve tout dans ce résumé ; les anciennes versions n'y voient que des changements comme les autres.
+Au moindre bloc illisible, rien n'est effacé (`squash`, `src/relay.rs`).
 
 ### Amis (« Toc toc »)
 
@@ -83,7 +105,7 @@ Un appareil qui ajoute `&mail=<version>` à `GET /v1/changes` reçoit aussi, dè
   plutôt que d'écraser les amis de tout le monde.
 
 **Fichiers entre amis** (`src/pass.rs`) : rien n'est écrit sur le disque. La proposition (noms, tailles, clé tirée au
-hasard) est un message chiffré ; tant que l'autre n'a pas ouvert le passage, rien ne part. Ensuite 4 morceaux de 2 Mio
+hasard) est un message chiffré ; tant que l'autre n'a pas ouvert le passage, rien ne part. Ensuite 8 morceaux de 2 Mio
 d'avance au plus, 128 Mio en mémoire en tout, 5 passages ouverts par compte. Sans nouvelles du destinataire pendant
 2 minutes, le passage se ferme ; il le rouvre là où il en était.
 
@@ -100,6 +122,11 @@ e-mail en minuscules, sans espaces autour) :
 
 Le serveur ne peut donc pas tirer la clé de ce qu'il reçoit. Revers : un mot de passe oublié ne se réinitialise
 pas (les données restent sur les appareils, mais celles du serveur ne sont plus lisibles).
+
+**Changement** (`change_key`, `src/relay.rs`) : le dock relit tout, rechiffre avec la nouvelle clé et envoie le tout d'un
+coup (7 Mio au plus). Les clés d'amis restent celles du premier mot de passe : `friends` est leur départ, chiffré avec la
+nouvelle clé (donnée associée `<espace>:amis`). Un dock d'avant la 2.6.2 ignore ce champ : reconnecté après un
+changement, il publierait une autre clé. Mettre à jour tous les PC avant.
 
 ## Contenu d'un bloc (côté appareils)
 
@@ -139,6 +166,4 @@ Code des appareils : `src/sync.rs` (règles, chiffrement), `src/relay.rs` (rése
 
 ## À faire
 
-- Compacter le journal : il grossit à chaque modification (une note modifiée = la note entière renvoyée).
 - Connexion par e-mail sur Android (aujourd'hui : jumelage par QR code depuis un PC).
-- Changer de mot de passe (il faut rechiffrer le journal avec la nouvelle clé ; la clé donnée aux amis changera aussi).

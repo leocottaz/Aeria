@@ -131,14 +131,32 @@ class MainActivity : Activity() {
         val uri = i?.data ?: return
         if (uri.scheme != "aeria" || uri.host != "pair") return
         setIntent(Intent(this, MainActivity::class.java))
-        val ok = AeriaSync.pair(this, uri)
-        Toast.makeText(this, if (ok) "Téléphone jumelé avec le PC ✓" else "Lien de jumelage illisible", Toast.LENGTH_LONG).show()
-        if (ok) {
+        val invite = AeriaSync.invite(uri)
+        if (invite == null) {
+            Toast.makeText(this, "Lien de jumelage illisible", Toast.LENGTH_LONG).show()
+            return
+        }
+        content.post { askPair(invite) }
+    }
+
+    /** Un lien de jumelage peut venir de n'importe où (page web, message) : rien ne change avant l'accord. */
+    private fun askPair(a: AeriaSync.Account) {
+        val now = AeriaSync.account(this)
+        val loss = when {
+            now == null -> "Ce qui est déjà sur ce téléphone (tâches, notes, rappels) sera remplacé par les données de ce compte."
+            now.space != a.space -> "Ce téléphone quittera son compte actuel, et ses données seront remplacées par celles du nouveau."
+            else -> "Ce téléphone est déjà sur ce compte : seul son accès sera renouvelé."
+        }
+        Sheet.confirm(this, "Jumeler ce téléphone ?", "$loss\n\nContinue seulement si tu viens de scanner le QR code affiché par " +
+            "ton dock. Si ce lien vient d'un message ou d'une page web, annule : la personne qui l'a créé pourrait lire tout ce que tu ajoutes.",
+            "Jumeler", danger = now?.space != a.space) {
+            AeriaSync.pair(this, a)
+            Toast.makeText(this, "Téléphone jumelé avec le PC ✓", Toast.LENGTH_LONG).show()
             AeriaSync.stopLive()
             AeriaSync.startLive(this)
             SyncJob.plan(this)
+            show()
         }
-        show()
     }
 
     private val refresh: () -> Unit = { applyTheme(); update() }

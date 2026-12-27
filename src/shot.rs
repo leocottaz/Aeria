@@ -96,6 +96,7 @@ pub fn run(dir: &str) {
         ("phone-3", State::Panel, Tab::Today, vec![]),
         ("set-devices", State::Panel, Tab::Settings, vec![Act::PhoneClose, Ui::page("devices")]),
         ("set-devices-on", State::Panel, Tab::Settings, vec![Ui::page("devices")]),
+        ("set-devices-password", State::Panel, Tab::Settings, vec![Ui::page("devices")]),
         ("set-devices-sure", State::Panel, Tab::Settings, vec![]),
         ("listen", State::Listen, Tab::Today, vec![]),
         ("listen-said", State::Listen, Tab::Today, vec![]),
@@ -212,6 +213,10 @@ pub fn run(dir: &str) {
                 ui.phone_demo(name.as_bytes()[6] as usize - b'0' as usize);
             }
             "set-devices-on" => ui.devices_demo(false),
+            "set-devices-password" => {
+                ui.password_demo();
+                ui.wheel(-3.0);
+            }
             "set-devices-sure" => {
                 ui.devices_demo(true);
                 ui.wheel(-3.0);

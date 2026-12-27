@@ -23,6 +23,8 @@ RestrictSUIDSGID=true
 RestrictAddressFamilies=AF_INET AF_INET6
 LockPersonality=true
 MemoryMax=512M
+# Une connexion ouverte par appareil en attente (4000 au plus, voir MAX_CONNS).
+LimitNOFILE=8192
 
 [Install]
 WantedBy=multi-user.target

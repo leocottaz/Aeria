@@ -265,12 +265,13 @@ unsafe fn exchange(
         if n == 0 {
             break;
         }
+        let new = pending.len();
         pending.extend_from_slice(&part[..n as usize]);
         if status != 200 {
             if pending.len() > MAX {
                 break;
             }
-        } else if let Some(cut) = pending.iter().rposition(|&b| b == b'\n') {
+        } else if let Some(cut) = pending[new..].iter().rposition(|&b| b == b'\n').map(|i| new + i) {
             let rest = pending.split_off(cut + 1);
             on(String::from_utf8_lossy(&std::mem::replace(pending, rest)).into_owned());
         }

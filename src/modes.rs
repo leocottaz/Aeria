@@ -84,6 +84,14 @@ pub fn step_line(kind: &str, value: &str) -> (&'static str, String) {
     }
 }
 
+/// Le mode ouvre un programme, un fichier ou un dossier (tout sauf une page web).
+pub fn runs_things(m: &Map<String, Value>) -> bool {
+    m.get("steps").and_then(Value::as_array).into_iter().flatten().any(|s| {
+        let v = step_text(s.get("value")).trim().to_lowercase();
+        s["type"] == "open" && !v.is_empty() && !["https://", "http://"].iter().any(|p| v.starts_with(p))
+    })
+}
+
 /// Ce que fait un mode, en une ligne pour la liste.
 pub fn summary(m: &Map<String, Value>) -> String {
     let all = |k: &str| m.get(k).and_then(Value::as_array).map_or(&[][..], Vec::as_slice);

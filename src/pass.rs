@@ -633,7 +633,7 @@ fn resume(b: &Bundle, dir: &Path) -> std::io::Result<usize> {
 }
 
 /// Marque un fichier reçu comme venu d'Internet : Windows prévient avant de lancer un programme.
-fn mark(path: &Path) {
+pub fn mark(path: &Path) {
     #[cfg(windows)]
     {
         let mut p = path.as_os_str().to_owned();

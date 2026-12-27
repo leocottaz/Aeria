@@ -198,6 +198,45 @@ pub fn apply_setting(settings: &mut Map<String, Value>, c: &Change) {
     };
 }
 
+/// Dernier état de chaque élément d'un journal entier, sortes inconnues comprises : un dock plus récent peut en
+/// avoir envoyé que celui-ci ne connaît pas.
+pub type Whole = BTreeMap<(String, String), (i64, String, Value)>;
+
+/// Ajoute un envoi déchiffré à `all`, avec la même règle que `Ledger::accept`. Faux : illisible, rien n'est sûr.
+pub fn merge(all: &mut Whole, plain: &[u8]) -> bool {
+    let v: Value = serde_json::from_slice(plain).unwrap_or(Value::Null);
+    let Some(list) = v["changes"].as_array() else { return false };
+    for c in list {
+        let (Some(k), Some(id), Some(t)) = (c["k"].as_str(), c["id"].as_str(), c["t"].as_i64()) else { return false };
+        let h = print(c.get("d").filter(|d| !d.is_null()));
+        let key = (k.to_string(), id.to_string());
+        if all.get(&key).is_none_or(|(old, was, _)| t > *old || (t == *old && h > *was)) {
+            all.insert(key, (t, h, c.clone()));
+        }
+    }
+    true
+}
+
+/// Le même contenu, en aussi peu d'envois que possible.
+pub fn repack(dev: &str, all: &Whole, max: usize) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    let (mut part, mut size) = (Vec::new(), 0);
+    let mut close = |part: &mut Vec<&Value>| out.push(json!({"dev": dev, "changes": std::mem::take(part)}).to_string().into_bytes());
+    for (_, _, c) in all.values() {
+        let n = c.to_string().len();
+        if !part.is_empty() && size + n > max {
+            close(&mut part);
+            size = 0;
+        }
+        size += n;
+        part.push(c);
+    }
+    if !part.is_empty() {
+        close(&mut part);
+    }
+    out
+}
+
 // ------------------------------------------------------------ chiffrement
 
 /// Octets aléatoires du système.
@@ -295,6 +334,30 @@ mod tests {
 
     fn todos(items: &[(&str, &str)]) -> Value {
         Value::Array(items.iter().map(|(id, text)| json!({"id": id, "text": text})).collect())
+    }
+
+    #[test]
+    fn journal_resume() {
+        let send = |c: Value| json!({"dev": "x", "changes": c}).to_string().into_bytes();
+        let mut all = Whole::new();
+        assert!(merge(&mut all, &send(json!([{"k": "todos", "id": "a", "t": 5, "d": {"id": "a", "text": "neuf"}}, {"k": "todos", "id": "b", "t": 1, "d": {"id": "b"}}]))));
+        // Plus vieux : ignoré ; supprimé : la pierre tombale reste ; sorte inconnue : gardée telle quelle.
+        assert!(merge(&mut all, &send(json!([{"k": "todos", "id": "a", "t": 4, "d": {"id": "a", "text": "vieux"}}, {"k": "todos", "id": "b", "t": 2, "d": null}]))));
+        assert!(merge(&mut all, &send(json!([{"k": "demain", "id": "z", "t": 1, "d": {"id": "z"}, "plus": 1}]))));
+        assert!(!merge(&mut all, b"{}") && !merge(&mut all, &send(json!([{"k": "todos"}]))));
+        for max in [1, 1 << 20] {
+            let parts = repack("pc", &all, max);
+            assert_eq!(parts.len(), if max == 1 { 3 } else { 1 });
+            let mut again = Whole::new();
+            assert!(parts.iter().all(|p| merge(&mut again, p)));
+            assert_eq!(again, all);
+        }
+        // Un appareil qui a déjà tout n'y voit rien de neuf ; un nouveau retrouve le même état.
+        let changes: Vec<Change> = repack("pc", &all, 1 << 20).iter().flat_map(|p| unpack(p)).collect();
+        let mut l = Ledger::default();
+        assert_eq!(changes.iter().filter(|c| l.accept(c)).count(), 1);
+        assert_eq!(changes.iter().filter(|c| l.accept(c)).count(), 0);
+        assert!(repack("pc", &Whole::new(), 1).is_empty());
     }
 
     #[test]

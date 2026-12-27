@@ -199,11 +199,15 @@ impl Reader {
         if block_tag(name) {
             self.flush();
         }
-        self.stack.push(Open { tag: name.into(), style, kind });
+        if self.stack.len() < Self::DEEP {
+            self.stack.push(Open { tag: name.into(), style, kind });
+        }
         if name == "li" {
             self.block();
         }
     }
+    /// Des milliers de balises jamais fermées : au-delà, elles ne changent plus rien, seul leur texte reste.
+    const DEEP: usize = 200;
     fn close(&mut self, name: &str) {
         if let Some(i) = self.stack.iter().rposition(|o| o.tag == name) {
             if block_tag(name) {
@@ -227,7 +231,8 @@ pub fn parse(html: &str) -> Vec<Block> {
         r.text(&rest[..next]);
         rest = &rest[next..];
         if let Some(after) = rest.strip_prefix('&') {
-            let known = after.find(';').filter(|&n| n < 10).and_then(|n| Some((entity(&after[..n])?, n + 1)));
+            // Une entité est courte : chercher plus loin relirait tout le texte à chaque « & ».
+            let known = after.bytes().take(10).position(|b| b == b';').and_then(|n| Some((entity(&after[..n])?, n + 1)));
             let (c, n) = known.unwrap_or(('&', 0));
             r.text(c.encode_utf8(&mut [0; 4]));
             rest = &after[n..];
@@ -252,7 +257,8 @@ pub fn parse(html: &str) -> Vec<Block> {
                 r.broke = true;
             } else if matches!(name.as_str(), "script" | "style" | "template" | "head" | "title") {
                 let end = format!("</{name}");
-                rest = rest.to_ascii_lowercase().find(&end).map_or("", |i| &rest[i..]);
+                let close = rest.match_indices("</").find(|(i, _)| rest.as_bytes()[*i..].get(..end.len()).is_some_and(|s| s.eq_ignore_ascii_case(end.as_bytes())));
+                rest = close.map_or("", |(i, _)| &rest[i..]);
             } else if !matches!(name.as_str(), "img" | "hr" | "input" | "wbr" | "meta" | "link" | "") {
                 r.open(&name, tag);
             }
@@ -773,6 +779,16 @@ mod tests {
     }
     fn typed(d: &mut Doc, t: &str) {
         t.encode_utf16().for_each(|c| d.insert(c));
+    }
+
+    #[test]
+    fn collage_enorme() {
+        let t = std::time::Instant::now();
+        let text = |b: Vec<Block>| b.iter().map(|b| String::from_utf16_lossy(&b.text)).collect::<String>();
+        assert_eq!(text(parse(&("<script>é</SCRIPT>".repeat(30_000) + "fin"))), "fin");
+        assert!(text(parse(&("<b>".repeat(100_000) + "fin"))).ends_with("fin"));
+        assert_eq!(text(parse(&"&".repeat(100_000))).len(), 100_000);
+        assert!(t.elapsed().as_secs() < 5, "{:?}", t.elapsed());
     }
 
     #[test]

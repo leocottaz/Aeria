@@ -17,21 +17,27 @@ object LocalModels {
         val name: String,
         val about: String,
         val repo: String,
+        /** Version exacte du dépôt : un fichier remplacé là-bas n'arrive jamais ici sans qu'on le décide. */
+        val rev: String,
         val file: String,
         val bytes: Long,
     ) {
-        val url get() = "https://huggingface.co/$repo/resolve/main/$file"
+        val url get() = "https://huggingface.co/$repo/resolve/$rev/$file"
     }
 
     val ALL = listOf(
         Model("lfm-1.2b", "Léger", "LFM2.5 1.2B", "Très rapide, correct pour les actions simples.",
-            "litert-community/LFM2.5-1.2B-Instruct", "LFM2.5-1.2B-Instruct_int8_v0200.litertlm", 1_248_985_088),
+            "litert-community/LFM2.5-1.2B-Instruct", "67763498b4299e912a83984906c3a7f54e5256ef",
+            "LFM2.5-1.2B-Instruct_int8_v0200.litertlm", 1_248_985_088),
         Model("lfm-2.6b", "Équilibré", "LFM2.5 2.6B", "Rapide, bon compromis, suit bien les consignes.",
-            "litert-community/LFM2.5-2.6B", "LFM2.5-2.6B_int4_v0200.litertlm", 1_670_201_344),
+            "litert-community/LFM2.5-2.6B", "4480142079098d6e87d8ae0deea6a94638dc2a7c",
+            "LFM2.5-2.6B_int4_v0200.litertlm", 1_670_201_344),
         Model("gemma-e2b", "Recommandé", "Gemma 4 E2B", "Rapide et bon en français.",
-            "litert-community/gemma-4-E2B-it-litert-lm", "gemma-4-E2B-it.litertlm", 2_481_831_936),
+            "litert-community/gemma-4-E2B-it-litert-lm", "c6a1202a829ddd234650c1adaebfa7215c935c8b",
+            "gemma-4-E2B-it.litertlm", 2_481_831_936),
         Model("gemma-e4b", "Maximum", "Gemma 4 E4B", "Le meilleur des petits modèles ; plus lent, chauffe plus.",
-            "litert-community/gemma-4-E4B-it-litert-lm", "gemma-4-E4B-it.litertlm", 3_486_040_064),
+            "litert-community/gemma-4-E4B-it-litert-lm", "b36a48015f01c40eb6f973fc4dd3b7e67d1f734e",
+            "gemma-4-E4B-it.litertlm", 3_486_040_064),
     )
 
     fun byId(id: String?) = ALL.firstOrNull { it.id == id }

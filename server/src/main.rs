@@ -15,36 +15,59 @@
 
 #[path = "../../src/sha256.rs"]
 mod sha256;
+mod gate;
 mod pass;
 mod social;
 
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::net::{IpAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Corps de requête au plus.
 const MAX_BODY: usize = 8 << 20;
+/// Corps au plus sans jeton connu (création de compte, connexion, administration).
+const MAX_SMALL: usize = 64 << 10;
+/// Temps pour envoyer les en-têtes, puis le corps ou la réponse : un peu plus s'il est gros (16 Kio/s au moins).
+const HEAD_TIME: Duration = Duration::from_secs(20);
+const DATA_TIME: Duration = Duration::from_secs(30);
+const MIN_RATE: usize = 16 << 10;
+/// Connexions ouvertes en tout, et depuis une même adresse IP.
+const MAX_CONNS: usize = 4000;
+const MAX_CONNS_IP: usize = 128;
+/// Octets de requêtes et de réponses en mémoire, par espace et en tout (le service a 512 Mio, `pass` en prend 128).
+const MAX_ROOM: usize = 64 << 20;
+const MAX_ALL_ROOM: usize = 224 << 20;
 /// Réponse au plus (les blocs suivants viennent à la requête d'après).
 const MAX_REPLY: usize = 4 << 20;
 /// Taille d'un espace au plus.
 const MAX_SPACE: usize = 256 << 20;
+/// Journaux sur le disque, tous espaces confondus.
+const MAX_ALL_SPACES: u64 = 5 << 30;
+/// Blocs envoyés par un espace en dix minutes, au plus (une réponse de Claude en direct en fait 1000).
+const MAX_SENDS: usize = 3000;
+const SENDS_WINDOW: i64 = 600_000;
 /// Attente d'une requête longue au plus (s) : le téléphone, appli fermée, en demande 240 (`LinkService.kt`).
 const MAX_WAIT: u64 = 300;
 /// Appareils par espace au plus.
 const MAX_DEVICES: usize = 16;
 /// Comptes créés depuis une même adresse IP, par heure, au plus.
 const SIGNUPS_PER_HOUR: usize = 3;
-/// Essais de connexion ratés pour une adresse e-mail, par quart d'heure, au plus.
+/// Essais de connexion ratés par quart d'heure, au plus : d'une même IP sur un compte, d'une même IP sur tous, et de
+/// partout sur un compte. Le premier est bas ; le dernier l'est moins, sinon n'importe qui fermerait la porte à un autre.
 const FAILS_PER_QUARTER: usize = 10;
+const FAILS_IP: usize = 40;
+const FAILS_ACCOUNT: usize = 200;
 /// Fichiers envoyés au téléphone : morceaux par fichier, place par espace et en tout, durée de garde.
 const MAX_PARTS: usize = 64;
 const MAX_FILES: u64 = 300 << 20;
 const MAX_ALL_FILES: u64 = 5 << 30;
+/// Place par espace quand la moitié du total est prise : quelques comptes ne bloquent pas les autres.
+const FAIR_FILES: u64 = 101 << 20;
 const KEEP_FILES: Duration = Duration::from_secs(7 * 86_400);
 const HOUR: i64 = 3_600_000;
 const QUARTER: i64 = 900_000;
@@ -90,10 +113,12 @@ fn valid_id(s: &str) -> bool {
     !s.is_empty() && s.len() <= 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// Bloc du journal : seule sa place est en mémoire, son contenu reste sur le disque.
 struct Entry {
     seq: u64,
-    dev: String,
-    blob: String,
+    /// place de sa ligne dans le fichier, sans le saut de ligne
+    at: u64,
+    len: usize,
 }
 
 #[derive(Clone)]
@@ -108,6 +133,10 @@ struct Device {
 struct Space {
     log: Vec<Entry>,
     size: usize,
+    /// taille du fichier, jusqu'à la dernière ligne complète
+    disk: u64,
+    /// début de la période et blocs reçus depuis
+    sends: (i64, usize),
     /// date du dernier bloc reçu (ms)
     last: i64,
 }
@@ -120,6 +149,15 @@ struct Account {
     check: String,
     created: i64,
     revoked: bool,
+    /// nombre de changements de clé : chacun commence un nouveau journal
+    gen: u64,
+    /// clés d'amis chiffrées par l'appareil, gardées d'une clé à l'autre (vide : jamais changé)
+    friends: String,
+}
+
+/// Fichier du journal d'un espace.
+fn log_name(space: &str, gen: u64) -> String {
+    if gen == 0 { format!("{space}.log") } else { format!("{space}-{gen}.log") }
 }
 
 struct State {
@@ -134,12 +172,16 @@ struct State {
     spaces: HashMap<String, Space>,
     /// créations de compte récentes, par adresse IP
     signups: HashMap<String, Vec<i64>>,
-    /// connexions ratées récentes, par adresse e-mail
+    /// connexions ratées récentes, par « IP e-mail », « IP » et « e-mail »
     fails: HashMap<String, Vec<i64>>,
     /// pseudos, amis et messages
     social: social::Social,
     /// fichiers entre amis, en train de passer
     pass: Arc<pass::Pass>,
+    /// connexions ouvertes, par adresse IP
+    conns: Arc<gate::Gate>,
+    /// octets en mémoire, par espace
+    room: Arc<gate::Gate>,
 }
 
 /// Requête lue.
@@ -159,10 +201,47 @@ pub struct Reply {
     body: Value,
     /// morceau de fichier, rendu tel quel à la place de `body`
     raw: Option<Vec<u8>>,
+    /// blocs du journal à lire sur le disque, ajoutés à `body` sous le nom `items`
+    blocks: Option<Blocks>,
+}
+
+struct Blocks {
+    /// ouvert avec l'état commun : un journal raccourci entre-temps ne change pas celui-ci
+    file: File,
+    /// place et longueur de chaque ligne
+    lines: Vec<(u64, usize)>,
+}
+
+impl Blocks {
+    fn size(&self) -> usize {
+        self.lines.iter().map(|l| l.1 + 1).sum()
+    }
+    /// Les lignes du journal sont déjà le JSON attendu : elles passent telles quelles.
+    fn read(&mut self, body: &Value) -> std::io::Result<Vec<u8>> {
+        let rest = body.to_string();
+        let mut out = Vec::with_capacity(self.size() + rest.len() + 16);
+        out.extend_from_slice(b"{\"items\":[");
+        let f = &mut self.file;
+        for (i, &(at, len)) in self.lines.iter().enumerate() {
+            if i > 0 {
+                out.push(b',');
+            }
+            let from = out.len();
+            out.resize(from + len, 0);
+            f.seek(SeekFrom::Start(at))?;
+            f.read_exact(&mut out[from..])?;
+        }
+        out.extend_from_slice(b"],");
+        out.extend_from_slice(&rest.as_bytes()[1..]);
+        Ok(out)
+    }
 }
 
 fn reply(status: u16, body: Value) -> Reply {
-    Reply { status, body, raw: None }
+    Reply { status, body, raw: None, blocks: None }
+}
+fn bytes(b: Vec<u8>) -> Reply {
+    Reply { status: 200, body: Value::Null, raw: Some(b), blocks: None }
 }
 fn error(status: u16, msg: &str) -> Reply {
     reply(status, json!({"error": msg}))
@@ -171,8 +250,95 @@ fn error(status: u16, msg: &str) -> Reply {
 /// Écrit un fichier en entier, sans jamais laisser une version à moitié écrite.
 fn write_in(dir: &Path, name: &str, v: Value) -> std::io::Result<()> {
     let tmp = dir.join(format!("{name}.tmp"));
-    fs::write(&tmp, v.to_string())?;
-    fs::rename(tmp, dir.join(name))
+    let mut f = File::create(&tmp)?;
+    f.write_all(v.to_string().as_bytes())?;
+    // Sur le disque avant de prendre la place de l'ancien : une coupure de courant laisse l'un ou l'autre.
+    f.sync_all()?;
+    fs::rename(tmp, dir.join(name))?;
+    sync_dir(dir);
+    Ok(())
+}
+
+/// Un nouveau nom dans un dossier n'est sûr qu'une fois le dossier écrit.
+fn sync_dir(dir: &Path) {
+    let _ = File::open(dir).and_then(|d| d.sync_all());
+}
+
+/// Fichier de comptes ou d'appareils. Illisible : mieux vaut s'arrêter que repartir de zéro et l'écraser.
+fn load(dir: &Path, name: &str) -> Map<String, Value> {
+    let text = match fs::read_to_string(dir.join(name)) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Map::new(),
+        Err(e) => panic!("{name} illisible : {e}"),
+    };
+    serde_json::from_str(&text).unwrap_or_else(|e| panic!("{name} abîmé : {e}"))
+}
+
+/// Relit un journal. Une dernière ligne coupée (arrêt brutal) est retirée : la suivante s'y collerait.
+fn read_log(p: &Path) -> std::io::Result<Space> {
+    let mut sp = Space::default();
+    let (mut r, mut line, mut end) = (BufReader::new(File::open(p)?), Vec::new(), 0);
+    loop {
+        line.clear();
+        let n = r.read_until(b'\n', &mut line)?;
+        end += n as u64;
+        if line.last() != Some(&b'\n') {
+            break;
+        }
+        let at = sp.disk;
+        sp.disk = end;
+        let Ok(v) = serde_json::from_slice::<Value>(&line) else { continue };
+        let (Some(seq), Some(blob)) = (v["seq"].as_u64(), v["blob"].as_str()) else { continue };
+        sp.size += blob.len();
+        sp.last = v["t"].as_i64().unwrap_or(sp.last);
+        sp.log.push(Entry { seq, at, len: n - 1 });
+    }
+    if end > sp.disk {
+        eprintln!("{} : dernière ligne coupée, retirée", p.display());
+        let f = OpenOptions::new().write(true).open(p)?;
+        f.set_len(sp.disk)?;
+        f.sync_all()?;
+    }
+    Ok(sp)
+}
+
+/// Ajoute une ligne à un journal de `disk` octets. Ce qu'un essai raté a pu laisser après est retiré d'abord.
+fn append(dir: &Path, name: &str, disk: u64, line: &[u8]) -> std::io::Result<()> {
+    let mut f = OpenOptions::new().create(true).append(true).open(dir.join(name))?;
+    let len = f.metadata()?.len();
+    if len < disk {
+        return Err(std::io::Error::other("journal plus court que prévu"));
+    }
+    if len > disk {
+        f.set_len(disk)?;
+    }
+    let done = f.write_all(line).and_then(|_| f.sync_data());
+    if done.is_err() {
+        let _ = f.set_len(disk);
+    } else if disk == 0 {
+        sync_dir(dir);
+    }
+    done
+}
+
+/// Écrit un journal entier (lignes complètes) sous ce nom, et le relit.
+fn write_log(dir: &Path, name: &str, lines: impl Iterator<Item = std::io::Result<Vec<u8>>>) -> std::io::Result<Space> {
+    let tmp = dir.join(format!("{name}.tmp"));
+    let done = (|| {
+        let mut f = std::io::BufWriter::new(File::create(&tmp)?);
+        for l in lines {
+            f.write_all(&l?)?;
+        }
+        f.into_inner().map_err(|e| e.into_error())?.sync_all()?;
+        let sp = read_log(&tmp)?;
+        fs::rename(&tmp, dir.join(name))?;
+        sync_dir(dir);
+        Ok(sp)
+    })();
+    if done.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    done
 }
 
 /// Taille des fichiers d'un dossier.
@@ -193,13 +359,67 @@ fn purge_files(root: &Path, keep: Duration) {
     }
 }
 
+/// Fichiers envoyés au téléphone : `/v1/files/<id>/<n>` (un morceau chiffré) et `/v1/files/<id>` (à effacer).
+fn files(root: &Path, method: &str, rest: &str, space: &str, body: &[u8]) -> Reply {
+    let dir = root.join(space);
+    let (id, part) = rest.split_once('/').map_or((rest, None), |(i, n)| (i, Some(n)));
+    if !valid_id(id) {
+        return error(400, "fichier invalide");
+    }
+    let part = match part.map(str::parse::<usize>) {
+        None => None,
+        Some(Ok(n)) if n < MAX_PARTS => Some(n),
+        _ => return error(400, "morceau invalide"),
+    };
+    match (method, part) {
+        ("POST", Some(_)) if body.is_empty() => error(400, "morceau vide"),
+        ("POST", Some(n)) => {
+            let (new, mine) = (body.len() as u64, folder_size(&dir));
+            let all: u64 = fs::read_dir(root).into_iter().flatten().flatten().map(|d| folder_size(&d.path())).sum();
+            if mine + new > if all > MAX_ALL_FILES / 2 { FAIR_FILES } else { MAX_FILES } {
+                return error(507, "trop de fichiers attendent déjà le téléphone");
+            }
+            if all + new > MAX_ALL_FILES {
+                return error(507, "le serveur est plein, réessaie plus tard");
+            }
+            let tmp = dir.join(format!("{id}.{n}.tmp"));
+            let done = fs::create_dir_all(&dir)
+                .and_then(|_| fs::write(&tmp, body))
+                .and_then(|_| fs::rename(&tmp, dir.join(format!("{id}.{n}"))));
+            match done {
+                Ok(_) => reply(200, json!({"ok": true})),
+                Err(_) => {
+                    let _ = fs::remove_file(tmp);
+                    error(500, "enregistrement impossible")
+                }
+            }
+        }
+        ("GET", Some(n)) => match fs::read(dir.join(format!("{id}.{n}"))) {
+            Ok(b) => bytes(b),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => error(404, "fichier absent"),
+            Err(_) => error(500, "lecture impossible"),
+        },
+        ("DELETE", None) => {
+            for n in 0..MAX_PARTS {
+                let _ = fs::remove_file(dir.join(format!("{id}.{n}")));
+            }
+            reply(200, json!({"ok": true}))
+        }
+        _ => error(404, "inconnu"),
+    }
+}
+
 /// Ce que demande une requête : une réponse tout de suite, ou une attente de nouveaux blocs.
 enum Route {
     Now(Reply),
     /// `mail` : dernière version connue des amis et messages ; absent, l'appareil n'en veut pas (téléphone, vieux dock)
-    Wait { space: String, since: u64, wait: u64, mail: Option<u64> },
+    /// `key` : empreinte du jeton, revérifiée à chaque réveil
+    Wait { key: String, space: String, since: u64, wait: u64, mail: Option<u64> },
     /// fichier entre amis : traité hors de l'état commun, qui ne reste pas bloqué pendant l'attente
     Pass(pass::Ask),
+    /// fichiers du téléphone : dossier de tous, espace, suite de l'adresse. Hors de l'état commun aussi : le disque
+    /// ne fait attendre personne
+    Files(PathBuf, String, String),
 }
 
 impl State {
@@ -218,44 +438,43 @@ impl State {
             fails: HashMap::new(),
             social: social::Social::open(dir),
             pass: Arc::default(),
+            conns: gate::Gate::new(MAX_CONNS_IP, MAX_CONNS),
+            room: gate::Gate::new(MAX_ROOM, MAX_ALL_ROOM),
         };
-        if let Ok(text) = fs::read_to_string(dir.join("accounts.json")) {
-            let v: Value = serde_json::from_str(&text).unwrap_or_default();
-            for (e, a) in v.as_object().into_iter().flatten() {
-                let g = |k: &str| a[k].as_str().unwrap_or("").to_string();
-                let acc = Account {
-                    space: g("space"),
-                    salt: g("salt"),
-                    check: g("check"),
-                    created: a["created"].as_i64().unwrap_or(0),
-                    revoked: a["revoked"].as_bool().unwrap_or(false),
-                };
-                s.accounts.insert(e.clone(), acc);
-            }
+        for (e, a) in load(dir, "accounts.json") {
+            let g = |k: &str| a[k].as_str().unwrap_or("").to_string();
+            let acc = Account {
+                space: g("space"),
+                salt: g("salt"),
+                check: g("check"),
+                created: a["created"].as_i64().unwrap_or(0),
+                revoked: a["revoked"].as_bool().unwrap_or(false),
+                gen: a["gen"].as_u64().unwrap_or(0),
+                friends: g("friends"),
+            };
+            s.accounts.insert(e, acc);
         }
-        if let Ok(text) = fs::read_to_string(dir.join("devices.json")) {
-            let v: Value = serde_json::from_str(&text).unwrap_or_default();
-            for (h, d) in v.as_object().into_iter().flatten() {
-                let g = |k: &str| d[k].as_str().unwrap_or("").to_string();
-                let dev = Device { space: g("space"), id: g("id"), name: g("name"), created: d["created"].as_i64().unwrap_or(0) };
-                s.devices.insert(h.clone(), dev);
-            }
+        for (h, d) in load(dir, "devices.json") {
+            let g = |k: &str| d[k].as_str().unwrap_or("").to_string();
+            let dev = Device { space: g("space"), id: g("id"), name: g("name"), created: d["created"].as_i64().unwrap_or(0) };
+            s.devices.insert(h, dev);
         }
         for e in fs::read_dir(dir).into_iter().flatten().flatten() {
             let p = e.path();
-            let Some(id) = p.file_stem().and_then(|s| s.to_str()).filter(|s| valid_id(s)) else { continue };
             if p.extension().and_then(|e| e.to_str()) != Some("log") {
                 continue;
             }
-            let mut sp = Space::default();
-            for line in BufReader::new(File::open(&p).expect("journal illisible")).lines().map_while(Result::ok) {
-                // Une dernière ligne coupée (arrêt brutal) est ignorée.
-                let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
-                let (Some(seq), Some(blob)) = (v["seq"].as_u64(), v["blob"].as_str()) else { continue };
-                sp.size += blob.len();
-                sp.last = v["t"].as_i64().unwrap_or(sp.last);
-                sp.log.push(Entry { seq, dev: v["dev"].as_str().unwrap_or("").into(), blob: blob.into() });
+            let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+            let (id, gen) = stem.split_once('-').map_or((stem, Some(0)), |(i, g)| (i, g.parse().ok()));
+            let (true, Some(gen)) = (valid_id(id), gen) else { continue };
+            let now = s.accounts.values().find(|a| a.space == id).map_or(0, |a| a.gen);
+            if gen != now {
+                // Reste d'un changement de clé : l'ancien journal, ou un nouveau jamais mis en place.
+                eprintln!("{stem}.log : journal remplacé, retiré");
+                let _ = fs::remove_file(&p);
+                continue;
             }
+            let sp = read_log(&p).unwrap_or_else(|e| panic!("journal {id} illisible : {e}"));
             s.spaces.insert(id.into(), sp);
         }
         s
@@ -275,7 +494,7 @@ impl State {
     fn save_accounts(&self) -> std::io::Result<()> {
         let m: Map<String, Value> = (self.accounts.iter())
             .map(|(e, a)| {
-                let v = json!({"space": a.space, "salt": a.salt, "check": a.check, "created": a.created, "revoked": a.revoked});
+                let v = json!({"space": a.space, "salt": a.salt, "check": a.check, "created": a.created, "revoked": a.revoked, "gen": a.gen, "friends": a.friends});
                 (e.clone(), v)
             })
             .collect();
@@ -315,7 +534,7 @@ impl State {
         }
         let (space, salt) = (random_hex(8), random_hex(16));
         let check = hash(&(salt.clone() + &proof));
-        self.accounts.insert(email.clone(), Account { space: space.clone(), salt, check, created: now_ms(), revoked: false });
+        self.accounts.insert(email.clone(), Account { space: space.clone(), salt, check, created: now_ms(), revoked: false, gen: 0, friends: String::new() });
         if self.save_accounts().is_err() {
             self.accounts.remove(&email);
             return error(500, "enregistrement impossible");
@@ -328,26 +547,136 @@ impl State {
         }
     }
 
+    /// Trop d'échecs récents pour cette adresse IP ou ce compte ?
+    fn locked(&mut self, email: &str, from: &str) -> bool {
+        let limits = [(format!("{from} {email}"), FAILS_PER_QUARTER), (from.to_string(), FAILS_IP), (email.to_string(), FAILS_ACCOUNT)];
+        limits.iter().any(|(k, max)| self.fails.get_mut(k).is_some_and(|l| recent(l, QUARTER) >= *max))
+    }
+    fn failed(&mut self, email: &str, from: &str) {
+        for k in [format!("{from} {email}"), from.to_string(), email.to_string()] {
+            self.fails.entry(k).or_default().push(now_ms());
+        }
+    }
+
     /// Connexion d'un nouvel appareil à un compte existant.
-    fn login(&mut self, body: &Value) -> Reply {
+    fn login(&mut self, body: &Value, from: &str) -> Reply {
         let (Some(email), Some(proof)) = (email(&body["email"]), proof(&body["auth"])) else {
             return error(400, "adresse e-mail invalide");
         };
-        if recent(self.fails.entry(email.clone()).or_default(), QUARTER) >= FAILS_PER_QUARTER {
+        if self.locked(&email, from) {
             return error(429, "trop d'essais, réessaie dans un quart d'heure");
         }
-        let space = match self.accounts.get(&email) {
+        let (space, friends) = match self.accounts.get(&email) {
             Some(a) if a.revoked => return error(403, "ce compte a été désactivé"),
-            Some(a) if hash(&(a.salt.clone() + &proof)) == a.check => a.space.clone(),
+            Some(a) if hash(&(a.salt.clone() + &proof)) == a.check => (a.space.clone(), a.friends.clone()),
             _ => {
-                self.fails.entry(email).or_default().push(now_ms());
+                self.failed(&email, from);
                 return error(401, "e-mail ou mot de passe incorrect");
             }
         };
-        self.fails.remove(&email);
+        self.fails.remove(&format!("{from} {email}"));
         match self.add_device(&space, body["name"].as_str().unwrap_or("")) {
-            Ok(t) => reply(200, json!({"space": space, "token": t})),
+            Ok(t) if friends.is_empty() => reply(200, json!({"space": space, "token": t})),
+            Ok(t) => reply(200, json!({"space": space, "token": t, "friends": friends})),
             Err(r) => r,
+        }
+    }
+
+    fn log_file(&self, space: &str) -> String {
+        log_name(space, self.accounts.values().find(|a| a.space == space).map_or(0, |a| a.gen))
+    }
+
+    /// Nouveau mot de passe, donc nouvelle clé : l'appareil renvoie tout, rechiffré. L'ancien journal est remplacé
+    /// et les autres appareils sont déconnectés. Coupé en route : soit rien n'a changé pour le compte, soit tout.
+    fn rekey(&mut self, me: &Device, body: &Value, from: &str) -> Reply {
+        let (Some(old), Some(new)) = (proof(&body["auth"]), proof(&body["new"])) else { return error(400, "demande incomplète") };
+        let blobs: Vec<&str> = body["blobs"].as_array().into_iter().flatten().filter_map(Value::as_str).filter(|b| !b.is_empty()).collect();
+        let friends = body["friends"].as_str().unwrap_or("");
+        if friends.is_empty() || friends.len() > 1024 {
+            return error(400, "demande incomplète");
+        }
+        let Some((mail, mut acc)) = self.accounts.iter().find(|(_, a)| a.space == me.space).map(|(e, a)| (e.clone(), a.clone())) else {
+            return error(404, "compte inconnu");
+        };
+        if self.locked(&mail, from) {
+            return error(429, "trop d'essais, réessaie dans un quart d'heure");
+        }
+        if hash(&(acc.salt.clone() + &old)) != acc.check {
+            self.failed(&mail, from);
+            // Pas 401 ni 403 : l'appareil, lui, a toujours accès.
+            return error(400, "mot de passe actuel incorrect");
+        }
+        let head = self.head(&me.space);
+        if body["upto"].as_u64() != Some(head) {
+            return error(409, "des changements viennent d'arriver, réessaie");
+        }
+        if head > 0 && blobs.is_empty() {
+            return error(400, "demande incomplète");
+        }
+        let t = now_ms();
+        let line = |(i, b): (usize, &&str)| Ok((json!({"seq": head + 1 + i as u64, "dev": me.id, "blob": b, "t": t}).to_string() + "\n").into_bytes());
+        let (before, name) = (self.log_file(&me.space), log_name(&me.space, acc.gen + 1));
+        let mut sp = match write_log(&self.dir, &name, blobs.iter().enumerate().map(line)) {
+            Ok(sp) => sp,
+            Err(e) => {
+                eprintln!("Changement de clé : {e}");
+                return error(500, "enregistrement impossible");
+            }
+        };
+        // Les autres d'abord : ils ne doivent jamais lire ni écrire avec l'ancienne clé dans le nouveau journal.
+        // Celui-ci change de jeton : un envoi déjà en route, chiffré avec l'ancienne clé, n'entrera pas non plus.
+        let (others, token) = (self.devices.clone(), random_hex(16));
+        self.devices.retain(|_, d| d.space != me.space);
+        self.devices.insert(hash(&token), me.clone());
+        acc.salt = random_hex(16);
+        acc.check = hash(&(acc.salt.clone() + &new));
+        acc.gen += 1;
+        acc.friends = friends.into();
+        let was = self.accounts.insert(mail.clone(), acc);
+        if self.save_devices().and_then(|_| self.save_accounts()).is_err() {
+            self.accounts.extend(was.map(|a| (mail, a)));
+            self.devices = others;
+            let _ = self.save_devices();
+            let _ = fs::remove_file(self.dir.join(name));
+            return error(500, "enregistrement impossible");
+        }
+        sp.sends = self.spaces.get(&me.space).map_or((0, 0), |s| s.sends);
+        self.spaces.insert(me.space.clone(), sp);
+        let _ = fs::remove_file(self.dir.join(before));
+        // Chiffrés avec l'ancienne clé : plus personne ne pourra les lire.
+        let _ = fs::remove_dir_all(self.dir.join("files").join(&me.space));
+        reply(200, json!({"token": token}))
+    }
+
+    /// Oublie les blocs jusqu'à `upto` : l'appareil vient d'en renvoyer l'essentiel, plus loin dans le journal.
+    fn trim(&mut self, space: &str, upto: u64) -> Reply {
+        let name = self.log_file(space);
+        let Some(sp) = self.spaces.get(space) else { return error(400, "rien à retirer") };
+        // Le dernier reste toujours : la numérotation en repart.
+        if upto >= sp.log.last().map_or(0, |e| e.seq) {
+            return error(400, "rien à retirer");
+        }
+        let start = sp.log.partition_point(|e| e.seq <= upto);
+        let sends = sp.sends;
+        let done = File::open(self.dir.join(&name)).and_then(|mut f| {
+            let lines = sp.log[start..].iter().map(|e| {
+                let mut l = vec![0; e.len + 1];
+                f.seek(SeekFrom::Start(e.at))?;
+                f.read_exact(&mut l)?;
+                Ok(l)
+            });
+            write_log(&self.dir, &name, lines)
+        });
+        match done {
+            Ok(mut new) => {
+                new.sends = sends;
+                self.spaces.insert(space.into(), new);
+                reply(200, json!({"ok": true}))
+            }
+            Err(e) => {
+                eprintln!("Journal {space} non raccourci : {e}");
+                error(500, "enregistrement impossible")
+            }
         }
     }
 
@@ -381,10 +710,11 @@ impl State {
             }
             ("POST", "/v1/admin/allow") => a.revoked = false,
             ("POST", "/v1/admin/delete") => {
+                let log = self.log_file(&space);
                 self.accounts.remove(&email);
                 self.devices.retain(|_, d| d.space != space);
                 self.spaces.remove(&space);
-                let _ = fs::remove_file(self.dir.join(format!("{space}.log")));
+                let _ = fs::remove_file(self.dir.join(log));
                 let _ = fs::remove_dir_all(self.dir.join("files").join(&space));
                 if self.social.forget(&space).is_err() {
                     return error(500, "enregistrement impossible");
@@ -398,57 +728,6 @@ impl State {
         }
     }
 
-    /// Fichiers envoyés au téléphone : `/v1/files/<id>/<n>` (un morceau chiffré) et `/v1/files/<id>` (à effacer).
-    fn files(&self, method: &str, rest: &str, space: &str, body: &[u8]) -> Reply {
-        let root = self.dir.join("files");
-        let dir = root.join(space);
-        let (id, part) = rest.split_once('/').map_or((rest, None), |(i, n)| (i, Some(n)));
-        if !valid_id(id) {
-            return error(400, "fichier invalide");
-        }
-        let part = match part.map(str::parse::<usize>) {
-            None => None,
-            Some(Ok(n)) if n < MAX_PARTS => Some(n),
-            _ => return error(400, "morceau invalide"),
-        };
-        match (method, part) {
-            ("POST", Some(_)) if body.is_empty() => error(400, "morceau vide"),
-            ("POST", Some(n)) => {
-                let new = body.len() as u64;
-                if folder_size(&dir) + new > MAX_FILES {
-                    return error(507, "trop de fichiers attendent déjà le téléphone");
-                }
-                let all: u64 = fs::read_dir(&root).into_iter().flatten().flatten().map(|d| folder_size(&d.path())).sum();
-                if all + new > MAX_ALL_FILES {
-                    return error(507, "le serveur est plein, réessaie plus tard");
-                }
-                let tmp = dir.join(format!("{id}.{n}.tmp"));
-                let done = fs::create_dir_all(&dir)
-                    .and_then(|_| fs::write(&tmp, body))
-                    .and_then(|_| fs::rename(&tmp, dir.join(format!("{id}.{n}"))));
-                match done {
-                    Ok(_) => reply(200, json!({"ok": true})),
-                    Err(_) => {
-                        let _ = fs::remove_file(tmp);
-                        error(500, "enregistrement impossible")
-                    }
-                }
-            }
-            ("GET", Some(n)) => match fs::read(dir.join(format!("{id}.{n}"))) {
-                Ok(b) => Reply { status: 200, body: Value::Null, raw: Some(b) },
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => error(404, "fichier absent"),
-                Err(_) => error(500, "lecture impossible"),
-            },
-            ("DELETE", None) => {
-                for n in 0..MAX_PARTS {
-                    let _ = fs::remove_file(dir.join(format!("{id}.{n}")));
-                }
-                reply(200, json!({"ok": true}))
-            }
-            _ => error(404, "inconnu"),
-        }
-    }
-
     fn route(&mut self, r: &Req) -> Route {
         let (method, token) = (r.method.as_str(), r.token.as_str());
         let (path, query) = r.target.split_once('?').unwrap_or((&r.target, ""));
@@ -458,7 +737,7 @@ impl State {
         match (method, path) {
             ("GET", "/v1/health") => return now(reply(200, json!({"ok": true}))),
             ("POST", "/v1/accounts") => return now(self.signup(&body, r.from.as_deref().unwrap_or(""))),
-            ("POST", "/v1/login") => return now(self.login(&body)),
+            ("POST", "/v1/login") => return now(self.login(&body, r.from.as_deref().unwrap_or(""))),
             (_, p) if p.starts_with("/v1/admin/") => {
                 // Seulement depuis le serveur même (pas par Caddy), avec la clé d'administration.
                 let ok = r.local && r.from.is_none() && !token.is_empty() && hash(token) == hash(&self.admin);
@@ -468,7 +747,7 @@ impl State {
         }
         let Some(me) = self.device(token) else { return now(error(401, "jeton inconnu")) };
         if let Some(rest) = path.strip_prefix("/v1/files/") {
-            return now(self.files(method, rest, &me.space, &r.body));
+            return Route::Files(self.dir.join("files"), me.space, rest.into());
         }
         if let Some(rest) = path.strip_prefix("/v1/pass/") {
             let (id, part) = rest.split_once('/').map_or((rest, None), |(i, n)| (i, Some(n)));
@@ -516,40 +795,54 @@ impl State {
                     Err(_) => error(500, "enregistrement impossible"),
                 })
             }
+            ("POST", "/v1/rekey") => now(self.rekey(&me, &body, r.from.as_deref().unwrap_or(""))),
+            ("DELETE", "/v1/changes") => now(match param("upto").parse() {
+                Ok(n) => self.trim(&me.space, n),
+                Err(_) => error(400, "numéro manquant"),
+            }),
             ("POST", "/v1/changes") => {
                 let Some(blob) = body["blob"].as_str().filter(|b| !b.is_empty()) else {
                     return now(error(400, "bloc manquant"));
                 };
-                let sp = self.spaces.entry(me.space.clone()).or_default();
+                let all: u64 = self.spaces.values().map(|s| s.disk).sum();
+                let name = self.log_file(&me.space);
+                let (sp, t) = (self.spaces.entry(me.space.clone()).or_default(), now_ms());
                 if sp.size + blob.len() > MAX_SPACE {
                     return now(error(507, "espace plein"));
                 }
+                if t - sp.sends.0 >= SENDS_WINDOW {
+                    sp.sends = (t, 0);
+                }
+                if sp.sends.1 >= MAX_SENDS {
+                    return now(error(429, "trop de changements à la fois, réessaie dans quelques minutes"));
+                }
                 let seq = sp.log.last().map_or(0, |e| e.seq) + 1;
-                let line = json!({"seq": seq, "dev": me.id, "blob": blob, "t": now_ms()}).to_string() + "\n";
-                let file = self.dir.join(format!("{}.log", me.space));
-                let written = OpenOptions::new().create(true).append(true).open(file).and_then(|mut f| {
-                    f.write_all(line.as_bytes())?;
-                    f.sync_data()
-                });
-                if written.is_err() {
+                let line = json!({"seq": seq, "dev": me.id, "blob": blob, "t": t}).to_string() + "\n";
+                if all + line.len() as u64 > MAX_ALL_SPACES {
+                    return now(error(507, "le serveur est plein, réessaie plus tard"));
+                }
+                if let Err(e) = append(&self.dir, &name, sp.disk, line.as_bytes()) {
+                    eprintln!("Journal {} : {e}", me.space);
                     return now(error(500, "enregistrement impossible"));
                 }
+                sp.log.push(Entry { seq, at: sp.disk, len: line.len() - 1 });
+                sp.disk += line.len() as u64;
                 sp.size += blob.len();
-                sp.last = now_ms();
-                sp.log.push(Entry { seq, dev: me.id, blob: blob.into() });
+                sp.sends.1 += 1;
+                sp.last = t;
                 now(reply(200, json!({"seq": seq})))
             }
             ("GET", "/v1/changes") => {
                 let since = param("since").parse().unwrap_or(0);
                 let wait = param("wait").parse::<u64>().unwrap_or(0).min(MAX_WAIT);
-                Route::Wait { space: me.space, since, wait, mail: param("mail").parse().ok() }
+                Route::Wait { key: hash(token), space: me.space, since, wait, mail: param("mail").parse().ok() }
             }
             _ => now(error(404, "inconnu")),
         }
     }
 
     /// Blocs après `since`, dans la limite d'une réponse ; `None` s'il n'y en a pas.
-    fn changes(&self, space: &str, since: u64) -> Option<Reply> {
+    fn blocks(&self, space: &str, since: u64) -> Option<Reply> {
         let sp = self.spaces.get(space)?;
         let last = sp.log.last().map_or(0, |e| e.seq);
         // Le journal a été perdu ou remis à zéro : l'appareil repart du début.
@@ -558,22 +851,39 @@ impl State {
         if start == sp.log.len() {
             return None;
         }
-        let (mut items, mut size, mut upto) = (Vec::new(), 0, since);
+        let (mut lines, mut size, mut upto) = (Vec::new(), 0, since);
         for e in &sp.log[start..] {
-            if !items.is_empty() && size + e.blob.len() > MAX_REPLY {
+            if !lines.is_empty() && size + e.len > MAX_REPLY {
                 break;
             }
-            size += e.blob.len();
+            size += e.len;
             upto = e.seq;
-            items.push(json!({"seq": e.seq, "dev": e.dev, "blob": e.blob}));
+            lines.push((e.at, e.len));
         }
-        Some(reply(200, json!({"items": items, "last": upto})))
+        let file = match File::open(self.dir.join(self.log_file(space))) {
+            Ok(f) => f,
+            Err(e) => {
+                eprintln!("Journal {space} : {e}");
+                return Some(error(500, "lecture impossible"));
+            }
+        };
+        // `log` : taille du journal, pour qu'un appareil sache quand le raccourcir.
+        let mut r = reply(200, json!({"last": upto, "log": sp.disk}));
+        r.blocks = Some(Blocks { file, lines });
+        Some(r)
+    }
+
+    /// Les mêmes, déjà lus.
+    #[cfg(test)]
+    fn changes(&self, space: &str, since: u64) -> Option<Reply> {
+        let mut r = self.blocks(space, since)?;
+        Some(reply(200, serde_json::from_slice(&r.blocks.as_mut().unwrap().read(&r.body).unwrap()).unwrap()))
     }
 
     /// Ce qu'il y a de neuf pour un appareil : des blocs, et ses amis et messages s'ils ont changé depuis `mail`.
     fn news(&self, space: &str, since: u64, mail: Option<u64>) -> Option<Reply> {
         let social = mail.is_some_and(|m| m != self.social.version(space)).then(|| self.social.view(space));
-        let blocks = self.changes(space, since);
+        let blocks = self.blocks(space, since);
         let Some(social) = social else { return blocks };
         let mut r = blocks.unwrap_or_else(|| self.nothing(space));
         r.body["social"] = social;
@@ -584,6 +894,13 @@ impl State {
         reply(200, json!({"items": [], "last": self.head(space)}))
     }
 
+    /// Oublie les vieux compteurs : leurs clés (adresses IP, e-mails) sont choisies par n'importe qui.
+    fn tidy(&mut self) {
+        self.signups.retain(|_, l| recent(l, HOUR) > 0);
+        self.fails.retain(|_, l| recent(l, QUARTER) > 0);
+        self.social.purge();
+    }
+
     fn head(&self, space: &str) -> u64 {
         self.spaces.get(space).and_then(|s| s.log.last()).map_or(0, |e| e.seq)
     }
@@ -591,7 +908,54 @@ impl State {
 
 type Shared = Arc<(Mutex<State>, Condvar)>;
 
-fn read_request(s: &mut TcpStream) -> Result<Req, u16> {
+/// Lit ce qui arrive, sans dépasser `end` : un client qui donne un octet de temps en temps ne garde pas sa place.
+fn read_some(s: &mut TcpStream, part: &mut [u8], end: Instant) -> Result<usize, u16> {
+    let left = end.saturating_duration_since(Instant::now());
+    if left.is_zero() || s.set_read_timeout(Some(left)).is_err() {
+        return Err(408);
+    }
+    match s.read(part) {
+        Ok(0) => Err(400),
+        Ok(n) => Ok(n),
+        Err(_) => Err(408),
+    }
+}
+
+fn write_all(s: &mut TcpStream, mut b: &[u8], end: Instant) -> std::io::Result<()> {
+    while !b.is_empty() {
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        s.set_write_timeout(Some(left))?;
+        match s.write(b)? {
+            0 => return Err(std::io::ErrorKind::WriteZero.into()),
+            n => b = &b[n..],
+        }
+    }
+    Ok(())
+}
+
+/// Temps laissé pour `len` octets.
+fn time_for(len: usize) -> Instant {
+    Instant::now() + DATA_TIME + Duration::from_secs((len / MIN_RATE) as u64)
+}
+
+/// Client vu par les limites : en IPv6, tout le réseau /64, qu'un même abonné parcourt librement.
+fn source(ip: &str) -> String {
+    match ip.parse::<IpAddr>().map(|a| a.to_canonical()) {
+        Ok(IpAddr::V6(a)) => {
+            let g = a.segments();
+            format!("{:x}:{:x}:{:x}:{:x}::/64", g[0], g[1], g[2], g[3])
+        }
+        Ok(a) => a.to_string(),
+        Err(_) => ip.chars().take(64).collect(),
+    }
+}
+
+/// Lit les en-têtes ; `body` n'a que le début du corps, dont la longueur annoncée est rendue à part.
+fn read_head(s: &mut TcpStream) -> Result<(Req, usize), u16> {
+    let end = Instant::now() + HEAD_TIME;
     let mut buf = Vec::new();
     let mut part = [0u8; 8192];
     let head_end = loop {
@@ -601,10 +965,7 @@ fn read_request(s: &mut TcpStream) -> Result<Req, u16> {
         if buf.len() > 32 << 10 {
             return Err(431);
         }
-        let n = s.read(&mut part).map_err(|_| 408u16)?;
-        if n == 0 {
-            return Err(400);
-        }
+        let n = read_some(s, &mut part, end)?;
         buf.extend_from_slice(&part[..n]);
     };
     let head = String::from_utf8_lossy(&buf[..head_end]).into_owned();
@@ -618,33 +979,56 @@ fn read_request(s: &mut TcpStream) -> Result<Req, u16> {
         match k.trim().to_ascii_lowercase().as_str() {
             "content-length" => len = v.parse().map_err(|_| 400u16)?,
             "authorization" => token = v.strip_prefix("Bearer ").unwrap_or("").trim().into(),
-            "x-forwarded-for" => from = Some(v.split(',').next().unwrap_or("").trim().to_string()),
+            "x-forwarded-for" => from = Some(source(v.split(',').next().unwrap_or("").trim())),
             "transfer-encoding" => return Err(411),
             _ => {}
         }
     }
-    if len > MAX_BODY {
-        return Err(413);
-    }
-    let mut body = buf[head_end + 4..].to_vec();
+    let body = buf[head_end + 4..].to_vec();
+    let local = s.peer_addr().is_ok_and(|a| a.ip().is_loopback());
+    Ok((Req { method, target, token, body, from, local }, len))
+}
+
+fn read_body(s: &mut TcpStream, body: &mut Vec<u8>, len: usize) -> Result<(), u16> {
+    let end = time_for(len);
+    let mut part = [0u8; 8192];
+    body.reserve_exact(len.saturating_sub(body.len()));
     while body.len() < len {
-        let n = s.read(&mut part).map_err(|_| 408u16)?;
-        if n == 0 {
-            return Err(400);
-        }
+        let n = read_some(s, &mut part, end)?;
         body.extend_from_slice(&part[..n]);
     }
     body.truncate(len);
-    let local = s.peer_addr().is_ok_and(|a| a.ip().is_loopback());
-    Ok(Req { method, target, token, body, from, local })
+    Ok(())
+}
+
+/// Refus avant d'avoir lu le corps. Le reste est jeté un moment : fermer tout de suite couperait la réponse en route.
+fn refuse(s: &mut TcpStream, r: Reply) {
+    write_reply(s, &r);
+    let _ = s.shutdown(std::net::Shutdown::Write);
+    let end = Instant::now() + Duration::from_secs(5);
+    let (mut part, mut left) = ([0u8; 8192], MAX_BODY);
+    while let Ok(n) = read_some(s, &mut part, end) {
+        left = left.saturating_sub(n);
+        if left == 0 {
+            break;
+        }
+    }
 }
 
 fn write_reply(s: &mut TcpStream, r: &Reply) {
+    let text;
     let (kind, body) = match &r.raw {
-        Some(b) => ("application/octet-stream", b.clone()),
-        None => ("application/json", (r.body.to_string() + "\n").into_bytes()),
+        Some(b) => ("application/octet-stream", b.as_slice()),
+        None => {
+            text = r.body.to_string() + "\n";
+            ("application/json", text.as_bytes())
+        }
     };
-    let reason = match r.status {
+    send(s, r.status, kind, body);
+}
+
+fn send(s: &mut TcpStream, status: u16, kind: &str, body: &[u8]) {
+    let reason = match status {
         200 => "OK",
         400 => "Bad Request",
         401 => "Unauthorized",
@@ -655,39 +1039,92 @@ fn write_reply(s: &mut TcpStream, r: &Reply) {
         _ => "Error",
     };
     let head = format!(
-        "HTTP/1.1 {} {reason}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
-        r.status,
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
         body.len()
     );
-    let _ = s.write_all(head.as_bytes()).and_then(|_| s.write_all(&body));
+    let end = time_for(body.len());
+    let _ = write_all(s, head.as_bytes(), end).and_then(|_| write_all(s, body, end));
+}
+
+/// Envoie la réponse ; ce qu'elle prend en mémoire compte pour l'espace jusqu'à la fin.
+fn answer(s: &mut TcpStream, mut r: Reply, space: Option<&str>, room: &Arc<gate::Gate>) {
+    let size = r.blocks.as_ref().map_or(0, Blocks::size) + r.raw.as_ref().map_or(0, Vec::len);
+    let _held = match space.filter(|_| size > 0) {
+        None => None,
+        Some(sp) => match room.take(sp, size) {
+            None => return write_reply(s, &error(503, "trop de transferts à la fois, réessaie")),
+            held => held,
+        },
+    };
+    let Some(b) = &mut r.blocks else { return write_reply(s, &r) };
+    // Lu ici, hors de l'état commun : un gros rattrapage ne fait attendre personne.
+    match b.read(&r.body) {
+        Ok(text) => send(s, r.status, "application/json", &text),
+        Err(e) => {
+            eprintln!("Lecture d'un journal : {e}");
+            write_reply(s, &error(500, "lecture impossible"))
+        }
+    }
 }
 
 fn serve(mut s: TcpStream, shared: Shared) {
-    let _ = s.set_read_timeout(Some(Duration::from_secs(30)));
-    let _ = s.set_write_timeout(Some(Duration::from_secs(30)));
-    let req = match read_request(&mut s) {
+    let (mut req, len) = match read_head(&mut s) {
         Ok(r) => r,
         Err(code) => return write_reply(&mut s, &error(code, "requête illisible")),
     };
-    let (method, target) = (req.method.as_str(), req.target.as_str());
     let (lock, cv) = &*shared;
+    // Qui parle, avant de garder quoi que ce soit de plus.
+    let (space, conns, room) = {
+        let st = lock.lock().unwrap_or_else(|e| e.into_inner());
+        (st.device(&req.token).map(|d| d.space), st.conns.clone(), st.room.clone())
+    };
+    let seat = req.from.as_deref().map(|ip| conns.take(ip, 1));
+    if matches!(seat, Some(None)) {
+        return refuse(&mut s, error(429, "trop de connexions à la fois"));
+    }
+    if len > MAX_BODY {
+        return refuse(&mut s, error(413, "requête trop grosse"));
+    }
+    if space.is_none() && len > MAX_SMALL {
+        return refuse(&mut s, error(401, "jeton inconnu"));
+    }
+    let body_room = space.as_deref().map(|sp| room.take(sp, len));
+    if matches!(body_room, Some(None)) {
+        return refuse(&mut s, error(503, "trop de transferts à la fois, réessaie"));
+    }
+    if let Err(code) = read_body(&mut s, &mut req.body, len) {
+        return write_reply(&mut s, &error(code, "requête illisible"));
+    }
+    let (method, target) = (req.method.as_str(), req.target.as_str());
     let mut st = lock.lock().unwrap_or_else(|e| e.into_inner());
     let r = match st.route(&req) {
         Route::Pass(ask) => {
             let pass = st.pass.clone();
             drop(st);
             let r = pass.serve(ask, req.body);
-            return write_reply(&mut s, &r);
+            return answer(&mut s, r, space.as_deref(), &room);
+        }
+        Route::Files(root, space, rest) => {
+            drop(st);
+            let r = files(&root, method, &rest, &space, &req.body);
+            if r.status >= 400 && r.status != 404 {
+                eprintln!("{method} /v1/files → {}", r.status);
+            }
+            return answer(&mut s, r, Some(&space), &room);
         }
         Route::Now(r) => {
-            if method != "GET" && r.status == 200 && !target.starts_with("/v1/files/") {
+            if method != "GET" && r.status == 200 {
                 cv.notify_all();
             }
             r
         }
-        Route::Wait { space, since, wait, mail } => {
+        Route::Wait { key, space, since, wait, mail } => {
             let end = Instant::now() + Duration::from_secs(wait);
             loop {
+                // Retiré ou révoqué pendant l'attente : plus rien ne lui est donné.
+                if !st.devices.contains_key(&key) {
+                    break error(401, "jeton inconnu");
+                }
                 if let Some(r) = st.news(&space, since, mail) {
                     break r;
                 }
@@ -703,7 +1140,7 @@ fn serve(mut s: TcpStream, shared: Shared) {
     if r.status >= 400 && r.status != 404 {
         eprintln!("{method} {} → {}", target.split('?').next().unwrap_or(""), r.status);
     }
-    write_reply(&mut s, &r);
+    answer(&mut s, r, space.as_deref(), &room);
 }
 
 /// Crée la clé d'administration, lisible par le seul propriétaire.
@@ -836,7 +1273,7 @@ fn main() {
     let (files, tidy) = (dir.join("files"), shared.clone());
     std::thread::spawn(move || loop {
         purge_files(&files, KEEP_FILES);
-        tidy.0.lock().unwrap_or_else(|e| e.into_inner()).social.purge();
+        tidy.0.lock().unwrap_or_else(|e| e.into_inner()).tidy();
         std::thread::sleep(Duration::from_secs(3600));
     });
     let pass = shared.0.lock().unwrap_or_else(|e| e.into_inner()).pass.clone();
@@ -845,9 +1282,19 @@ fn main() {
         pass.purge();
     });
     let listener = TcpListener::bind(&addr).expect("adresse d'écoute indisponible");
-    for s in listener.incoming().flatten() {
+    let seats = gate::Gate::new(MAX_CONNS, MAX_CONNS);
+    for s in listener.incoming() {
+        // Plus de descripteurs libres : l'erreur revient aussitôt, sans cette pause la boucle tournerait à vide.
+        let Ok(s) = s else {
+            std::thread::sleep(Duration::from_millis(50));
+            continue;
+        };
+        let Some(seat) = seats.take("", 1) else { continue };
         let shared = shared.clone();
-        std::thread::spawn(move || serve(s, shared));
+        let _ = std::thread::Builder::new().spawn(move || {
+            let _seat = seat;
+            serve(s, shared)
+        });
     }
 }
 
@@ -871,6 +1318,7 @@ mod tests {
         match s.route(&req(method, target, token, body)) {
             Route::Now(r) => r,
             Route::Pass(a) => s.pass.serve(a, Vec::new()),
+            Route::Files(..) => panic!("fichier inattendu"),
             Route::Wait { .. } => panic!("attente inattendue"),
         }
     }
@@ -936,6 +1384,140 @@ mod tests {
     }
 
     #[test]
+    fn journal_apres_une_coupure() {
+        let (mut s, dir) = state();
+        let b = signup(&mut s, "a@x.fr", A).body;
+        let (space, tok) = (b["space"].as_str().unwrap().to_string(), b["token"].as_str().unwrap().to_string());
+        let put = |s: &mut State, blob: &str| go(s, "POST", "/v1/changes", &tok, json!({"blob": blob}));
+        let blobs = |s: &State| -> Vec<String> {
+            let r = s.changes(&space, 0).unwrap().body;
+            r["items"].as_array().unwrap().iter().map(|i| format!("{}{}", i["seq"], i["blob"].as_str().unwrap())).collect()
+        };
+        for x in ["a", "b", "c"] {
+            put(&mut s, x);
+        }
+        // Coupé au milieu de la dernière ligne : elle disparaît, les suivantes restent.
+        let log = dir.join(format!("{space}.log"));
+        let cut = |n: u64| OpenOptions::new().write(true).open(&log).unwrap().set_len(fs::metadata(&log).unwrap().len() - n).unwrap();
+        cut(5);
+        let mut s = State::open(&dir, 50);
+        assert_eq!(blobs(&s), ["1a", "2b"]);
+        assert_eq!(put(&mut s, "d").body["seq"], 3);
+        put(&mut s, "e");
+        assert_eq!(blobs(&s), ["1a", "2b", "3d", "4e"]);
+        let mut s = State::open(&dir, 50);
+        assert_eq!(blobs(&s), ["1a", "2b", "3d", "4e"]);
+        // Reste d'une écriture ratée, relais en marche.
+        OpenOptions::new().append(true).open(&log).unwrap().write_all(b"{\"seq\":5,\"bl").unwrap();
+        put(&mut s, "f");
+        assert_eq!(blobs(&State::open(&dir, 50)), ["1a", "2b", "3d", "4e", "5f"]);
+        // Journal raccourci dans son dos : refusé, plutôt que mal rangé.
+        cut(3);
+        assert_eq!(put(&mut s, "g").status, 500);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn journal_raccourci() {
+        let (mut s, dir) = state();
+        let b = signup(&mut s, "a@x.fr", A).body;
+        let (space, tok) = (b["space"].as_str().unwrap().to_string(), b["token"].as_str().unwrap().to_string());
+        let put = |s: &mut State, blob: &str| go(s, "POST", "/v1/changes", &tok, json!({"blob": blob}));
+        let cut = |s: &mut State, n: u64| go(s, "DELETE", &format!("/v1/changes?upto={n}"), &tok, Value::Null).status;
+        assert_eq!(cut(&mut s, 0), 400);
+        for x in ["a", "b", "c", "d"] {
+            put(&mut s, x);
+        }
+        // Une réponse déjà préparée se lit encore après.
+        let mut early = s.blocks(&space, 0).unwrap();
+        assert_eq!(cut(&mut s, 4), 400, "le dernier reste");
+        assert_eq!(cut(&mut s, 2), 200);
+        let text = early.blocks.as_mut().unwrap().read(&early.body).unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&text).unwrap()["items"].as_array().unwrap().len(), 4);
+        put(&mut s, "e");
+        for s in [&s, &State::open(&dir, 50)] {
+            let r = s.changes(&space, 0).unwrap().body;
+            let l: Vec<String> = r["items"].as_array().unwrap().iter().map(|i| format!("{}{}", i["seq"], i["blob"].as_str().unwrap())).collect();
+            assert_eq!(l, ["3c", "4d", "5e"]);
+            assert_eq!((r["last"].as_u64(), r["log"].as_u64()), (Some(5), Some(fs::metadata(dir.join(format!("{space}.log"))).unwrap().len())));
+            assert_eq!(s.spaces[&space].size, 3);
+        }
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn nouveau_mot_de_passe() {
+        let (mut s, dir) = state();
+        let b = signup(&mut s, "a@x.fr", A).body;
+        let (space, pc) = (b["space"].as_str().unwrap().to_string(), b["token"].as_str().unwrap().to_string());
+        let tel = go(&mut s, "POST", "/v1/devices", &pc, json!({"name": "tel"})).body["token"].as_str().unwrap().to_string();
+        for x in ["a", "b", "c"] {
+            go(&mut s, "POST", "/v1/changes", &pc, json!({"blob": x}));
+        }
+        let ask = |s: &mut State, auth: &str, upto: u64| go(s, "POST", "/v1/rekey", &pc, json!({"auth": auth, "new": B, "upto": upto, "blobs": ["neuf"], "friends": "f"}));
+        // Mauvais mot de passe, ou changements arrivés entre-temps : rien ne bouge.
+        assert_eq!((ask(&mut s, B, 3).status, ask(&mut s, A, 2).status), (400, 409));
+        assert_eq!(State::open(&dir, 50).changes(&space, 0).unwrap().body["last"], 3);
+        let done = ask(&mut s, A, 3);
+        assert_eq!(done.status, 200);
+        for old in [&tel, &pc] {
+            assert_eq!(go(&mut s, "POST", "/v1/changes", old, json!({"blob": "ancienne clé"})).status, 401);
+        }
+        let pc = done.body["token"].as_str().unwrap().to_string();
+        assert!(!dir.join(format!("{space}.log")).exists());
+        assert_eq!(go(&mut s, "POST", "/v1/changes", &pc, json!({"blob": "suite"})).body["seq"], 5);
+        // Reste d'un essai coupé avant la mise en place : ignoré et retiré.
+        fs::write(dir.join(format!("{space}-2.log")), "{\"seq\":9,\"blob\":\"x\"}\n").unwrap();
+        let mut s = State::open(&dir, 50);
+        assert!(!dir.join(format!("{space}-2.log")).exists());
+        let r = s.changes(&space, 3).unwrap().body;
+        assert_eq!((r["items"][0]["blob"].as_str(), r["items"][1]["seq"].as_u64(), r["last"].as_u64()), (Some("neuf"), Some(5), Some(5)));
+        let login = |s: &mut State, auth: &str| go(s, "POST", "/v1/login", "", json!({"email": "a@x.fr", "auth": auth}));
+        assert_eq!(login(&mut s, A).status, 401);
+        let r = login(&mut s, B);
+        assert_eq!((r.status, r.body["friends"].as_str(), r.body["space"].as_str()), (200, Some("f"), Some(space.as_str())));
+        admin(&mut s, "POST", "/v1/admin/delete", json!({"email": "a@x.fr"}));
+        assert!(!dir.join(format!("{space}-1.log")).exists());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn comptes_abimes_jamais_ecrases() {
+        for name in ["accounts.json", "devices.json"] {
+            let (mut s, dir) = state();
+            signup(&mut s, "a@x.fr", A);
+            let whole = fs::read_to_string(dir.join(name)).unwrap();
+            for bad in [&whole[..whole.len() - 3], "", "null"] {
+                fs::write(dir.join(name), bad).unwrap();
+                assert!(std::panic::catch_unwind(|| State::open(&dir, 50)).is_err(), "{name} : {bad:?}");
+                assert_eq!(fs::read_to_string(dir.join(name)).unwrap(), bad);
+            }
+            fs::write(dir.join(name), whole).unwrap();
+            assert_eq!(State::open(&dir, 50).devices.len(), 1);
+            let _ = fs::remove_dir_all(dir);
+        }
+    }
+
+    #[test]
+    fn cadence_et_vieux_compteurs() {
+        let (mut s, dir) = state();
+        let b = signup(&mut s, "a@x.fr", A).body;
+        let (space, tok) = (b["space"].as_str().unwrap().to_string(), b["token"].as_str().unwrap().to_string());
+        s.spaces.get_mut(&space).unwrap().sends = (now_ms(), MAX_SENDS);
+        let put = |s: &mut State| go(s, "POST", "/v1/changes", &tok, json!({"blob": "x"})).status;
+        assert_eq!(put(&mut s), 429);
+        s.spaces.get_mut(&space).unwrap().sends.0 -= SENDS_WINDOW;
+        assert_eq!(put(&mut s), 200);
+        s.fails.insert("vieux@x.fr".into(), vec![now_ms() - HOUR]);
+        s.fails.insert("neuf@x.fr".into(), vec![now_ms()]);
+        s.tidy();
+        assert_eq!((s.fails.len(), s.signups.len()), (1, 1));
+        assert_eq!(source("2001:db8:1:2:3:4:5:6"), source("2001:db8:1:2::9"));
+        assert_eq!((source("::ffff:192.0.2.1"), source("192.0.2.1")), ("192.0.2.1".into(), "192.0.2.1".into()));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn espaces_separes() {
         let (mut s, dir) = state();
         let a = signup(&mut s, "a@x.fr", A).body;
@@ -957,6 +1539,7 @@ mod tests {
             r.body = body.to_vec();
             match s.route(&r) {
                 Route::Now(r) => r,
+                Route::Files(root, space, rest) => files(&root, method, &rest, &space, body),
                 _ => unreachable!(),
             }
         };
@@ -995,7 +1578,15 @@ mod tests {
             assert_eq!(go(&mut s, "POST", "/v1/login", "", json!({"email": "0@x.fr", "auth": B})).status, 401);
         }
         // Même le bon mot de passe attend : on ne devine pas à la chaîne.
-        assert_eq!(go(&mut s, "POST", "/v1/login", "", json!({"email": "0@x.fr", "auth": A})).status, 429);
+        let good = json!({"email": "0@x.fr", "auth": A});
+        assert_eq!(go(&mut s, "POST", "/v1/login", "", good.clone()).status, 429);
+        // Le propriétaire, lui, entre depuis chez lui ; et cette IP garde droit aux autres comptes.
+        assert_eq!(s.login(&good, "198.51.100.1").status, 200);
+        assert_eq!(go(&mut s, "POST", "/v1/login", "", json!({"email": "1@x.fr", "auth": A})).status, 200);
+        for i in 0..FAILS_IP {
+            s.login(&json!({"email": format!("{i}@y.fr"), "auth": B}), "198.51.100.2");
+        }
+        assert_eq!(s.login(&good, "198.51.100.2").status, 429);
         s.max_accounts = 3;
         s.signups.clear();
         assert_eq!(signup(&mut s, "plein@x.fr", A).status, 503);
@@ -1277,6 +1868,25 @@ mod tests {
         let got = waiting.join().unwrap();
         assert!(start.elapsed() < Duration::from_secs(5));
         assert_eq!((got["social"]["requests"][0]["pseudo"].as_str(), got["last"].as_u64()), (Some("ines"), Some(1)));
+        // Appareil retiré pendant son attente : il ne reçoit pas ce qui suit.
+        let vole = ask("POST", "/v1/devices", &tok, r#"{"name":"vole"}"#)["token"].as_str().unwrap().to_string();
+        let waiting = std::thread::spawn(move || ask("GET", "/v1/changes?since=1&wait=20", &vole, ""));
+        std::thread::sleep(Duration::from_millis(300));
+        let list = ask("GET", "/v1/devices", &tok, "");
+        let id = list["devices"].as_array().unwrap().iter().find(|d| d["name"] == "vole").unwrap()["id"].as_str().unwrap().to_string();
+        ask("DELETE", &format!("/v1/devices/{id}"), &tok, "");
+        ask("POST", "/v1/changes", &tok, r#"{"blob":"apres"}"#);
+        assert_eq!(waiting.join().unwrap(), json!({"error": "jeton inconnu"}));
+        // Gros corps sans jeton : refusé sur les en-têtes, et la réponse arrive entière.
+        assert_eq!(ask("POST", "/v1/changes", "faux", &"x".repeat(3 << 20))["error"], "jeton inconnu");
+        assert_eq!(ask("POST", "/v1/changes", &tok, &json!({"blob": "y".repeat(3 << 20)}).to_string())["seq"], 3);
+        assert_eq!(ask("GET", "/v1/changes?since=2", &tok, "")["items"][0]["blob"].as_str().unwrap().len(), 3 << 20);
+        // Trop de transferts pour un espace : à réessayer, sans gêner les autres.
+        let held = shared.0.lock().unwrap().room.clone().take(sp["space"].as_str().unwrap(), MAX_ROOM).unwrap();
+        assert!(ask("GET", "/v1/changes?since=0", &tok, "")["error"].is_string());
+        assert!(ask("GET", "/v1/devices", &other, "")["error"].is_null());
+        drop(held);
+        assert_eq!(ask("GET", "/v1/changes?since=0", &tok, "")["last"], 3);
         // Administration refusée quand la requête vient par Caddy.
         let key = shared.0.lock().unwrap().admin.clone();
         assert_eq!(ask("GET", "/v1/admin/accounts", &key, "")["error"], "inconnu");

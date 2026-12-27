@@ -98,6 +98,8 @@ fn perform_on(
         }
         curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1 as c_long);
         curl_easy_setopt(c, CURLOPT_MAXREDIRS, 8 as c_long);
+        // Jamais de HTTP en clair, même si un serveur y renvoie.
+        curl_easy_setopt(c, CURLOPT_REDIR_PROTOCOLS, CURLPROTO_HTTPS);
         let mut list: *mut curl_slist = std::ptr::null_mut();
         for h in headers.split("\r\n").filter(|h| !h.trim().is_empty()) {
             let h = cstr(h);
@@ -274,12 +276,13 @@ pub fn stream(host: &str, method: &str, path: &str, headers: &str, body: &[u8], 
         if cancel.load(Ordering::Relaxed) {
             return false;
         }
+        let new = pending.len();
         pending.extend_from_slice(b);
         if status != 200 {
             // Réponse d'erreur : gardée entière (dans la limite) pour son message.
             return pending.len() <= MAX;
         }
-        if let Some(cut) = pending.iter().rposition(|&b| b == b'\n') {
+        if let Some(cut) = pending[new..].iter().rposition(|&b| b == b'\n').map(|i| new + i) {
             let rest = pending.split_off(cut + 1);
             on(String::from_utf8_lossy(&std::mem::replace(&mut pending, rest)).into_owned());
         }

@@ -21,12 +21,12 @@ runs:
     - name: Cache de MINGW64
       if: runner.os == 'Windows'
       id: mingw
-      uses: actions/cache@v4
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
       with:
         path: ${{ runner.temp }}\msys64\mingw64
         key: mingw64-v1-${{ hashFiles('.github/actions/outils/action.yml') }}
     - if: runner.os == 'Windows' && steps.mingw.outputs.cache-hit != 'true'
-      uses: msys2/setup-msys2@v2
+      uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2
       with:
         msystem: MINGW64
         update: true
@@ -56,18 +56,18 @@ runs:
         echo "commit=$(git rev-parse HEAD:third_party/whisper.cpp)" >> "$GITHUB_OUTPUT"
       id: whisper
     - name: Cache de whisper.cpp
-      uses: actions/cache@v4
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
       with:
         path: ${{ runner.temp }}/ccache
         key: whisper-${{ runner.os }}-${{ steps.whisper.outputs.commit }}-${{ hashFiles('build.rs', '.github/actions/outils/action.yml') }}
         restore-keys: whisper-${{ runner.os }}-
 
-    - uses: dtolnay/rust-toolchain@stable
+    - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       with:
         targets: ${{ runner.os == 'Windows' && 'x86_64-pc-windows-gnu' || '' }}
     - name: Cache des dépendances Rust
       id: rust
-      uses: Swatinem/rust-cache@v2
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       with:
         shared-key: ${{ inputs.profil }}
         # tools/package.ps1 compile dans target\package.

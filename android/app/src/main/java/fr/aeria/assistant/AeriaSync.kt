@@ -109,21 +109,22 @@ object AeriaSync {
         }
     }
 
-    /** Lien `aeria://pair#…` du QR code affiché par le dock. */
-    fun pair(c: Context, uri: Uri): Boolean {
-        val frag = uri.fragment ?: uri.encodedFragment ?: return false
+    /** Lien `aeria://pair#…` du QR code affiché par le dock, lu sans rien changer ici ; `null` s'il est illisible. */
+    fun invite(uri: Uri): Account? {
+        val frag = uri.fragment ?: uri.encodedFragment ?: return null
         return try {
             val v = JSONObject(String(Base64.decode(frag, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)))
             val key = Base64.decode(v.getString("k"), Base64.DEFAULT)
-            if (key.size != 32) return false
-            // Nouvel espace : on repart de zéro, tout viendra du serveur.
-            keep(c, v.getString("h"), v.getString("s"), v.getString("t"), key, "", wipe = true, early = true)
-            true
+            // N'importe quelle page web peut ouvrir ce lien : jamais un autre serveur que le nôtre.
+            Account(v.getString("h"), v.getString("s"), v.getString("t"), key, "").takeIf { key.size == 32 && it.host == HOST }
         } catch (e: Exception) {
             Log.w(TAG, "lien de jumelage illisible", e)
-            false
+            null
         }
     }
+
+    /** Rejoint le compte d'un lien, une fois accepté à l'écran. Autre espace : on repart de zéro, tout viendra du serveur. */
+    fun pair(c: Context, a: Account) = keep(c, a.host, a.space, a.token, a.key, "", wipe = true, early = true)
 
     /** « Se déconnecter » : l'accès est effacé d'ici tout de suite, et du serveur dès qu'il y a du réseau. */
     fun quit(c: Context) {
@@ -432,6 +433,25 @@ object AeriaSync {
     @Volatile var online: Boolean? = null
         private set
 
+    private val sending = Any()
+    /** Un envoi au plus (texte clair), et un élément au plus : le serveur refuse au-delà de 8 Mio une fois chiffré. */
+    private const val MAX_SEND = 1 shl 20
+    private const val MAX_ITEM = 5 shl 20
+
+    /** Prochain envoi. Un élément trop gros reste ici : il bloquerait tout ce qui le suit. */
+    internal fun batch(all: List<JSONObject>): List<JSONObject> {
+        val out = mutableListOf<JSONObject>()
+        var size = 0
+        for (ch in all) {
+            val n = ch.toString().toByteArray().size
+            if (n > MAX_ITEM) { Log.w(TAG, "élément trop gros, gardé ici : ${ch.optString("k")}"); continue }
+            if (out.isNotEmpty() && (size + n > MAX_SEND || out.size == 200)) break
+            size += n
+            out += ch
+        }
+        return out
+    }
+
     /** Envoie ce qui attend, puis reçoit les changements (attente de `waitS` s au plus s'il n'y en a pas). */
     private fun exchange(c: Context, waitS: Int, line: Line? = null): Boolean {
         line?.failed = false
@@ -439,8 +459,9 @@ object AeriaSync {
         // Compte changé pendant l'attente : la réponse concerne l'ancien.
         fun stale() = account(c)?.token != a.token
         try {
-            while (true) {
-                val batch = synchronized(this) { ledger(c).outbox.take(200) }
+            // Un seul fil envoie à la fois : sinon les mêmes changements partiraient en double.
+            synchronized(sending) { while (true) {
+                val batch = batch(synchronized(this) { ledger(c).outbox.toList() })
                 if (batch.isEmpty()) break
                 val plain = JSONObject().put("dev", "tel").put("changes", JSONArray(batch)).toString().toByteArray()
                 call(a, "POST", "/v1/changes", JSONObject().put("blob", seal(a, plain)))
@@ -449,7 +470,7 @@ object AeriaSync {
                     l.outbox.removeAll { o -> batch.any { it.toString() == o.toString() } }
                     write(c, "sync", l.json())
                 }
-            }
+            } }
             var more = true
             var changed = false
             var wait = waitS

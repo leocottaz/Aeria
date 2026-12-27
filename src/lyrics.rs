@@ -264,7 +264,8 @@ struct Found {
 
 impl Found {
     fn read(v: &Value) -> Option<Found> {
-        let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        // Des paroles tiennent en quelques dizaines de Ko : plus gros, ce n'en sont pas.
+        let s = |k: &str| v.get(k).and_then(Value::as_str).filter(|s| s.len() <= 256 << 10).unwrap_or("").to_string();
         let f = Found {
             title: s("trackName"),
             artist: s("artistName"),

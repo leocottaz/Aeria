@@ -10,6 +10,7 @@ class PhoneFilesTest {
         assertEquals("passwd", PhoneFiles.safeName("../../etc/passwd"))
         assertEquals("b.txt", PhoneFiles.safeName("C:\\a\\b.txt\n"))
         assertEquals("fichier", PhoneFiles.safeName(".."))
+        assertEquals("facturefdp.apk", PhoneFiles.safeName("facture\u202Efdp.apk"))
         assertEquals("fichier", PhoneFiles.safeName("a/"))
     }
 

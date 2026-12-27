@@ -333,6 +333,8 @@ pub enum Cmd {
     SyncJoin { email: String, password: String, new: bool },
     /// lien de jumelage d'un nouvel appareil
     SyncPair,
+    /// changer le mot de passe du compte
+    SyncPassword { old: String, new: String },
     /// liste des appareils du compte, après avoir retiré celui-ci s'il est donné
     SyncDevices(Option<String>),
     SyncStop,
@@ -501,6 +503,8 @@ const SYNC_PW: usize = 14;
 /// pseudo choisi, et celui d'un ami à ajouter
 const PSEUDO: usize = 15;
 const FRIEND: usize = 16;
+/// nouveau mot de passe du compte
+const SYNC_NEW: usize = 17;
 const WHEN: usize = 100;
 const NOTE: usize = 101;
 
@@ -581,7 +585,7 @@ pub struct Ui {
     hovered: Vec<Act>,
     pressed: Option<Act>,
     mouse: (f32, f32),
-    fields: [Field; 17],
+    fields: [Field; 18],
     draft: Draft,
     popup: Option<Popup>,
     /// champ sous lequel le menu s'ouvre
@@ -709,6 +713,7 @@ impl Ui {
                 Field::secret("Mot de passe"),
                 Field::new("Ton pseudo"),
                 Field::new("Pseudo ou code d'un ami"),
+                Field::secret("Nouveau mot de passe"),
             ],
             md_cache: HashMap::new(),
             thoughts: std::collections::HashSet::new(),
@@ -1128,6 +1133,10 @@ impl Ui {
             self.submit_mode_field();
         } else if f == KEY || f == FREE {
             self.save_key(f);
+        } else if f == SYNC_PW && self.m.sync_on() {
+            self.set_focus(Some(SYNC_NEW));
+        } else if f == SYNC_NEW {
+            self.sync_do(devices::SyncDo::SetPassword);
         } else if f == SYNC_PW {
             self.sync_do(devices::SyncDo::Login);
         } else if f == PSEUDO {

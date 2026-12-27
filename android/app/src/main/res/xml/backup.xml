@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12 et plus. Le jeton et la clé de synchro ne quittent jamais ce téléphone ; les modèles se retéléchargent. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="sync.xml" />
+        <exclude domain="sharedpref" path="leaving.xml" />
+        <exclude domain="file" path="sync.json" />
+        <exclude domain="external" path="models" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="sync.xml" />
+        <exclude domain="sharedpref" path="leaving.xml" />
+        <exclude domain="file" path="sync.json" />
+        <exclude domain="external" path="models" />
+    </device-transfer>
+</data-extraction-rules>
