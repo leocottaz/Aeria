@@ -5,8 +5,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.IBinder
@@ -68,6 +70,11 @@ class LinkService : Service() {
         }
     }
 
+    /** Ces annonces n'arrivent qu'à une appli déjà lancée : d'où leur place ici. */
+    private val battery = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) = PhoneBattery.check(c, i)
+    }
+
     override fun onBind(i: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -76,6 +83,7 @@ class LinkService : Service() {
         wake.setReferenceCounted(false)
         line = Line(wake)
         runCatching { getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(networks) }
+        registerReceiver(battery, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
     }
 
     override fun onStartCommand(i: Intent?, flags: Int, id: Int): Int {
@@ -97,6 +105,7 @@ class LinkService : Service() {
         stop = true
         if (running === this) running = null
         runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(networks) }
+        runCatching { unregisterReceiver(battery) }
         line.cut()
         hurry()
         if (wake.isHeld) wake.release()

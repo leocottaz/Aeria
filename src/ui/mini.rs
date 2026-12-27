@@ -115,7 +115,7 @@ impl Ui {
     }
     /// Une notification attend : la pastille se montre même devant une appli en plein écran.
     pub fn has_notice(&self) -> bool {
-        self.notice.is_some() || self.writing() || self.friend_new()
+        self.notice.is_some() || self.writing() || self.friend_new() || self.low_new()
     }
 
     /// Rappel ou minuteur qui vient de sonner.
@@ -166,11 +166,11 @@ impl Ui {
 
     /// Le mini-dock montre une alerte ou une proposition avec ses boutons.
     pub fn pill_has_buttons(&self) -> bool {
-        self.alarm_shown() || self.has_offer() || self.writing() || self.friend_shown()
+        self.alarm_shown() || self.low_shown() || self.has_offer() || self.writing() || self.friend_shown()
     }
 
-    /// Ce qui s'écrit dans une autre appli, sinon un ami qui toque (il attend), sinon l'alerte, sinon une proposition ;
-    /// une notification passe devant ces trois-là.
+    /// Ce qui s'écrit dans une autre appli, sinon un ami qui toque (il attend), sinon l'alerte, sinon le téléphone
+    /// presque vide, sinon une proposition ; une notification passe devant ces quatre-là.
     fn pill_question(&self) -> Option<Ask> {
         if self.writing() {
             return self.write_ask();
@@ -179,7 +179,7 @@ impl Ui {
             return self.friend_ask();
         }
         let Some(a) = self.alarm() else {
-            return if self.notice.is_none() { self.offer_ask() } else { None };
+            return if self.notice.is_none() { self.low_ask().or_else(|| self.offer_ask()) } else { None };
         };
         let acts = [Act::PillDone(a.id.clone()), Act::PillSnooze(a.id.clone())];
         Some(Ask {
@@ -312,7 +312,7 @@ impl Ui {
 
     /// Le mini-dock a-t-il quelque chose à montrer ?
     pub fn wants_mini(&self) -> bool {
-        self.notice.is_some() || self.writing() || self.friend_shown() || self.has_offer() || self.m.alert_count() > 0 || self.pill_timer().is_some() || self.pill_shelf() > 0 || self.lyric().is_some()
+        self.notice.is_some() || self.writing() || self.friend_shown() || self.low_shown() || self.has_offer() || self.m.alert_count() > 0 || self.pill_timer().is_some() || self.pill_shelf() > 0 || self.lyric().is_some()
     }
 
     /// Taille du mini-dock.

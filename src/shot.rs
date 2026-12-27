@@ -140,6 +140,9 @@ pub fn run(dir: &str) {
         ("copy-phone", State::Mini, Tab::Today, vec![]),
         ("copy-address", State::Mini, Tab::Today, vec![]),
         ("copy-calc", State::Mini, Tab::Today, vec![]),
+        ("low-20", State::Mini, Tab::Today, vec![]),
+        ("low-10", State::Mini, Tab::Today, vec![]),
+        ("low-none", State::Mini, Tab::Today, vec![]),
         ("write-hear", State::Mini, Tab::Today, vec![]),
         ("write-work", State::Mini, Tab::Today, vec![]),
         ("write-done", State::Mini, Tab::Today, vec![]),
@@ -238,6 +241,9 @@ pub fn run(dir: &str) {
                 saved.get_or_insert_with(|| std::mem::take(&mut ui.m.reminders));
                 ui.m.reminders.extend(r.as_object().cloned());
             }
+            "low-20" => ui.low_demo(20, now),
+            "low-10" => ui.low_demo(10, now),
+            "low-none" => ui.low_demo(0, now),
             "alert-timer" => {
                 ui.m.timer_countdown(1000);
                 ui.m.check(crate::clock::now_ms() + 2000);

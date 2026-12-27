@@ -190,12 +190,17 @@ impl Ui {
     }
 
     fn notifications(&mut self, cv: &mut Canvas, r: &Rect) -> f32 {
-        let own = 35.4 + 80.0 + FOOT;
+        let phone = self.m.sync_on();
+        let own = 35.4 + if phone { 120.0 } else { 80.0 } + FOOT;
         let c = self.section(cv, Rect::new(r.x, r.y, r.w, own), "Aeria");
         self.switch(cv, "sound", "Son des notifications", "", self.m.settings.sound, &c, r.y + 35.4);
         let hint = "rappel ou minuteur terminé ; désactivé : quelques secondes, puis une cloche";
         let stay = self.m.settings.alert_stay;
         self.switch(cv, "alertStay", "Garder l'alerte jusqu'à ta réponse", hint, stay, &c, r.y + 75.4);
+        if phone {
+            let on = self.m.settings.phone_low;
+            self.switch(cv, "phoneLow", "Batterie du téléphone", "un mot à 20 %, une alerte à 10 %, quand tu es sur le PC", on, &c, r.y + 115.4);
+        }
 
         // État de l'accès aux notifications : une ligne de plus quand Windows a répondu.
         let status = self.notifs.filter(|s| self.m.settings.app_notifs || *s != Status::Allowed).map(mini::status_text);
@@ -442,6 +447,7 @@ impl Ui {
                     "musicTint" => s.music_tint,
                     "miniLyrics" => s.mini_lyrics,
                     "alertStay" => s.alert_stay,
+                    "phoneLow" => s.phone_low,
                     "appNotifs" => s.app_notifs,
                     "appNotifsText" => s.app_notifs_text,
                     "clipOffer" => s.clip_offer,

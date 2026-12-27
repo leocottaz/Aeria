@@ -103,6 +103,8 @@ pub struct Settings {
     pub mini_lyrics: bool,
     /// rappel ou minuteur sans réponse : l'alerte reste dans le mini-dock (sinon une cloche)
     pub alert_stay: bool,
+    /// prévenir quand la batterie du téléphone est faible
+    pub phone_low: bool,
     /// notifications des autres applis, et leur contenu
     pub app_notifs: bool,
     pub app_notifs_text: bool,
@@ -192,6 +194,7 @@ impl Settings {
             lyrics_open: on("lyricsOpen", true),
             mini_lyrics: on("miniLyrics", true),
             alert_stay: on("alertStay", true),
+            phone_low: on("phoneLow", true),
             app_notifs: on("appNotifs", false),
             app_notifs_text: on("appNotifsText", true),
             clip_offer: crate::offer::ON && on("clipOffer", false),
@@ -392,6 +395,8 @@ pub struct Model {
     pub pc_files: Vec<Map<String, Value>>,
     /// liens envoyés, que le téléphone n'a pas encore montrés (synchronisée)
     pub phone_links: Vec<Map<String, Value>>,
+    /// téléphones presque déchargés (synchronisée)
+    pub phone_low: Vec<Map<String, Value>>,
     /// photos de profil : `me` et les amis
     faces: Vec<Map<String, Value>>,
     /// change avec elles
@@ -432,6 +437,7 @@ impl Model {
             phone_files: list(store.load("phoneFiles")),
             pc_files: list(store.load("pcFiles")),
             phone_links: list(store.load("phoneLinks")),
+            phone_low: list(store.load("phoneLow")),
             faces: list(store.load("faces")),
             faces_rev: 0,
             notes_rev: 0,
@@ -479,6 +485,7 @@ impl Model {
             "phoneFiles" => objects(&self.phone_files),
             "pcFiles" => objects(&self.pc_files),
             "phoneLinks" => objects(&self.phone_links),
+            "phoneLow" => objects(&self.phone_low),
             "faces" => objects(&self.faces),
             "activeMode" => self.active.as_ref().map_or(Value::Null, |(id, t)| json!({"id": id, "since": t})),
             _ => Value::Object(self.raw_settings.clone()),
@@ -585,6 +592,7 @@ impl Model {
                     "phoneFiles" => sync::apply_list(&mut self.phone_files, c),
                     "pcFiles" => sync::apply_list(&mut self.pc_files, c),
                     "phoneLinks" => sync::apply_list(&mut self.phone_links, c),
+                    "phoneLow" => sync::apply_list(&mut self.phone_low, c),
                     "faces" => sync::apply_list(&mut self.faces, c),
                     "settings" => sync::apply_setting(&mut self.raw_settings, c),
                     _ => continue,

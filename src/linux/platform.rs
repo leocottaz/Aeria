@@ -17,6 +17,11 @@ fn xdg(var: &str, home: &str) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(home))
 }
 
+/// Inconnu ici : le dock se fie aux mouvements de la souris.
+pub fn idle_ms() -> Option<f64> {
+    None
+}
+
 /// Texte du presse-papiers (fil de l'interface seulement).
 pub fn clipboard() -> Option<Vec<u16>> {
     unsafe {

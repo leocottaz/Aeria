@@ -20,6 +20,8 @@ use std::sync::mpsc::Receiver;
 use std::time::Instant;
 
 const POLL_MS: f64 = 30.0;
+/// Sans toucher à rien aussi longtemps, plus personne n'est devant le PC.
+const AWAY_MS: f64 = 120_000.0;
 
 pub enum Event {
     Move(f32, f32),
@@ -142,6 +144,8 @@ pub struct Dock {
     release_on_enter: bool,
     /// après un repli manuel, pas de réapparition avant que la souris parte
     wait_leave: bool,
+    /// dernière place de la souris, et depuis quand
+    moved: ((i32, i32), f64),
 }
 
 /// Qui rédige ce qui est dicté (« Dis-le, c'est écrit »).
@@ -200,6 +204,7 @@ impl Dock {
             hold_until: 0.0,
             release_on_enter: false,
             wait_leave: false,
+            moved: ((0, 0), 0.0),
         };
         d.read_screen();
         d.frame = d.target(State::Hidden);
@@ -754,6 +759,9 @@ impl Dock {
     /// Toutes les 30 ms : bord haut de l'écran, survol, repli automatique.
     fn poll(&mut self) {
         let p = self.host.mouse();
+        if p != self.moved.0 {
+            self.moved = (p, self.now());
+        }
         if self.drag.is_some() {
             return self.drag_step(p);
         }
@@ -1148,6 +1156,7 @@ impl Dock {
             if now >= next_tick {
                 // Calé sur le changement de seconde, comme l'horloge et le minuteur.
                 next_tick = now + 1005.0 - (crate::clock::now_ms() % 1000) as f64;
+                self.ui.away = platform::idle_ms().unwrap_or(now - self.moved.1) > AWAY_MS;
                 if self.ui.tick(now) && self.ui.m.settings.sound {
                     platform::chime();
                 }

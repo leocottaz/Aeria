@@ -13,6 +13,7 @@ mod chat;
 mod field;
 mod film;
 mod friends;
+mod low;
 mod mini;
 mod moment;
 mod music;
@@ -120,6 +121,8 @@ pub enum Act {
     Focus(usize),
     AlertSnooze,
     AlertDone,
+    /// « OK » de l'alerte du téléphone presque vide
+    LowOk,
     /// boutons de l'alerte du mini-dock (id du rappel, ou « timer »)
     PillDone(String),
     PillSnooze(String),
@@ -558,6 +561,9 @@ pub struct Ui {
     pill: mini::Pill,
     notice: Option<mini::Notice>,
     offers: offer::Offers,
+    low: low::Low,
+    /// personne devant le PC depuis un moment (`Dock`)
+    pub away: bool,
     write: Option<write::Write>,
     /// réponse de Windows à la demande d'accès aux notifications
     notifs: Option<Status>,
@@ -652,6 +658,8 @@ impl Ui {
             chat: Chat::load(&m),
             music: music::Music::new(&Theme::new(&m.settings)),
             t: Theme::new(&m.settings),
+            low: low::Low::new(&m),
+            away: false,
             m,
             state: State::Hidden,
             pinned: false,
@@ -1164,6 +1172,7 @@ impl Ui {
                 let Some(id) = self.m.alerts.last().map(|a| a.id.clone()) else { return };
                 self.answer_alert(&id, a == Act::AlertDone);
             }
+            Act::LowOk => self.low_ok(),
             Act::PillDone(id) => self.answer_pill(&id, true),
             Act::PillSnooze(id) => self.answer_pill(&id, false),
             Act::Offer(label) => self.accept_offer(label),
@@ -1385,6 +1394,7 @@ impl Ui {
             self.run_write();
         }
         self.cmds.push(Cmd::Mini);
+        self.low_tick();
         self.phone_tick(now);
         self.friends_tick();
         if self.state != State::Hidden {

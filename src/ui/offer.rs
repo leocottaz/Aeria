@@ -60,6 +60,7 @@ impl Ui {
             && !self.writing()
             && !self.alarm_shown()
             && !self.friend_shown()
+            && !self.low_shown()
     }
 
     /// Texte qui vient d'être copié.

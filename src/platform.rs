@@ -166,6 +166,14 @@ pub fn set_autostart(on: bool) {
     }
 }
 
+/// Temps depuis la dernière touche ou le dernier mouvement de souris (ms).
+pub fn idle_ms() -> Option<f64> {
+    use windows::Win32::System::SystemInformation::GetTickCount;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    let mut i = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    unsafe { GetLastInputInfo(&mut i).as_bool().then(|| GetTickCount().wrapping_sub(i.dwTime) as f64) }
+}
+
 /// Son de notification du thème Windows.
 pub fn chime() {
     unsafe {

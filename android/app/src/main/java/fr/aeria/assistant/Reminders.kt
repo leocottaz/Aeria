@@ -186,6 +186,7 @@ class SyncJob : JobService() {
         Thread {
             // Réception instantanée arrêtée par le téléphone, ou connexion morte : on la relance.
             LinkService.plan(this)
+            PhoneBattery.check(this)
             AeriaSync.syncBlocking(this)
             Reminders.check(this)
             jobFinished(p, false)
