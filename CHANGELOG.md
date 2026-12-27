@@ -13,6 +13,10 @@ Les versions 1.4.0 et précédentes (version C++) : voir les
 
 ## 2.6.2
 
+- Aeria à été entièrement refactorisé pour simplifier le travail du développeur
+
+## 2.6.2
+
 **Nouveautés :**
 - Changer le mot de passe du compte (Réglages › Compte) : tes données sont rechiffrées et tes autres appareils déconnectés, utile après une perte ou un vol
 - Un mode qui ouvre un programme ou un fichier prévient quand le téléphone peut le démarrer
