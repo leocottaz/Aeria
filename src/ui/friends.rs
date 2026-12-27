@@ -18,8 +18,12 @@ const FRESH: i64 = 600_000;
 const STALE: i64 = 3_600_000;
 /// Trace d'un passage manqué.
 const TRACE: i64 = 86_400_000;
-/// Entre deux toc toc chez le même ami.
+/// Entre deux toc toc chez le même ami, puis après sa réponse.
 const AGAIN: f64 = 30_000.0;
+/// Il a répondu « 5 min » : on le laisse arriver.
+const SOON: i64 = 300_000;
+/// Marge laissée à l'ami quand on compte ces temps chez soi : le réseau et les horloges ne sont pas exacts.
+const SLACK: i64 = 5_000;
 /// Une demande d'ami reste dans la pastille ce temps-là, puis attend dans la page Compte.
 const REQUEST: f64 = 30_000.0;
 /// Un nouveau venu se montre aussi devant une appli en plein écran, un court instant.
@@ -39,6 +43,7 @@ const BODY: Style = text(12.0, 400);
 const NAME: Style = text(13.0, 550);
 const SMALL: Style = text(11.5, 400);
 const BUTTON: Style = text(13.0, 400);
+const COUNT: Style = text(12.0, 600);
 const HEAD: Style = text(11.0, 700).spaced(0.6);
 const ROW: f32 = 46.0;
 /// ligne de la carte d'Aujourd'hui, et ses boutons de réponse
@@ -101,6 +106,10 @@ pub(super) struct Friends {
     note: Option<(String, bool)>,
     /// toc toc envoyés : ami → quand
     knocked: HashMap<String, f64>,
+    /// ami qui a répondu → quand on pourra retoquer
+    rest: HashMap<String, f64>,
+    /// ami → son dernier toc toc admis, et jusqu'à quand les suivants sont ignorés (heure du relais)
+    calls: HashMap<String, (String, i64)>,
     /// dernière réponse de chacun
     told: HashMap<String, (Answer, i64)>,
     /// messages traités, que le relais n'a pas encore effacés
@@ -248,9 +257,10 @@ impl Ui {
     fn read_mail(&mut self) {
         let wall = crate::clock::now_ms();
         let Some(c) = &self.friends.circle else { return };
-        let todo: Vec<(String, String, String, i64, Msg)> = (c.mail.iter().filter(|m| !self.friends.done.contains(&m.id)))
+        let mut todo: Vec<(String, String, String, i64, Msg)> = (c.mail.iter().filter(|m| !self.friends.done.contains(&m.id)))
             .filter_map(|m| Some((m.id.clone(), m.from.clone(), at(&c.friend(&m.from)?.pseudo), m.t, m.msg.clone())))
             .collect();
+        todo.retain(|(id, from, _, t, msg)| *msg != Msg::Knock || self.admits(id, from, *t));
         for (i, (id, from, who, t, msg)) in todo.iter().enumerate() {
             match msg {
                 // Déjà accepté : seul l'effacement a manqué.
@@ -275,6 +285,11 @@ impl Ui {
                 }
                 Msg::Answer(a) => {
                     self.erase(id);
+                    // Il a répondu : un temps de repos avant de retoquer (« 5 min » a le sien, voir `coming`).
+                    self.friends.knocked.remove(from);
+                    if *a != Answer::Soon {
+                        self.friends.rest.insert(from.clone(), self.now + AGAIN - (wall - t).max(0) as f64);
+                    }
                     if wall - t < STALE {
                         self.friends.told.insert(from.clone(), (*a, *t));
                         self.tell(format!("{who} {}", a.told()));
@@ -285,6 +300,10 @@ impl Ui {
                     if todo[i + 1..].iter().any(|l| l.1 == *from && l.4 == Msg::Knock) {
                         self.erase(id);
                     } else {
+                        // Le voilà : ses « 5 min » n'ont plus cours.
+                        if self.friends.told.get(from).is_some_and(|a| a.0 == Answer::Soon && a.1 < *t) {
+                            self.friends.told.remove(from);
+                        }
                         self.announce_with(id, format!("Toc toc ! C'est {who}"), Cmd::Knock);
                     }
                 }
@@ -300,6 +319,21 @@ impl Ui {
                 }
             }
         }
+    }
+
+    /// Toc toc trop rapproché : effacé sans rien montrer. Son dock l'empêche déjà, mais il a pu redémarrer, ou être modifié ;
+    /// le relais, lui, ne sait pas lire les messages.
+    fn admits(&mut self, id: &str, from: &str, t: i64) -> bool {
+        match self.friends.calls.get(from) {
+            Some((last, _)) if last == id => return true,
+            Some((_, until)) if t < *until => {
+                self.erase(id);
+                return false;
+            }
+            _ => {}
+        }
+        self.friends.calls.insert(from.into(), (id.into(), t + AGAIN as i64 - SLACK));
+        true
     }
 
     /// Demande ou toc toc : un son et la pastille la première fois ; dock ouvert, un message.
@@ -798,13 +832,18 @@ impl Ui {
             }
             FriendDo::Unblock(uid) => self.social("POST", verb(&uid, "unblock"), Value::Null, Want::Other),
             FriendDo::Knock(uid) => {
-                if self.waits(&uid) {
-                    return;
+                if let Some(n) = self.coming(&uid) {
+                    return self.say(&format!("A répondu « 5 min » : encore {n} min"));
+                }
+                if let Some(ms) = self.rests(&uid) {
+                    return self.say(&format!("Déjà toqué : réessaie dans {}", secs(ms)));
                 }
                 if !self.write_to(&uid, Msg::Knock, Want::Knock(uid.clone())) {
                     return self.say("Sa clé a changé : retire cet ami, puis rajoute-le");
                 }
                 self.friends.told.remove(&uid);
+                // On l'appelle : il peut toquer à son tour.
+                self.friends.calls.remove(&uid);
                 if self.friends.missed.remove(&uid).is_some() {
                     self.save_missed();
                 }
@@ -842,15 +881,31 @@ impl Ui {
                 let from = self.knocks().into_iter().find(|l| l.id == id).map(|l| l.from.clone());
                 let Some(from) = from else { return };
                 self.erase(&id);
+                let quiet = if a == Answer::Soon { SOON } else { AGAIN as i64 };
+                self.friends.calls.insert(from.clone(), (id, crate::clock::now_ms() + quiet - SLACK));
                 self.write_to(&from, Msg::Answer(a), Want::Other);
             }
         }
         self.cmds.push(Cmd::Mini);
     }
 
-    /// A-t-on toqué chez lui il y a moins de 30 s ?
-    fn waits(&self, uid: &str) -> bool {
-        self.friends.knocked.get(uid).is_some_and(|t| self.now - t < AGAIN)
+    /// Minutes restantes s'il a répondu « 5 min » ; `None` : passées, ou il a dit autre chose.
+    fn coming(&self, uid: &str) -> Option<i64> {
+        let (a, t) = self.friends.told.get(uid)?;
+        let left = SOON - (self.wall - t).max(0);
+        (*a == Answer::Soon && left > 0).then_some((left + 59_999) / 60_000)
+    }
+    /// Temps (ms) avant de pouvoir retoquer : 30 s après le toc toc, puis 30 s après sa réponse.
+    fn rests(&self, uid: &str) -> Option<f64> {
+        let f = &self.friends;
+        let end = f.knocked.get(uid).map(|t| t + AGAIN).into_iter().chain(f.rest.get(uid).copied()).fold(0.0, f64::max);
+        Some(end - self.now).filter(|ms| *ms > 0.0)
+    }
+    /// Secondes à afficher sur le bouton Toquer ; redessine à la suivante.
+    fn countdown(&mut self, uid: &str) -> Option<String> {
+        let ms = self.rests(uid)?;
+        self.soon((ms - 1.0).rem_euclid(1000.0) + 1.0);
+        Some(secs(ms))
     }
 
     // -------------------------------------------------------------- pastille
@@ -960,9 +1015,12 @@ impl Ui {
         }
         let fresh = |t: i64, max: i64| self.wall - t < max;
         if let Some((a, t)) = f.told.get(&p.uid).filter(|x| fresh(x.1, FRESH)) {
+            if let Some(n) = self.coming(&p.uid) {
+                return (format!("Arrive dans {n} min"), true);
+            }
             let say = match a {
                 Answer::Yes => "Est là 👍",
-                Answer::Soon => "Arrive dans 5 min",
+                Answer::Soon => "Avait dit 5 min",
                 Answer::Busy => "Pas dispo",
             };
             return (format!("{say} · {}", crate::clock::fmt_time(*t)), true);
@@ -1013,8 +1071,16 @@ impl Ui {
             let mut right = ix + iw;
             if knock.is_none() && !p.odd {
                 let b = Rect::new(right - 30.0, cy - 15.0, 30.0, 30.0);
-                let sent = self.waits(&p.uid);
-                self.icon_button(cv, Act::Friend(FriendDo::Knock(p.uid.clone())), &b, if sent { "check" } else { "bell" }, 0.0);
+                let act = Act::Friend(FriendDo::Knock(p.uid.clone()));
+                if self.coming(&p.uid).is_some() {
+                    self.icon_button(cv, act, &b, "timer", 0.0);
+                } else if let Some(s) = self.countdown(&p.uid) {
+                    let w = cv.width(&s, &COUNT);
+                    cv.text(&s, &COUNT, b.cx() - w / 2.0, cy - COUNT.line / 2.0, w + 2.0, self.t.fg2);
+                    self.button(cv, act, &b);
+                } else {
+                    self.icon_button(cv, act, &b, "bell", 0.0);
+                }
                 right = b.x;
             }
             let (bx, room) = (ix + 38.0, right - ix - 44.0);
@@ -1137,7 +1203,7 @@ impl Ui {
             let (say, lit) = self.about(p);
             let mut acts = vec![("Bloquer", FriendDo::Block(p.uid.clone())), ("Retirer", FriendDo::Remove(p.uid.clone()))];
             if !p.odd {
-                acts.push((if self.waits(&p.uid) { "Toqué" } else { "Toquer" }, FriendDo::Knock(p.uid.clone())));
+                acts.push((if self.coming(&p.uid).is_some() { "Arrive" } else { "Toquer" }, FriendDo::Knock(p.uid.clone())));
             }
             if giving {
                 acts = if p.odd { vec![] } else { vec![("Envoyer", FriendDo::Give(p.uid.clone()))] };
@@ -1182,8 +1248,13 @@ impl Ui {
             let mut right = c.right();
             for (label, d) in acts {
                 let sure = confirm.as_ref().is_some_and(|x| x.0 == d && self.now < x.1);
-                let label = if sure { "Sûr ?" } else { label };
-                let bw = cv.width(label, &BUTTON) + 18.0;
+                let left = match &d {
+                    FriendDo::Knock(u) if self.coming(u).is_none() => self.countdown(u),
+                    _ => None,
+                };
+                // Largeur gardée pendant le compte : les boutons voisins ne bougent pas.
+                let bw = cv.width(if sure { "Sûr ?" } else { label }, &BUTTON) + 18.0;
+                let label = if sure { "Sûr ?" } else { left.as_deref().unwrap_or(label) };
                 self.ghost(cv, Act::Friend(d), label, &Rect::new(right - bw, cy - 15.0, bw, 30.0));
                 right -= bw + 5.0;
             }
@@ -1200,6 +1271,11 @@ impl Ui {
         self.switch(cv, "friendKnock", "Laisser mes amis toquer", hint, self.m.settings.friend_knock, &c, y);
         h
     }
+}
+
+/// « 24 s », arrondi au-dessus : jamais « 0 s ».
+fn secs(ms: f64) -> String {
+    format!("{} s", (ms / 1000.0).ceil())
 }
 
 /// Première lettre en majuscule.
@@ -1252,6 +1328,12 @@ impl Ui {
                 v["mail"] = json!([mail("m3", "ca", 2, Msg::Offer(demo_files("a", &[("Photos du lac.zip", 38_400_000)])), 2000)]);
             }
             "friends-answer" => v["mail"] = json!([mail("m2", "ca", 2, Msg::Answer(Answer::Soon), 1000)]),
+            // Il a répondu : encore quelques secondes avant de retoquer.
+            "friends-answered" => {
+                self.friends_demo("friends", now);
+                self.friend_do(FriendDo::Knock("ca".into()));
+                v["mail"] = json!([mail("m4", "ca", 2, Msg::Answer(Answer::Yes), 1000)]);
+            }
             "friends-page" => {
                 v["requests"] = json!([who("sa", "sacha", 5)]);
                 v["sent"] = json!([who("ma", "malo", 6)]);
@@ -1262,6 +1344,11 @@ impl Ui {
             _ => {}
         }
         self.friends_news(&v, now);
+        if name == "friends-wait" {
+            self.friend_do(FriendDo::Knock("ca".into()));
+            self.now += 18_000.0;
+            self.friend_do(FriendDo::Knock("ca".into()));
+        }
     }
 }
 
@@ -1388,14 +1475,51 @@ mod tests {
         assert_eq!(b.asked().len(), 1);
         // Échec : on peut réessayer tout de suite.
         b.ui.friends_done(Want::Knock("ca".into()), Err("serveur injoignable".into()), b.now);
-        assert!(!b.ui.waits("ca"));
+        assert!(b.ui.rests("ca").is_none());
         // Sa réponse s'affiche dans la pastille du dock rangé, puis dans la carte.
+        b.click(FriendDo::Knock("ca".into()));
+        assert!(b.ui.rests("ca").is_some());
+        b.asked();
         b.ui.set_state(State::Mini, b.now);
         b.news("friends-answer");
         assert!(b.ui.has_notice() && !b.ui.pill_has_buttons());
         assert_eq!(b.asked(), ["DELETE /v1/mail/m2"]);
         let ca = b.ui.friends.circle.as_ref().unwrap().friend("ca").unwrap().clone();
-        assert!(b.ui.about(&ca).0.starts_with("Arrive dans 5 min"));
+        assert!(b.ui.about(&ca).0.starts_with("Arrive dans 5 min") && b.ui.rests("ca").is_none());
+        // Il a dit « 5 min » : on ne retoque pas avant, sauf s'il toque lui-même.
+        b.ui.set_state(State::Panel, b.now);
+        b.click(FriendDo::Knock("ca".into()));
+        assert!(b.asked().is_empty() && b.ui.coming("ca") == Some(5));
+        let t = b.ui.wall;
+        b.ui.friends.told.insert("ca".into(), (Answer::Soon, t - 200_000));
+        assert_eq!(b.ui.about(&ca).0, "Arrive dans 2 min");
+        b.news("friends-knock");
+        assert!(b.ui.coming("ca").is_none());
+        b.news("friends");
+        b.asked();
+        b.ui.friends.told.insert("ca".into(), (Answer::Soon, t - SOON));
+        assert!(b.ui.about(&ca).0.starts_with("Avait dit 5 min"));
+        b.click(FriendDo::Knock("ca".into()));
+        assert_eq!(b.asked(), ["POST /v1/mail/ca"]);
+        assert!(b.ui.about(&ca).0.starts_with("Toqué"));
+        // Après toute autre réponse, 30 s de repos, comptées sur le bouton et redessinées chaque seconde.
+        b.now += 20_000.0;
+        b.news("friends-answered");
+        b.asked();
+        b.draw();
+        let left = b.ui.rests("ca").unwrap();
+        assert!((27_000.0..=29_000.0).contains(&left), "{left}");
+        assert!(b.ui.next <= b.now + 1000.0);
+        b.click(FriendDo::Knock("ca".into()));
+        assert!(b.asked().is_empty());
+        b.now += b.ui.rests("ca").unwrap() + 1.0;
+        b.click(FriendDo::Knock("ca".into()));
+        assert_eq!(b.asked(), ["POST /v1/mail/ca"]);
+    }
+
+    #[test]
+    fn secondes_restantes() {
+        assert_eq!([30_000.0, 29_000.5, 29_000.0, 1.0].map(secs), ["30 s", "30 s", "29 s", "1 s"]);
     }
 
     #[test]
@@ -1441,6 +1565,43 @@ mod tests {
             let friends = json!([{"uid": "ca", "pseudo": "camille", "key": his.public(), "t": 1}]);
             self.ui.friends_news(&json!({"ver": 3, "pseudo": "leo", "friends": friends, "mail": mail}), self.now);
         }
+    }
+
+    /// Même si le dock de l'ami laisse passer des rafales, le nôtre ne sonne qu'une fois.
+    #[test]
+    fn toc_toc_en_rafale() {
+        let mut b = Bench::new("rafale");
+        let rings = |b: &mut Bench| std::mem::take(&mut b.ui.cmds).iter().filter(|c| **c == Cmd::Knock).count();
+        let shown = |b: &Bench| b.ui.knocks().iter().map(|l| l.id.clone()).collect::<Vec<_>>();
+        let k = |id| (id, Msg::Knock);
+        b.mail(&[k("k1"), k("k2")]);
+        assert_eq!((rings(&mut b), shown(&b)), (1, vec!["k1".to_string()]));
+        b.mail(&[k("k1"), k("k3")]);
+        assert_eq!((rings(&mut b), shown(&b)), (0, vec!["k1".to_string()]), "le premier reste affiché");
+        // Passé le délai, il peut insister.
+        b.ui.friends.calls.get_mut("ca").unwrap().1 = 0;
+        b.mail(&[k("k1"), k("k4")]);
+        assert_eq!((rings(&mut b), shown(&b)), (1, vec!["k4".to_string()]));
+        // Après une réponse : 30 s, ou 5 min si c'est ce qu'on a dit.
+        for (id, next, a, ms) in [("k4", "k5", Answer::Yes, AGAIN as i64), ("k6", "k7", Answer::Soon, SOON)] {
+            b.ui.friend_do(FriendDo::Reply(id.into(), a));
+            let left = b.ui.friends.calls["ca"].1 - crate::clock::now_ms();
+            assert!((ms - SLACK - 2_000..=ms - SLACK).contains(&left), "{left}");
+            rings(&mut b);
+            b.mail(&[k(next)]);
+            assert_eq!((rings(&mut b), shown(&b).len()), (0, 0));
+            assert!(b.ui.friends.missed.is_empty());
+            if a == Answer::Yes {
+                b.ui.friends.calls.get_mut("ca").unwrap().1 = 0;
+                b.mail(&[k("k6")]);
+                assert_eq!(rings(&mut b), 1);
+            }
+        }
+        // On toque chez lui : il peut toquer à son tour.
+        b.ui.friend_do(FriendDo::Knock("ca".into()));
+        rings(&mut b);
+        b.mail(&[k("k8")]);
+        assert_eq!(rings(&mut b), 1);
     }
 
     #[test]
@@ -1782,6 +1943,41 @@ mod tests {
         let id = lea.ui.friends.outs[0].bundle.id.clone();
         lea.ui.friend_do(FriendDo::Cancel(id));
         both(&mut lea, &mut bob, "annulation", &|_, b| b.ui.friends.ins.is_empty() && std::fs::read_dir(&b.inbox).unwrap().count() == 2);
+
+        // `AERIA_BIG_MB=1000` : un fichier de cette taille passe aussi, comparé morceau par morceau (long : pas par défaut).
+        if let Some(mb) = std::env::var("AERIA_BIG_MB").ok().and_then(|v| v.parse::<usize>().ok()) {
+            use std::io::{Read, Write};
+            let path = root.join("Enorme.bin");
+            let mut f = std::fs::File::create(&path).unwrap();
+            for n in 0..mb {
+                let mut block = data[..1_000_000].to_vec();
+                block[..8].copy_from_slice(&(n as u64).to_le_bytes());
+                f.write_all(&block).unwrap();
+            }
+            drop(f);
+            bob.got.clear();
+            lea.ui.offer_files(&uid, &[path.clone()]);
+            both(&mut lea, &mut bob, "gros : proposition", &|_, b| !b.ui.offers().is_empty());
+            let mail = bob.ui.offers()[0].0.id.clone();
+            bob.ui.friend_do(FriendDo::Take(mail));
+            let start = std::time::Instant::now();
+            while bob.got.is_empty() && start.elapsed().as_secs() < 400 {
+                lea.until("", |_| true);
+                bob.until("", |_| true);
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            println!("{mb} Mo arrivés en {} ms", start.elapsed().as_millis());
+            let (mut a, mut b) = (std::fs::File::open(&path).unwrap(), std::fs::File::open(&bob.got[0]).unwrap());
+            assert_eq!(a.metadata().unwrap().len(), b.metadata().unwrap().len());
+            let (mut x, mut y) = (vec![0; 1_000_000], vec![0; 1_000_000]);
+            for n in 0..mb {
+                a.read_exact(&mut x).unwrap();
+                b.read_exact(&mut y).unwrap();
+                assert!(x == y, "différent au bloc {n}");
+            }
+            println!("fichier arrivé identique");
+            return;
+        }
 
         // Laisse un envoi de 100 Mo tout juste accepté, que de vrais docks d'essai feront passer.
         let cent = root.join("Cent.bin");

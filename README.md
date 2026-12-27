@@ -59,7 +59,7 @@ Tes rappels, notes et clés sont conservés quand tu désinstalles ou mets à jo
   PC) et envoyée chiffrée à tes amis.
 - **Fichiers à un ami** : glisse-les sur le dock et lâche-les sur la carte à son nom. S'il accepte, ils passent en direct,
   chiffrés, sans être gardés sur le serveur : les deux PC doivent être allumés, et l'envoi reprend après une coupure
-  (20 fichiers à la fois, 100 Mo chacun, 500 Mo en tout). Ils arrivent dans Téléchargements/Aeria.
+  (20 fichiers à la fois, 1 Go chacun, 2 Go en tout). Ils arrivent dans Téléchargements/Aeria.
 - Linux : pas de notifications des autres applis (aucun bureau ne permet de les relire), pas de mise à jour
   automatique (installe le nouveau paquet), capture d'écran impossible sous Wayland.
 

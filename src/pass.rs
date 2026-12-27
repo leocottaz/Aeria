@@ -1,5 +1,5 @@
 //! Fichiers envoyés en direct à un ami (« Toc toc »). Rien ne part avant son accord, et le relais ne garde rien
-//! (`server/src/pass.rs`) : celui qui reçoit demande les morceaux un par un, l'autre les dépose dans l'ordre.
+//! (`server/src/pass.rs`) : celui qui reçoit demande les morceaux, l'autre les dépose, quelques-uns à la fois (`LINES`).
 //! Coupure ou dock relancé : la réception reprend après le dernier morceau écrit sur le disque, l'envoi suit.
 //!
 //! Un dépôt = un envoi (`Bundle`), même à plusieurs fichiers : leurs morceaux se suivent. Le contenu est chiffré avec
@@ -9,17 +9,18 @@ use crate::feed::{Feed, News as Feeds};
 use crate::relay::{self, Account, Event};
 use crate::sync;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 /// Fichiers par envoi, taille d'un fichier et de l'envoi, au plus.
 const MAX_FILES: usize = 20;
-const MAX_FILE: u64 = 100_000_000;
-const MAX_SIZE: u64 = 500_000_000;
+const MAX_FILE: u64 = 1_000_000_000;
+/// Le relais compte 1000 morceaux par envoi : pas plus de 2 Go sans le changer.
+const MAX_SIZE: u64 = 2_000_000_000;
 /// Taille d'un morceau avant chiffrement (le relais en refuse de plus gros).
 const PART: u64 = 2 << 20;
 
@@ -194,16 +195,18 @@ impl Runner {
                     feed.send(Feeds::Sync(Event::Pass(id.clone(), n)));
                 }
             };
-            let mut wire = relay::Wire::new(a);
-            let mut net = |method: &str, path: &str, body: &[u8]| match wire.ask(method, path, body) {
-                Ok((200, b)) => Ok(b),
-                Ok((s, b)) => {
-                    let v: Value = serde_json::from_slice(&b).unwrap_or_default();
-                    Err(No::read(s, v["error"].as_str().unwrap_or("")))
-                }
-                Err(e) => Err(No::Later(e)),
+            let line = || -> Net {
+                let mut wire = relay::Wire::new(a.clone());
+                Box::new(move |method, path, body| match wire.ask(method, path, body) {
+                    Ok((200, b)) => Ok(b),
+                    Ok((s, b)) => {
+                        let v: Value = serde_json::from_slice(&b).unwrap_or_default();
+                        Err(No::read(s, v["error"].as_str().unwrap_or("")))
+                    }
+                    Err(e) => Err(No::Later(e)),
+                })
             };
-            let mut job = Job { stop: &stop, step: &mut |p| tell(News::Pct(p)), net: &mut net };
+            let job = Job { stop: &stop, step: &|p| tell(News::Pct(p)), line: &line };
             match &what {
                 Do::Send(o) => {
                     if let Err(e) = job.upload(o) {
@@ -252,16 +255,53 @@ impl No {
     }
 }
 
-type Net<'a> = &'a mut dyn FnMut(&str, &str, &[u8]) -> Result<Vec<u8>, No>;
+/// Une connexion au relais : méthode, adresse, contenu.
+type Net<'a> = Box<dyn FnMut(&str, &str, &[u8]) -> Result<Vec<u8>, No> + 'a>;
 
-struct Job<'a> {
+/// Morceaux en route en même temps, chacun sur sa connexion : sinon chaque aller-retour jusqu'au relais est du temps
+/// perdu. Un relais d'avant ne le permet pas ; ils passent alors un par un.
+const LINES: usize = 3;
+
+struct Job<'a, 'n> {
     stop: &'a AtomicBool,
-    step: &'a mut dyn FnMut(u8),
-    /// méthode, adresse, contenu
-    net: Net<'a>,
+    step: &'a (dyn Fn(u8) + Sync),
+    /// ouvre une connexion, pour le fil qui l'appelle
+    line: &'a (dyn Fn() -> Net<'n> + Sync),
 }
 
-impl Job<'_> {
+/// Envoi en cours, partagé entre ses connexions.
+#[derive(Default)]
+struct Giving {
+    /// morceaux que le relais attend, d'après sa dernière réponse
+    free: VecDeque<usize>,
+    flying: BTreeSet<usize>,
+    done: HashMap<usize, Instant>,
+    /// une connexion demande au relais ce qu'il attend
+    asking: bool,
+    err: Option<String>,
+}
+
+/// Réception en cours, partagée entre ses connexions et le fil qui écrit.
+struct Taking {
+    /// prochain morceau à demander ; ceux d'avant `have` sont sur le disque
+    next: usize,
+    have: usize,
+    /// arrivés, pas encore écrits
+    got: BTreeMap<usize, Vec<u8>>,
+    /// passage fermé : à rouvrir
+    again: bool,
+    err: Option<String>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+/// Attend un changement ; revient de temps en temps voir si tout est annulé.
+fn sleep<'g, T>(cv: &Condvar, g: MutexGuard<'g, T>) -> MutexGuard<'g, T> {
+    cv.wait_timeout(g, Duration::from_millis(200)).unwrap_or_else(|e| e.into_inner()).0
+}
+
+impl Job<'_, '_> {
     fn stopped(&self) -> bool {
         self.stop.load(Ordering::SeqCst)
     }
@@ -275,90 +315,145 @@ impl Job<'_> {
     }
 
     /// Dépose les morceaux que le relais demande, jusqu'à ce qu'on l'arrête (l'ami a tout reçu). Erreur = abandon.
-    fn upload(&mut self, o: &Out) -> Result<(), String> {
-        let (b, parts) = (&o.bundle, o.bundle.parts());
+    fn upload(&self, o: &Out) -> Result<(), String> {
+        let (flow, moved, parts) = (Mutex::new(Giving::default()), Condvar::new(), o.bundle.parts());
+        std::thread::scope(|s| {
+            for _ in 0..LINES {
+                s.spawn(|| {
+                    if let Err(e) = self.give(o, &parts, &flow, &moved) {
+                        lock(&flow).err.get_or_insert(e);
+                        moved.notify_all();
+                    }
+                });
+            }
+        });
+        let e = lock(&flow).err.take();
+        e.map_or(Ok(()), Err)
+    }
+
+    /// Une des connexions de l'envoi.
+    fn give(&self, o: &Out, parts: &[(usize, u64, u64)], flow: &Mutex<Giving>, moved: &Condvar) -> Result<(), String> {
+        let (b, mut net, mut pause) = (&o.bundle, (self.line)(), 2);
         let base = format!("/v1/pass/{}", b.id);
-        let want = |r: Vec<u8>| serde_json::from_slice::<Value>(&r).unwrap_or_default()["want"].as_u64();
-        let mut pause = 2;
-        while !self.stopped() {
-            let mut r = (self.net)("GET", &format!("{base}?wait=25"), &[]).map(want);
-            while let Ok(Some(n)) = r {
-                let n = n as usize;
-                let Some(&(file, from, len)) = parts.get(n) else {
-                    self.nap(5); // tout est parti : l'ami peut encore redemander la fin
-                    break;
-                };
-                if self.stopped() {
+        loop {
+            // Un morceau à déposer ; sinon, si rien n'est en route, demander au relais ce qu'il attend.
+            let mut f = lock(flow);
+            let part = loop {
+                if self.stopped() || f.err.is_some() {
                     return Ok(());
                 }
-                pause = 2;
-                let plain = read_part(o, file, from, len)?;
-                r = (self.net)("POST", &format!("{base}/{n}"), &sync::seal_raw(&b.key, &b.aad(n), &plain)).map(want);
-                if r.is_ok() {
-                    (self.step)(((n + 1) * 100 / parts.len()).min(99) as u8);
+                if let Some(n) = f.free.pop_front() {
+                    f.flying.insert(n);
+                    break Some(n);
                 }
-            }
+                if f.flying.is_empty() && !f.asking {
+                    f.asking = true;
+                    break None;
+                }
+                f = sleep(moved, f);
+            };
+            drop(f);
+            let start = Instant::now();
+            let r = match part {
+                None => net("GET", &format!("{base}?wait=25"), &[]),
+                Some(n) => {
+                    let (file, from, len) = parts[n];
+                    let plain = read_part(o, file, from, len)?;
+                    net("POST", &format!("{base}/{n}"), &sync::seal_raw(&b.key, &b.aad(n), &plain))
+                }
+            };
+            let mut rest = 0;
             match r {
-                Ok(_) => {}
+                Ok(raw) => {
+                    pause = 2;
+                    let v: Value = serde_json::from_slice(&raw).unwrap_or_default();
+                    // Relais d'avant : un seul morceau, `want`.
+                    let one = std::slice::from_ref(&v["want"]);
+                    let free: Vec<usize> = v["free"].as_array().map_or(one, |l| l).iter().filter_map(|n| Some(n.as_u64()? as usize)).collect();
+                    let mut f = lock(flow);
+                    if let Some(n) = part {
+                        f.flying.remove(&n);
+                        f.done.insert(n, Instant::now());
+                        let low = f.flying.first().map_or(n + 1, |l| n.min(*l));
+                        (self.step)((low * 100 / parts.len()).min(99) as u8);
+                    } else if !free.is_empty() && free.iter().all(|n| *n >= parts.len()) {
+                        rest = 5; // tout est parti : l'ami peut encore redemander la fin
+                    }
+                    // Sans ceux qui sont en route, ou arrivés depuis cette réponse.
+                    let new = |n: &usize| *n < parts.len() && !f.flying.contains(n) && f.done.get(n).is_none_or(|t| *t < start);
+                    f.free = free.into_iter().filter(new).collect();
+                }
                 Err(No::Never(e)) => return Err(format!("{} non envoyé : {e}", b.label())),
                 Err(e) => {
                     if let No::Later(e) = e {
                         eprintln!("Envoi à un ami en pause : {e}");
                     }
-                    self.nap(pause);
+                    if let Some(n) = part {
+                        lock(flow).flying.remove(&n);
+                    }
+                    rest = pause;
                     pause = (pause * 2).min(30);
                 }
             }
+            if rest > 0 {
+                moved.notify_all();
+                self.nap(rest);
+            }
+            if part.is_none() {
+                lock(flow).asking = false;
+            }
+            moved.notify_all();
         }
-        Ok(())
     }
 
     /// Reçoit tout, puis range les fichiers dans `dir`. `None` : annulé ; dans ce cas comme en cas d'erreur, rien ne reste.
-    fn download(&mut self, i: &In, dir: &Path) -> Result<Option<Vec<PathBuf>>, String> {
+    fn download(&self, i: &In, dir: &Path) -> Result<Option<Vec<PathBuf>>, String> {
         let r = self.receive(i, dir);
         if !matches!(r, Ok(Some(_))) {
             (0..i.bundle.files.len()).for_each(|f| drop(std::fs::remove_file(tmp(&i.bundle, dir, f))));
         }
-        let _ = (self.net)("DELETE", &format!("/v1/pass/{}", i.bundle.id), &[]);
+        let _ = (self.line)()("DELETE", &format!("/v1/pass/{}", i.bundle.id), &[]);
         r.map_err(|e| format!("{} non reçu : {e}", i.bundle.label()))
     }
 
-    fn receive(&mut self, i: &In, dir: &Path) -> Result<Option<Vec<PathBuf>>, String> {
+    fn receive(&self, i: &In, dir: &Path) -> Result<Option<Vec<PathBuf>>, String> {
         let (b, parts) = (&i.bundle, i.bundle.parts());
         let base = format!("/v1/pass/{}", b.id);
         let disk = |e: std::io::Error| format!("écriture impossible ({e})");
         std::fs::create_dir_all(dir).map_err(disk)?;
         let mut n = resume(b, dir).map_err(disk)?;
-        let (mut open, mut pause) = (false, 2);
+        let (mut net, mut pause) = ((self.line)(), 2);
+        // Un tour par ouverture du passage : coupure ou relais redémarré, on le rouvre au premier morceau qui manque.
         while n < parts.len() {
             if self.stopped() {
                 return Ok(None);
             }
-            let r = if open {
-                (self.net)("GET", &format!("{base}/{n}?wait=25"), &[])
-            } else {
-                (self.net)("POST", &base, json!({"uid": i.from, "next": n}).to_string().as_bytes())
-            };
-            match r {
-                Ok(_) if !open => open = true,
-                Ok(raw) => {
-                    let (file, from, len) = parts[n];
-                    let plain = sync::open_raw(&b.key, &b.aad(n), &raw).filter(|p| p.len() as u64 == len).ok_or("contenu illisible")?;
-                    let mut f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(tmp(b, dir, file)).map_err(disk)?;
-                    f.seek(SeekFrom::Start(from)).and_then(|_| f.write_all(&plain)).and_then(|_| f.sync_data()).map_err(disk)?;
-                    (n, pause) = (n + 1, 2);
-                    (self.step)((n * 100 / parts.len()) as u8);
-                }
-                Err(No::Wait) => {}
-                Err(No::Never(e)) => return Err(e),
-                Err(e) => {
-                    if let No::Later(e) = e {
-                        eprintln!("Fichier d'un ami en pause : {e}");
+            match net("POST", &base, json!({"uid": i.from, "next": n}).to_string().as_bytes()) {
+                Ok(r) => {
+                    let ahead = serde_json::from_slice::<Value>(&r).unwrap_or_default()["ahead"].as_u64().map(|a| a as usize);
+                    let flow = Mutex::new(Taking { next: n, have: n, got: BTreeMap::new(), again: false, err: None });
+                    let moved = Condvar::new();
+                    let was = n;
+                    n = std::thread::scope(|s| {
+                        for _ in 0..if ahead.is_some() { LINES } else { 1 } {
+                            s.spawn(|| self.take(b, parts.len(), ahead, &flow, &moved));
+                        }
+                        self.write(b, dir, &parts, &flow, &moved)
+                    });
+                    if let Some(e) = lock(&flow).err.take() {
+                        return Err(e);
                     }
-                    open = false;
-                    self.nap(pause);
-                    pause = (pause * 2).min(30);
+                    if n > was {
+                        pause = 2;
+                    }
                 }
+                Err(No::Never(e)) => return Err(e),
+                Err(No::Later(e)) => eprintln!("Fichier d'un ami en pause : {e}"),
+                Err(_) => {}
+            }
+            if n < parts.len() {
+                self.nap(pause);
+                pause = (pause * 2).min(30);
             }
         }
         if self.stopped() {
@@ -377,6 +472,95 @@ impl Job<'_> {
             done.push(path);
         }
         Ok(Some(done))
+    }
+
+    /// Écrit les morceaux dans l'ordre, à mesure qu'ils arrivent. Rend le premier qui manque.
+    fn write(&self, b: &Bundle, dir: &Path, parts: &[(usize, u64, u64)], flow: &Mutex<Taking>, moved: &Condvar) -> usize {
+        let mut t = lock(flow);
+        loop {
+            let n = t.have;
+            if n == parts.len() || t.again || t.err.is_some() || self.stopped() {
+                return n;
+            }
+            let Some(plain) = t.got.remove(&n) else {
+                t = sleep(moved, t);
+                continue;
+            };
+            drop(t);
+            let (file, from, len) = parts[n];
+            let put = || -> std::io::Result<()> {
+                let mut f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(tmp(b, dir, file))?;
+                f.seek(SeekFrom::Start(from))?;
+                f.write_all(&plain)?;
+                f.sync_data()
+            };
+            let r = if plain.len() as u64 == len { put().map_err(|e| format!("écriture impossible ({e})")) } else { Err("contenu illisible".into()) };
+            t = lock(flow);
+            match r {
+                Ok(()) => t.have = n + 1,
+                Err(e) => t.err = Some(e),
+            }
+            moved.notify_all();
+            if t.err.is_none() {
+                (self.step)(((n + 1) * 100 / parts.len()) as u8);
+            }
+        }
+    }
+
+    /// Une des connexions de la réception. `ahead` : ce que le relais garde d'avance ; absent, un relais d'avant.
+    fn take(&self, b: &Bundle, count: usize, ahead: Option<usize>, flow: &Mutex<Taking>, moved: &Condvar) {
+        let (mut net, mut pause) = ((self.line)(), 2);
+        let over = |t: &Taking| t.again || t.err.is_some() || self.stopped();
+        loop {
+            let mut t = lock(flow);
+            while !over(&t) && t.next < count && t.next >= t.have + ahead.unwrap_or(1) {
+                t = sleep(moved, t);
+            }
+            if over(&t) || t.next >= count {
+                return;
+            }
+            let n = t.next;
+            t.next += 1;
+            drop(t);
+            loop {
+                let t = lock(flow);
+                if over(&t) {
+                    return;
+                }
+                let have = if ahead.is_some() { format!("&have={}", t.have) } else { String::new() };
+                drop(t);
+                let r = net("GET", &format!("/v1/pass/{}/{n}?wait=25{have}", b.id), &[]);
+                let mut t = lock(flow);
+                match r {
+                    Ok(raw) => {
+                        match sync::open_raw(&b.key, &b.aad(n), &raw) {
+                            Some(p) => drop(t.got.insert(n, p)),
+                            None => t.err = Some("contenu illisible".into()),
+                        }
+                        pause = 2;
+                        moved.notify_all();
+                        break;
+                    }
+                    Err(No::Wait) => {}
+                    Err(No::Later(e)) => {
+                        drop(t);
+                        eprintln!("Fichier d'un ami en pause : {e}");
+                        self.nap(pause);
+                        pause = (pause * 2).min(30);
+                    }
+                    Err(No::Closed) => {
+                        t.again = true;
+                        moved.notify_all();
+                        return;
+                    }
+                    Err(No::Never(e)) => {
+                        t.err = Some(e);
+                        moved.notify_all();
+                        return;
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -433,14 +617,15 @@ fn mark(path: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
 
     /// Relais en mémoire : passage ouvert, premier morceau, morceaux ; une requête sur quatre échoue.
     #[derive(Default)]
     struct Fake {
         open: bool,
+        /// relais d'aujourd'hui : plusieurs morceaux à la fois
+        wide: bool,
         base: usize,
-        parts: Vec<Vec<u8>>,
+        parts: BTreeMap<usize, Vec<u8>>,
         calls: usize,
         /// morceaux donnés au destinataire
         given: Vec<usize>,
@@ -452,32 +637,46 @@ mod tests {
                 return Err(No::Later("coupure".into()));
             }
             let part = path.split('?').next().unwrap().split('/').nth(4).map(|n| n.parse::<usize>().unwrap());
-            let end = self.base + self.parts.len();
+            let have = path.split("have=").nth(1).map(|h| h.parse::<usize>().unwrap());
+            assert!(self.wide || have.is_none());
+            let ahead = if self.wide { 8 } else { 4 };
+            let end = (self.base..).find(|n| !self.parts.contains_key(n)).unwrap();
+            let todo = |f: &Fake| {
+                let free: Vec<usize> = (f.base..f.base + ahead).filter(|n| !f.parts.contains_key(n)).collect();
+                let v = if f.wide { json!({"want": free.first(), "free": free}) } else { json!({"want": free.first()}) };
+                Ok(v.to_string().into_bytes())
+            };
             match (method, part) {
                 ("POST", None) => {
                     let next = serde_json::from_slice::<Value>(body).unwrap()["next"].as_u64().unwrap() as usize;
                     // Comme le vrai : ce qui attend encore est gardé.
                     if (self.base..=end).contains(&next) {
-                        self.parts.drain(..next - self.base);
+                        self.parts = self.parts.split_off(&next);
                     } else {
                         self.parts.clear();
                     }
                     (self.open, self.base) = (true, next);
+                    return Ok(if self.wide { br#"{"ahead":8}"#.to_vec() } else { vec![] });
                 }
                 ("DELETE", _) => self.open = false,
                 _ if !self.open => return Err(No::Closed),
-                ("GET", None) => return Ok(json!({"want": if self.parts.len() < 4 { json!(end) } else { Value::Null }}).to_string().into()),
+                ("GET", None) => return todo(self),
                 ("POST", Some(n)) => {
-                    if n == end && self.parts.len() < 4 {
-                        self.parts.push(body.to_vec());
+                    assert!(self.wide || n == end, "un par un avec un relais d'avant");
+                    if (self.base..self.base + ahead).contains(&n) {
+                        self.parts.insert(n, body.to_vec());
                     }
-                    return Ok(json!({"want": null}).to_string().into());
+                    return todo(self);
                 }
                 ("GET", Some(n)) => {
-                    self.parts.drain(..n - self.base);
-                    self.base = n;
+                    let have = have.unwrap_or(n);
+                    assert!(n >= self.base && have <= end && n < self.base.max(have) + ahead);
+                    if have > self.base {
+                        self.parts = self.parts.split_off(&have);
+                        self.base = have;
+                    }
                     self.given.push(n);
-                    return self.parts.first().cloned().ok_or(No::Wait);
+                    return self.parts.get(&n).cloned().ok_or(No::Wait);
                 }
                 _ => panic!(),
             }
@@ -494,14 +693,23 @@ mod tests {
 
     #[test]
     fn envoi_et_reception_malgre_les_coupures() {
-        let dir = folder("direct");
+        passage(true);
+    }
+    /// Un dock d'aujourd'hui sur un relais pas encore mis à jour.
+    #[test]
+    fn un_par_un_avec_un_relais_d_avant() {
+        passage(false);
+    }
+
+    fn passage(wide: bool) {
+        let dir = folder(if wide { "direct" } else { "avant" });
         let (big, empty) = (dir.join("Été.bin"), dir.join("vide.txt"));
-        let data: Vec<u8> = (0..3 * PART + 5).map(|i| (i % 251) as u8).collect();
+        let data: Vec<u8> = (0..13 * PART + 5).map(|i| (i % 251) as u8).collect();
         std::fs::write(&big, &data).unwrap();
         std::fs::write(&empty, "").unwrap();
         let o = Out::new("00c0ffee", "b0b", &[big.clone(), empty]).unwrap();
         assert_eq!(Out::read(&o.json()), Some(o.clone()));
-        assert_eq!((o.bundle.parts().len(), o.bundle.label()), (5, "2 fichiers".into()));
+        assert_eq!((o.bundle.parts().len(), o.bundle.label()), (15, "2 fichiers".into()));
         let i = In { bundle: Bundle::read(&o.bundle.json()).unwrap(), from: "ea".into(), t: 1 };
         assert_eq!(In::read(&i.json()), Some(i.clone()));
 
@@ -509,15 +717,16 @@ mod tests {
         let got = dir.join("recu");
         std::fs::create_dir_all(&got).unwrap();
         std::fs::write(tmp(&i.bundle, &got, 0), &data[..(PART * 5 / 2) as usize]).unwrap();
-        let (fake, stop) = (Mutex::new(Fake::default()), AtomicBool::new(false));
-        let mut last = 0;
+        let (fake, stop) = (Mutex::new(Fake { wide, ..Default::default() }), AtomicBool::new(false));
+        let last = Mutex::new(0);
+        let line = || -> Net { Box::new(|m, p, b| fake.lock().unwrap().call(m, p, b)) };
         let paths = std::thread::scope(|s| {
-            s.spawn(|| Job { stop: &stop, step: &mut |_| {}, net: &mut |m, p, b| fake.lock().unwrap().call(m, p, b) }.upload(&o).unwrap());
-            let r = Job { stop: &AtomicBool::new(false), step: &mut |p| last = p, net: &mut |m, p, b| fake.lock().unwrap().call(m, p, b) }.download(&i, &got);
+            s.spawn(|| Job { stop: &stop, step: &|_| {}, line: &line }.upload(&o).unwrap());
+            let r = Job { stop: &AtomicBool::new(false), step: &|p| *last.lock().unwrap() = p, line: &line }.download(&i, &got);
             stop.store(true, Ordering::SeqCst);
             r.unwrap().unwrap()
         });
-        assert_eq!((paths, last), (vec![got.join("Été.bin"), got.join("vide.txt")], 100));
+        assert_eq!((paths, *last.lock().unwrap()), (vec![got.join("Été.bin"), got.join("vide.txt")], 100));
         assert!(std::fs::read(got.join("Été.bin")).unwrap() == data);
         assert_eq!(fake.lock().unwrap().given.iter().min(), Some(&2));
         assert_eq!(std::fs::read_dir(&got).unwrap().count(), 2);
@@ -526,8 +735,8 @@ mod tests {
 
         // Modifié depuis la proposition : rien d'autre ne part.
         std::fs::write(&big, "autre").unwrap();
-        let mut net = |m: &str, _: &str, _: &[u8]| if m == "GET" { Ok(br#"{"want":0}"#.to_vec()) } else { panic!("envoyé") };
-        let e = Job { stop: &AtomicBool::new(false), step: &mut |_| {}, net: &mut net }.upload(&o).unwrap_err();
+        let line = || -> Net { Box::new(|m, _, _| if m == "GET" { Ok(br#"{"want":0}"#.to_vec()) } else { panic!("envoyé") }) };
+        let e = Job { stop: &AtomicBool::new(false), step: &|_| {}, line: &line }.upload(&o).unwrap_err();
         assert!(e.contains("modifié"));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -539,8 +748,8 @@ mod tests {
         let i = In { bundle: b.clone(), from: "ea".into(), t: 1 };
         let fetch = |stop: bool, blob: Vec<u8>| {
             std::fs::write(tmp(&b, &dir, 0), "x").unwrap();
-            let mut net = |m: &str, _: &str, _: &[u8]| Ok(if m == "GET" { blob.clone() } else { vec![] });
-            Job { stop: &AtomicBool::new(stop), step: &mut |_| {}, net: &mut net }.download(&i, &dir)
+            let line = || -> Net { Box::new(|m, _, _| Ok(if m == "GET" { blob.clone() } else { vec![] })) };
+            Job { stop: &AtomicBool::new(stop), step: &|_| {}, line: &line }.download(&i, &dir)
         };
         assert_eq!(fetch(true, vec![]), Ok(None));
         assert!(fetch(false, vec![0; 40]).unwrap_err().contains("illisible"));
@@ -556,6 +765,16 @@ mod tests {
         assert_eq!(Bundle::read(&v), None);
         v["files"] = json!([]);
         assert_eq!(Bundle::read(&v), None);
+        // Le plus gros envoi permis tient dans les 1000 morceaux du relais.
+        let of = |sizes: Vec<u64>| Bundle { files: sizes.into_iter().map(|size| Item { name: "a".into(), size }).collect(), ..b.clone() };
+        let small = (MAX_FILES - 2) as u64;
+        let mut sizes = vec![1; small as usize];
+        sizes.extend([MAX_FILE, MAX_FILE - small]);
+        let full = of(sizes);
+        assert_eq!((full.files.len(), full.size()), (MAX_FILES, MAX_SIZE));
+        assert_eq!(Bundle::read(&full.json()), Some(full.clone()));
+        assert!(full.parts().len() <= 1000);
+        assert_eq!(Bundle::read(&of(vec![MAX_FILE, MAX_FILE, 1]).json()), None);
         assert!(Out::new("", "b", &[dir.clone()]).unwrap_err().contains("dossier"));
         assert!(Out::new("", "b", &[dir.join("absent")]).is_err());
         let _ = std::fs::remove_dir_all(&dir);

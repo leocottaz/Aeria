@@ -482,6 +482,7 @@ impl State {
                 id: id.to_lowercase(),
                 part,
                 next: body["next"].as_u64().unwrap_or(0) as usize,
+                have: param("have").parse().ok(),
                 wait: param("wait").parse().unwrap_or(0),
             });
         }

@@ -15,7 +15,7 @@ Les versions 1.4.0 et précédentes (version C++) : voir les
 
 **Nouveautés :**
 - Toc toc (Windows et Linux) : choisis un pseudo et une photo dans Réglages › Compte, ajoute tes amis par leur pseudo ou leur code, et toque chez eux d'un clic. Ils répondent « OK », « 5 min » ou « Pas dispo » depuis leur dock, au son de deux petits coups.
-- Fichiers entre amis : glisse un fichier sur le dock et lâche-le sur la carte d'un ami. S'il accepte, le fichier passe en direct, chiffré, sans être gardé sur le serveur ; l'envoi reprend après une coupure. 20 fichiers à la fois, 100 Mo chacun, 500 Mo en tout.
+- Fichiers entre amis : glisse un fichier sur le dock et lâche-le sur la carte d'un ami. S'il accepte, le fichier passe en direct, chiffré, sans être gardé sur le serveur ; l'envoi reprend après une coupure. 20 fichiers à la fois, 1 Go chacun, 2 Go en tout.
 - Ta photo de profil fait partie de ton compte : tu la retrouves sur tous tes PC, et tes amis la voient. Comme les messages, elle est chiffrée ; le serveur ne peut pas la voir.
 
 ## 2.4.2

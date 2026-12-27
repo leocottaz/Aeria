@@ -1,17 +1,18 @@
 //! Fichiers entre amis, en direct : le relais fait passer des morceaux chiffrés d'un compte à l'autre sans jamais
-//! les écrire sur le disque. Celui qui reçoit ouvre le passage (= il a accepté) ; l'expéditeur dépose les morceaux
-//! dans l'ordre, quelques-uns d'avance au plus ; un morceau est oublié dès que le suivant est demandé.
+//! les écrire sur le disque. Celui qui reçoit ouvre le passage (= il a accepté) ; l'expéditeur dépose les morceaux,
+//! quelques-uns d'avance au plus ; un morceau est oublié dès que l'autre dit l'avoir écrit. Chacun peut en faire
+//! passer plusieurs à la fois (`free`, `have`) ; les docks d'avant, un par un, marchent toujours.
 //!
 //! Rien n'est gardé au redémarrage : celui qui reçoit rouvre le passage là où il en était, l'envoi reprend de là.
 
 use crate::{error, reply, Reply};
 use serde_json::{json, Value};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 /// Morceaux d'avance au plus.
-const AHEAD: usize = 4;
+const AHEAD: usize = 8;
 /// Taille d'un morceau chiffré au plus.
 const MAX_PART: usize = (2 << 20) + 64;
 /// Morceaux en mémoire, tous passages confondus.
@@ -27,16 +28,27 @@ struct Lane {
     /// espaces de l'expéditeur et du destinataire
     from: String,
     to: String,
-    /// numéro du premier morceau en attente
+    /// premier morceau que le destinataire n'a pas encore
     base: usize,
-    parts: VecDeque<Vec<u8>>,
+    parts: BTreeMap<usize, Vec<u8>>,
     /// dernier signe du destinataire
     seen: Instant,
 }
 
 impl Lane {
+    /// Premier morceau qui manque.
     fn end(&self) -> usize {
-        self.base + self.parts.len()
+        (self.base..).find(|n| !self.parts.contains_key(n)).unwrap_or(self.base)
+    }
+    /// Morceaux à déposer, le plus pressé d'abord ; `all` : octets en mémoire, tous passages confondus.
+    fn free(&self, all: usize) -> Vec<usize> {
+        let room = MAX_ALL.saturating_sub(all) / MAX_PART;
+        (self.base..self.base + AHEAD).filter(|n| !self.parts.contains_key(n)).take(room).collect()
+    }
+    /// Le destinataire a tout ce qui précède `n`.
+    fn drop_before(&mut self, n: usize) {
+        self.parts = self.parts.split_off(&n);
+        self.base = n;
     }
 }
 
@@ -52,6 +64,8 @@ pub struct Ask {
     pub part: Option<usize>,
     /// premier morceau voulu, à l'ouverture
     pub next: usize,
+    /// destinataire : tout ce qui précède est chez lui (absent : ce qui précède le morceau demandé)
+    pub have: Option<usize>,
     pub wait: u64,
 }
 
@@ -59,6 +73,11 @@ pub struct Ask {
 pub struct Pass {
     lanes: Mutex<HashMap<String, Lane>>,
     moved: Condvar,
+}
+
+/// `want` : le premier de `free`, pour les docks qui les déposent un par un.
+fn todo(free: Vec<usize>) -> Reply {
+    reply(200, json!({"want": free.first(), "free": free}))
 }
 
 fn closed() -> Reply {
@@ -85,7 +104,7 @@ impl Pass {
         let end = Instant::now() + Duration::from_secs(a.wait.min(MAX_WAIT));
         // Tout est revérifié après chaque attente : le passage a pu se fermer.
         loop {
-            let all: usize = lanes.values().flat_map(|l| &l.parts).map(Vec::len).sum();
+            let all: usize = lanes.values().flat_map(|l| l.parts.values()).map(Vec::len).sum();
             let mine = |l: &&mut Lane| l.from == a.me || l.to == a.me;
             let Some(l) = lanes.get_mut(&a.id).filter(mine) else { return closed() };
             let sender = l.from == a.me;
@@ -94,43 +113,42 @@ impl Pass {
                 self.moved.notify_all();
                 return if a.method == "DELETE" { reply(200, json!({"ok": true})) } else { closed() };
             }
-            let room = l.parts.len() < AHEAD && all + MAX_PART <= MAX_ALL;
-            let want = if room { json!(l.end()) } else { Value::Null };
+            let free = l.free(all);
             match (a.method.as_str(), a.part) {
                 // Expéditeur : quel morceau déposer ? (aucun tant qu'il n'y a pas de place)
                 ("GET", None) if sender => {
-                    if room || Instant::now() >= end {
-                        return reply(200, json!({"want": want}));
+                    if !free.is_empty() || Instant::now() >= end {
+                        return todo(free);
                     }
                 }
                 ("POST", Some(n)) if sender => {
                     if body.is_empty() || body.len() > MAX_PART {
                         return error(413, "morceau invalide");
                     }
-                    // Pas celui attendu (reprise, réponse perdue) : on dit seulement lequel l'est.
-                    if room && n == l.end() {
-                        l.parts.push_back(body);
-                        let free = l.parts.len() < AHEAD && all + 2 * MAX_PART <= MAX_ALL;
-                        let want = if free { json!(l.end()) } else { Value::Null };
-                        self.moved.notify_all();
-                        return reply(200, json!({"want": want}));
+                    // Pas un de ceux attendus (reprise, réponse perdue) : on dit seulement lesquels le sont.
+                    if !free.contains(&n) {
+                        return todo(free);
                     }
-                    return reply(200, json!({"want": want}));
+                    let all = all + body.len();
+                    l.parts.insert(n, body);
+                    self.moved.notify_all();
+                    return todo(l.free(all));
                 }
-                // Destinataire : demander un morceau, c'est avoir bien reçu ceux d'avant.
+                // Destinataire : sans `have`, demander un morceau, c'est avoir bien reçu ceux d'avant.
                 ("GET", Some(n)) if !sender => {
                     l.seen = Instant::now();
-                    if n < l.base || n > l.end() {
+                    let have = a.have.unwrap_or(n).min(n);
+                    let far = if a.have.is_some() { l.base.max(have) + AHEAD - 1 } else { l.end() };
+                    if n < l.base || n > far || have > l.end() {
                         lanes.remove(&a.id);
                         self.moved.notify_all();
                         return closed();
                     }
-                    if n > l.base {
-                        l.parts.drain(..n - l.base);
-                        l.base = n;
+                    if have > l.base {
+                        l.drop_before(have);
                         self.moved.notify_all();
                     }
-                    if let Some(p) = l.parts.front() {
+                    if let Some(p) = l.parts.get(&n) {
                         return Reply { status: 200, body: Value::Null, raw: Some(p.clone()) };
                     }
                     if Instant::now() >= end {
@@ -155,21 +173,21 @@ impl Pass {
             Some(l) => {
                 l.seen = Instant::now();
                 if (l.base..=l.end()).contains(&a.next) {
-                    l.parts.drain(..a.next - l.base);
+                    l.drop_before(a.next);
                 } else {
                     l.parts.clear();
+                    l.base = a.next;
                 }
-                l.base = a.next;
             }
             None => {
                 if lanes.values().filter(|l| l.to == a.me).count() >= MAX_OPEN {
                     return error(429, "trop de fichiers à la fois");
                 }
-                lanes.insert(a.id, Lane { from, to: a.me, base: a.next, parts: VecDeque::new(), seen: Instant::now() });
+                lanes.insert(a.id, Lane { from, to: a.me, base: a.next, parts: BTreeMap::new(), seen: Instant::now() });
             }
         }
         self.moved.notify_all();
-        reply(200, json!({"ok": true}))
+        reply(200, json!({"ok": true, "ahead": AHEAD}))
     }
 
     /// Vieillit tous les passages, pour les tests.
@@ -186,7 +204,7 @@ mod tests {
 
     fn ask(me: &str, method: &str, part: Option<usize>) -> Ask {
         let friends = if me == "eve" { vec![] } else { vec!["lea".into(), "bob".into()] };
-        Ask { me: me.into(), friends, other: Some("lea".into()), method: method.into(), id: "f1".into(), part, next: 0, wait: 0 }
+        Ask { me: me.into(), friends, other: Some("lea".into()), method: method.into(), id: "f1".into(), part, next: 0, have: None, wait: 0 }
     }
     fn want(r: Reply) -> Value {
         assert_eq!(r.status, 200, "{}", r.body);
@@ -203,18 +221,18 @@ mod tests {
         assert_eq!(p.serve(ask("bob", "POST", None), vec![]).status, 200);
         assert_eq!(get(0).body["error"], "pas encore");
         assert_eq!(p.serve(ask("eve", "GET", Some(0)), vec![]).status, 404);
-        for n in 0..3 {
+        for n in 0..AHEAD - 1 {
             assert_eq!(want(put(n)), n + 1);
         }
-        assert_eq!(want(put(1)), 3, "déjà là : rien n'est doublé");
-        assert_eq!(want(put(3)), Value::Null, "quatre d'avance, pas plus");
-        assert_eq!(want(put(4)), Value::Null);
-        assert_eq!(p.lock()["f1"].parts.len(), 4);
+        assert_eq!(want(put(1)), AHEAD - 1, "déjà là : rien n'est doublé");
+        assert_eq!(want(put(AHEAD - 1)), Value::Null, "huit d'avance, pas plus");
+        assert_eq!(want(put(AHEAD)), Value::Null);
+        assert_eq!(p.lock()["f1"].parts.len(), AHEAD);
         // Redemandé (réponse perdue), le même revient ; demander le suivant l'efface.
         assert_eq!((get(0).raw, get(0).raw), (Some(vec![0; 3]), Some(vec![0; 3])));
         assert_eq!(get(2).raw, Some(vec![2; 3]));
-        assert_eq!(p.lock()["f1"].parts.len(), 2);
-        assert_eq!(want(p.serve(ask("lea", "GET", None), vec![])), 4);
+        assert_eq!(p.lock()["f1"].parts.len(), AHEAD - 2);
+        assert_eq!(want(p.serve(ask("lea", "GET", None), vec![])), AHEAD);
         // Reprise plus loin en arrière : on repart de là.
         let mut a = ask("bob", "POST", None);
         a.next = 1;
@@ -225,6 +243,34 @@ mod tests {
         let mut a = ask("lea", "POST", Some(1));
         a.friends.clear();
         assert_eq!(p.serve(a, vec![1]).status, 404);
+        assert!(p.lock().is_empty());
+    }
+
+    #[test]
+    fn plusieurs_morceaux_a_la_fois() {
+        let p = Pass::default();
+        assert_eq!(p.serve(ask("bob", "POST", None), vec![]).body["ahead"], AHEAD);
+        let put = |n: usize| p.serve(ask("lea", "POST", Some(n)), vec![n as u8; 3]).body["free"].clone();
+        let get = |n: usize, have: usize| {
+            let mut a = ask("bob", "GET", Some(n));
+            a.have = Some(have);
+            p.serve(a, vec![])
+        };
+        // Déposés et pris dans le désordre ; rien n'est oublié avant que l'autre l'ait écrit.
+        assert_eq!(put(2), json!([0, 1, 3, 4, 5, 6, 7]));
+        assert_eq!(put(8), json!([0, 1, 3, 4, 5, 6, 7]), "trop loin");
+        put(0);
+        assert_eq!(get(2, 0).raw, Some(vec![2; 3]));
+        assert_eq!(get(1, 0).body["error"], "pas encore");
+        assert_eq!(get(0, 0).raw, Some(vec![0; 3]));
+        put(1);
+        assert_eq!(get(3, 2).body["error"], "pas encore");
+        assert_eq!(p.lock()["f1"].parts.keys().copied().collect::<Vec<_>>(), [2]);
+        // Une demande partie plus tôt arrive après : sans effet sur ce qui est gardé.
+        assert_eq!(get(2, 0).raw, Some(vec![2; 3]));
+        assert_eq!(put(9), json!([3, 4, 5, 6, 7, 8]));
+        // Il prétend avoir ce qui n'est jamais passé, ou demande trop loin : fermé.
+        assert_eq!(get(9, 9).body["error"], "passage fermé");
         assert!(p.lock().is_empty());
     }
 

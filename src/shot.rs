@@ -104,7 +104,11 @@ pub fn run(dir: &str) {
         ("peek", State::Peek, Tab::Today, vec![]),
         ("progress", State::Progress, Tab::Today, vec![]),
     ];
-    film_cost(&mut ui, &mut cv);
+    // `AERIA_SHOTS=nom,nom` : seulement ces captures.
+    let only = std::env::var("AERIA_SHOTS").unwrap_or_default();
+    if only.is_empty() {
+        film_cost(&mut ui, &mut cv);
+    }
     let w = (ui.full_w() * SCALE).round() as i32;
     let h = ((INSET + BAR_H + panel_h + 10.0) * SCALE).round() as i32;
     let s = Surface::new(w, h).expect("bitmap");
@@ -155,6 +159,9 @@ pub fn run(dir: &str) {
         ("friends-narrow", State::Panel, Tab::Settings, vec![Ui::page("devices")]),
         ("friends-today", State::Panel, Tab::Today, vec![]),
         ("friends-knock-today", State::Panel, Tab::Today, vec![]),
+        ("friends-wait", State::Panel, Tab::Today, vec![]),
+        ("friends-answered", State::Panel, Tab::Today, vec![]),
+        ("friends-soon", State::Panel, Tab::Today, vec![]),
         ("friends-files-today", State::Panel, Tab::Today, vec![]),
         ("friends-files", State::Panel, Tab::Settings, vec![Ui::page("devices")]),
         ("friends-drop", State::Panel, Tab::Today, vec![]),
@@ -168,6 +175,9 @@ pub fn run(dir: &str) {
     ];
     let silent = ("music-none", State::Panel, Tab::Music, vec![]);
     for (name, state, tab, acts) in shots.into_iter().chain([silent]).chain(playing) {
+        if !only.is_empty() && !only.split(',').any(|o| o == name) {
+            continue;
+        }
         match name {
             "np-bar" => {
                 let t = media::demo_track(1);
@@ -257,6 +267,8 @@ pub fn run(dir: &str) {
                 ui.friends_demo("friends-page", now);
             }
             "friends-knock-today" => ui.friends_demo("friends-knock", now),
+            "friends-soon" => ui.friends_demo("friends-answer", now),
+            "friends-answered" | "friends-wait" => ui.friends_demo(name, now),
             "friends-files-today" => ui.friends_demo("friends-files", now),
             "friends-drop" => ui.set_dropping(true, now),
             "friends-files" => ui.set_dropping(false, now),

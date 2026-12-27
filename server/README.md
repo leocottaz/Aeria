@@ -53,10 +53,10 @@ Les requêtes d'un appareil portent `Authorization: Bearer <jeton>` ; corps et r
 | `DELETE /v1/friends/<uid>` | appareil | retire un ami, ou annule une demande envoyée |
 | `POST /v1/mail/<uid>` `{"blob"}` | appareil | `{"id"}` : message chiffré pour un ami (32 Kio au plus) |
 | `DELETE /v1/mail/<id>` | appareil | message traité : effacé pour tous les appareils du compte |
-| `POST /v1/pass/<id>` `{"uid","next"}` | appareil | fichier d'un ami accepté : ouvre le passage, à partir du morceau `next` |
-| `GET /v1/pass/<id>?wait=S` | appareil | expéditeur : `{"want"}`, le morceau à déposer (`null` : pas de place) |
-| `POST /v1/pass/<id>/<n>` (octets) | appareil | expéditeur : dépose le morceau `n` ; `{"want"}` |
-| `GET /v1/pass/<id>/<n>?wait=S` | appareil | destinataire : les octets du morceau ; efface ceux d'avant |
+| `POST /v1/pass/<id>` `{"uid","next"}` | appareil | fichier d'un ami accepté : ouvre le passage, à partir du morceau `next` ; `ahead` = morceaux gardés d'avance |
+| `GET /v1/pass/<id>?wait=S` | appareil | expéditeur : `{"want","free"}`, le premier morceau à déposer (`null` : pas de place), et tous ceux qui peuvent l'être en même temps |
+| `POST /v1/pass/<id>/<n>` (octets) | appareil | expéditeur : dépose le morceau `n` ; même réponse |
+| `GET /v1/pass/<id>/<n>?wait=S&have=H` | appareil | destinataire : les octets du morceau ; efface ceux d'avant `H` (sans `have` : d'avant `n`) |
 | `DELETE /v1/pass/<id>` | appareil | l'un ou l'autre : terminé ou annulé |
 | `GET /v1/health` | aucun | `{"ok": true}` |
 
