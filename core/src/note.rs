@@ -1,9 +1,14 @@
 //! Contenu d'une note : paragraphes mis en forme, lus et écrits en HTML (format des notes
 //! enregistrées, repris de l'ancienne version), et les modifications de l'éditeur. Aucun dessin ici.
 
-use crate::gfx::{Layout, BOLD, ITALIC, STRIKE, UNDER};
+use std::any::Any;
 use std::rc::Rc;
 
+/// Mise en forme d'un texte riche : un drapeau par caractère UTF-16.
+pub const BOLD: u8 = 1;
+pub const ITALIC: u8 = 2;
+pub const UNDER: u8 = 4;
+pub const STRIKE: u8 = 8;
 /// Surligné : dessiné sous le texte, il ne change pas sa mise en page.
 pub const MARK: u8 = 16;
 
@@ -39,8 +44,8 @@ pub struct Block {
     pub kind: Kind,
     pub text: Vec<u16>,
     pub style: Vec<u8>,
-    /// mise en page, refaite quand le texte ou la largeur change
-    pub laid: Option<(u64, Rc<Layout>)>,
+    /// mise en page gardée par l'écran, à refaire quand le texte ou la largeur change ; inconnue ici
+    pub laid: Option<(u64, Rc<dyn Any>)>,
 }
 
 impl Block {
@@ -360,6 +365,64 @@ pub fn lines(blocks: &[Block]) -> Vec<String> {
     }
     out.retain(|l| !l.is_empty());
     out
+}
+
+// ------------------------------------------------------------------ lignes à marqueurs (téléphone)
+
+/// Sorte de paragraphe d'après le début d'une ligne, et longueur de ce marqueur : « # » titre, « ## » sous-titre,
+/// « > » citation, « • » ou « - » puce, « 1. » liste numérotée, « ☐ » ou « ☑ » case à cocher.
+pub fn marker(line: &[u16]) -> (Kind, usize) {
+    const MARKS: [(&str, Kind); 7] = [
+        ("## ", Kind::H2), ("# ", Kind::H1), ("> ", Kind::Quote), ("• ", Kind::Ul), ("- ", Kind::Ul),
+        ("☐ ", Kind::Check(false)), ("☑ ", Kind::Check(true)),
+    ];
+    for (m, k) in MARKS {
+        if m.encode_utf16().eq(line.iter().copied().take(m.encode_utf16().count())) {
+            return (k, m.encode_utf16().count());
+        }
+    }
+    let n = line.iter().take_while(|c| (0x30..=0x39).contains(*c)).count();
+    if n > 0 && line[n..].starts_with(&[b'.' as u16, SP]) { (Kind::Ol, n + 2) } else { (Kind::P, 0) }
+}
+
+/// Paragraphes → texte modifiable, un paragraphe par ligne avec son marqueur, et le style de chaque unité.
+pub fn to_marked(blocks: &[Block]) -> (Vec<u16>, Vec<u8>) {
+    let (mut text, mut style, mut n) = (Vec::new(), Vec::new(), 0);
+    for (i, b) in blocks.iter().enumerate() {
+        if i > 0 {
+            text.push(NL);
+        }
+        n = if b.kind == Kind::Ol { n + 1 } else { 0 };
+        let mark = match b.kind {
+            Kind::P => String::new(),
+            Kind::H1 => "# ".into(),
+            Kind::H2 => "## ".into(),
+            Kind::Quote => "> ".into(),
+            Kind::Ul => "• ".into(),
+            Kind::Ol => format!("{n}. "),
+            Kind::Check(done) => if done { "☑ " } else { "☐ " }.into(),
+        };
+        text.extend(mark.encode_utf16());
+        style.resize(text.len(), 0);
+        text.extend(b.text.iter().map(|&c| if c == NBSP { SP } else { c }));
+        style.extend(&b.style);
+    }
+    (text, style)
+}
+
+/// L'inverse de `to_marked`. Un style trop court est complété par du texte simple.
+pub fn from_marked(text: &[u16], style: &[u8]) -> Vec<Block> {
+    let mut at = 0;
+    let line = |raw: &[u16]| {
+        let start = at;
+        at += raw.len() + 1;
+        let line = raw.strip_suffix(&[b'\r' as u16]).unwrap_or(raw);
+        let (kind, skip) = marker(line);
+        let text = line[skip..].iter().map(|&c| if c < 32 { SP } else { c }).collect();
+        let style = (skip..line.len()).map(|i| style.get(start + i).copied().unwrap_or(0)).collect();
+        Block { kind, text, style, laid: None }
+    };
+    text.split(|&c| c == NL).map(line).collect()
 }
 
 // ------------------------------------------------------------------ édition
@@ -789,6 +852,20 @@ mod tests {
         assert!(text(parse(&("<b>".repeat(100_000) + "fin"))).ends_with("fin"));
         assert_eq!(text(parse(&"&".repeat(100_000))).len(), 100_000);
         assert!(t.elapsed().as_secs() < 5, "{:?}", t.elapsed());
+    }
+
+    #[test]
+    fn lignes_a_marqueurs() {
+        let html = "<h1>Titre <b>gras</b></h1><p>Du <mark><b>surligné</b></mark> 🌞 &amp; fin</p><ul data-check=\"\"><li>lait</li>\
+<li class=\"done\"><i>pain</i></li></ul><ol><li>un</li><li>deux</li></ol><ul><li>puce</li></ul><h2>x</h2><blockquote>cité</blockquote>\
+<p><br></p><p>fin</p>";
+        let (text, style) = to_marked(&parse(html));
+        let shown = "# Titre gras\nDu surligné 🌞 & fin\n☐ lait\n☑ pain\n1. un\n2. deux\n• puce\n## x\n> cité\n\nfin";
+        assert_eq!(String::from_utf16_lossy(&text), shown);
+        assert_eq!((text.len(), style[8], style[16]), (style.len(), BOLD, MARK | BOLD));
+        assert_eq!(to_html(&from_marked(&text, &style)), html);
+        let len = |s: &str| marker(&s.encode_utf16().collect::<Vec<_>>()).1;
+        assert_eq!(["12. a", "- a", "☑ a", "1.a", "#a", ""].map(len), [4, 2, 2, 0, 0, 0]);
     }
 
     #[test]

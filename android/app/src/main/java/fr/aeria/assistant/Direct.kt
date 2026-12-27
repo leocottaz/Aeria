@@ -37,7 +37,7 @@ object Direct {
 
     private fun bundle(v: JSONObject?): Bundle? = try {
         val f = v!!.getJSONArray("files")
-        val names = (0 until f.length()).map { PhoneFiles.safeName(f.getJSONObject(it).getString("n")) }
+        val names = (0 until f.length()).map { Core.safeName(f.getJSONObject(it).getString("n")) }
         val sizes = (0 until f.length()).map { f.getJSONObject(it).getLong("s") }
         Bundle(v.getString("id"), Base64.decode(v.getString("key"), Base64.DEFAULT), names, sizes).takeIf { b ->
             b.id.length == 32 && b.id.all { it in '0'..'9' || it in 'a'..'f' } && b.key.size == 32 &&

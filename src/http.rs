@@ -1,11 +1,18 @@
-//! Requêtes HTTPS par WinHTTP : certificats et proxy de Windows, aucune bibliothèque à embarquer.
-//! Bloquant : à n'appeler que d'un fil de fond.
+//! Requêtes HTTPS. Ici : ce qui est commun (réponses, lignes au fil de l'eau, téléchargement vérifié) ; l'échange
+//! lui-même est fait par le système, WinHTTP (`windows/http.rs`) ou libcurl (`linux/http.rs`), avec ses certificats
+//! et son proxy. Bloquant : à n'appeler que d'un fil de fond.
 
-use crate::platform::wide;
 use crate::stop::Stop;
-use std::ffi::c_void;
-use windows::core::{w, Error, Result, PCWSTR};
-use windows::Win32::Networking::WinHttp::*;
+
+#[cfg(windows)]
+#[path = "windows/http.rs"]
+mod sys;
+#[cfg(not(windows))]
+#[path = "linux/http.rs"]
+mod sys;
+pub use sys::{get, Link};
+
+type Result<T> = std::result::Result<T, String>;
 
 pub struct Reply {
     pub status: u32,
@@ -17,177 +24,36 @@ pub struct Reply {
 /// Réponse lue au plus : des paroles, pas un fichier.
 const MAX: usize = 4 << 20;
 
-struct Handle(*mut c_void);
-
-impl Handle {
-    fn new(h: *mut c_void) -> Result<Handle> {
-        if h.is_null() { Err(Error::from_thread()) } else { Ok(Handle(h)) }
-    }
-}
-
-impl Drop for Handle {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = WinHttpCloseHandle(self.0);
-        }
-    }
-}
-
-/// `GET https://host/path` ; `headers` = lignes « Nom: valeur » séparées par `\r\n`, ou rien.
-pub fn get(host: &str, path: &str, headers: &str, timeout: i32) -> Result<Reply> {
-    let (host, path, headers) = (wide(host), wide(path), wide(headers));
-    unsafe {
-        let proxy = WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY;
-        let session = Handle::new(WinHttpOpen(w!("Aeria"), proxy, PCWSTR::null(), PCWSTR::null(), 0))?;
-        WinHttpSetTimeouts(session.0, timeout, timeout, timeout, timeout)?;
-        let server = Handle::new(WinHttpConnect(session.0, PCWSTR(host.as_ptr()), 443, 0))?;
-        let request = Handle::new(WinHttpOpenRequest(
-            server.0,
-            w!("GET"),
-            PCWSTR(path.as_ptr()),
-            PCWSTR::null(),
-            PCWSTR::null(),
-            std::ptr::null(),
-            WINHTTP_FLAG_SECURE,
-        ))?;
-        let extra = &headers[..headers.len() - 1];
-        WinHttpSendRequest(request.0, (!extra.is_empty()).then_some(extra), None, 0, 0, 0)?;
-        WinHttpReceiveResponse(request.0, std::ptr::null_mut())?;
-
-        let number = |what: u32| {
-            let (mut v, mut size) = (0u32, 4u32);
-            let ask = what | WINHTTP_QUERY_FLAG_NUMBER;
-            let out = Some(&mut v as *mut u32 as *mut c_void);
-            WinHttpQueryHeaders(request.0, ask, PCWSTR::null(), out, &mut size, std::ptr::null_mut()).ok().map(|()| v)
-        };
-        let status = number(WINHTTP_QUERY_STATUS_CODE).unwrap_or(0);
-        let retry_after = number(WINHTTP_QUERY_RETRY_AFTER).map(|v| v as f32);
-        let mut body = Vec::new();
-        let mut part = vec![0u8; 16 << 10];
-        loop {
-            let mut n = 0;
-            WinHttpReadData(request.0, part.as_mut_ptr() as _, part.len() as u32, &mut n)?;
-            if n == 0 || body.len() > MAX {
-                break;
-            }
-            body.extend_from_slice(&part[..n as usize]);
-        }
-        Ok(Reply { status, retry_after, body })
-    }
-}
-
-/// Connexion gardée d'une requête à l'autre : seule la première paie son ouverture. Pour une suite de requêtes au
-/// même serveur ; à garder dans un seul fil.
-pub struct Link {
-    // Dans cet ordre : le serveur se ferme avant la session.
-    server: Handle,
-    _session: Handle,
-    /// port local de la dernière requête, pour vérifier que la connexion est bien la même
-    #[cfg(test)]
-    port: u16,
-}
-
-impl Link {
-    pub fn open(host: &str) -> std::result::Result<Link, String> {
-        let host = wide(host);
-        let open = || unsafe {
-            let session = Handle::new(WinHttpOpen(w!("Aeria/1.0"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0))?;
-            WinHttpSetTimeouts(session.0, 0, 30_000, 60_000, 120_000)?;
-            let server = Handle::new(WinHttpConnect(session.0, PCWSTR(host.as_ptr()), 443, 0))?;
-            Ok(Link { server, _session: session, #[cfg(test)] port: 0 })
-        };
-        open().map_err(|e: Error| e.to_string())
-    }
-
-    /// Code et contenu de la réponse. `headers` : lignes terminées par `\r\n`.
-    pub fn ask(&mut self, method: &str, path: &str, headers: &str, body: &[u8]) -> std::result::Result<(u32, Vec<u8>), String> {
-        let (method, path, headers) = (wide(method), wide(path), wide(headers));
-        #[cfg_attr(not(test), allow(unused_mut))]
-        let mut run = || unsafe {
-            let (verb, target, nul) = (PCWSTR(method.as_ptr()), PCWSTR(path.as_ptr()), PCWSTR::null());
-            let request = Handle::new(WinHttpOpenRequest(self.server.0, verb, target, nul, nul, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
-            let (extra, n) = (&headers[..headers.len() - 1], body.len() as u32);
-            let data = (n > 0).then_some(body.as_ptr() as *const c_void);
-            WinHttpSendRequest(request.0, (!extra.is_empty()).then_some(extra), data, n, n, 0)?;
-            WinHttpReceiveResponse(request.0, std::ptr::null_mut())?;
-            #[cfg(test)]
-            {
-                // WINHTTP_CONNECTION_INFO, absente de la bibliothèque : sa taille, puis à 8 octets l'adresse locale
-                // (famille, port) et l'adresse distante, 128 octets chacune.
-                let mut info = [0u64; 33];
-                let mut size = size_of_val(&info) as u32;
-                info[0] = size as u64;
-                WinHttpQueryOption(request.0, WINHTTP_OPTION_CONNECTION_INFO, Some(info.as_mut_ptr() as *mut c_void), &mut size)?;
-                let local = info[1].to_ne_bytes();
-                self.port = u16::from_be_bytes([local[2], local[3]]);
-            }
-            let (mut status, mut size) = (0u32, 4u32);
-            let out = Some(&mut status as *mut u32 as *mut c_void);
-            WinHttpQueryHeaders(request.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nul, out, &mut size, std::ptr::null_mut())?;
-            // Lue jusqu'au bout : sinon la connexion ne peut pas resservir.
-            let (mut got, mut part) = (Vec::new(), vec![0u8; 64 << 10]);
-            loop {
-                let mut n = 0;
-                WinHttpReadData(request.0, part.as_mut_ptr() as _, part.len() as u32, &mut n)?;
-                if n == 0 || got.len() > MAX {
-                    return Ok((status, got));
-                }
-                got.extend_from_slice(&part[..n as usize]);
-            }
-        };
-        run().map_err(|e: Error| format!("serveur injoignable (code {})", e.code().0 as u32 & 0xFFFF))
-    }
-}
-
 /// Télécharge `https://host/path` dans `dest` (redirections suivies), en vérifiant le SHA-256 et sans dépasser
 /// `max` octets. `progress` reçoit 0-100. Le fichier n'existe à la fin que si tout est bon.
-pub fn download(host: &str, path: &str, dest: &std::path::Path, max: u64, sha256: &str, progress: &mut dyn FnMut(u8)) -> std::result::Result<(), String> {
+pub fn download(host: &str, path: &str, dest: &std::path::Path, max: u64, sha256: &str, progress: &mut dyn FnMut(u8)) -> Result<()> {
     use std::io::Write;
     let tmp = dest.with_extension("part");
-    let r = (|| -> std::result::Result<(), String> {
+    let r = (|| -> Result<()> {
         let mut out = std::fs::File::create(&tmp).map_err(|e| format!("Impossible d'écrire le fichier : {e}"))?;
-        let (h, p) = (wide(host), wide(path));
         let mut hash = crate::sha256::Sha256::default();
-        unsafe {
-            let net = |e: Error| format!("Impossible de joindre le serveur ({}).", e.code().0 & 0xffff);
-            let session = Handle::new(WinHttpOpen(w!("Aeria"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0)).map_err(net)?;
-            WinHttpSetTimeouts(session.0, 0, 30000, 30000, 60000).map_err(net)?;
-            let server = Handle::new(WinHttpConnect(session.0, PCWSTR(h.as_ptr()), 443, 0)).map_err(net)?;
-            let request = Handle::new(WinHttpOpenRequest(server.0, w!("GET"), PCWSTR(p.as_ptr()), PCWSTR::null(), PCWSTR::null(), std::ptr::null(), WINHTTP_FLAG_SECURE)).map_err(net)?;
-            WinHttpSendRequest(request.0, None, None, 0, 0, 0).map_err(net)?;
-            WinHttpReceiveResponse(request.0, std::ptr::null_mut()).map_err(net)?;
-            let (mut status, mut size) = (0u32, 4u32);
-            let _ = WinHttpQueryHeaders(request.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, PCWSTR::null(), Some(&mut status as *mut u32 as *mut c_void), &mut size, std::ptr::null_mut());
-            if status == 404 {
-                return Err("Fichier introuvable sur le serveur (HTTP 404).".into());
-            }
-            if status != 200 {
-                return Err(format!("Réponse inattendue du serveur (HTTP {status})."));
-            }
-            let mut text = [0u16; 32];
-            let mut size = 64u32;
-            let length = WinHttpQueryHeaders(request.0, WINHTTP_QUERY_CONTENT_LENGTH, PCWSTR::null(), Some(text.as_mut_ptr() as *mut c_void), &mut size, std::ptr::null_mut())
-                .ok()
-                .and_then(|()| String::from_utf16_lossy(&text[..size as usize / 2]).trim().parse::<u64>().ok())
-                .unwrap_or(0);
-            let mut part = vec![0u8; 64 << 10];
-            let mut got = 0u64;
-            loop {
-                let mut n = 0;
-                WinHttpReadData(request.0, part.as_mut_ptr() as _, part.len() as u32, &mut n).map_err(|_| "Connexion interrompue.".to_string())?;
-                if n == 0 {
-                    break;
-                }
-                got += n as u64;
-                if got > max {
-                    return Err("Fichier plus gros que prévu : abandon.".into());
-                }
-                out.write_all(&part[..n as usize]).map_err(|_| "Écriture impossible sur le disque.".to_string())?;
-                hash.update(&part[..n as usize]);
+        let (mut got, mut failed) = (0u64, None);
+        let status = sys::fetch(host, path, &mut |b, length| {
+            got += b.len() as u64;
+            if got > max {
+                failed = Some("Fichier plus gros que prévu : abandon.");
+            } else if out.write_all(b).is_err() {
+                failed = Some("Écriture impossible sur le disque.");
+            } else {
+                hash.update(b);
                 if length > 0 {
                     progress((got * 100 / length).min(99) as u8);
                 }
             }
+            failed.is_none()
+        });
+        if let Some(e) = failed {
+            return Err(e.into());
+        }
+        match status? {
+            200 => {}
+            404 => return Err("Fichier introuvable sur le serveur (HTTP 404).".into()),
+            s => return Err(format!("Réponse inattendue du serveur (HTTP {s}).")),
         }
         drop(out);
         if hash.hex() != sha256 {
@@ -210,80 +76,55 @@ pub enum End {
     Cancelled,
     /// réponse autre que 200, avec son contenu
     Status(u32, String),
-    /// pas de réponse : code de Windows
+    /// pas de réponse : code de Windows ou de libcurl
     Network(u32),
 }
 
 /// Requête HTTPS dont la réponse arrive par morceaux : `on` ne reçoit que des lignes complètes, jamais un
 /// caractère coupé en deux. `headers` : lignes terminées par `\r\n`. Bloquant.
 pub fn stream(host: &str, method: &str, path: &str, headers: &str, body: &[u8], stop: &Stop, mut on: impl FnMut(String)) -> End {
-    let (host, method, path, headers) = (wide(host), wide(method), wide(path), wide(headers));
-    let failed = |e: Error| if stop.asked() { End::Cancelled } else { End::Network(e.code().0 as u32 & 0xFFFF) };
-    let mut part = vec![0u8; 16 << 10];
-    let mut pending: Vec<u8> = Vec::new();
-    let mut run = || -> Result<End> {
-        unsafe {
-            let proxy = WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY;
-            let session = Handle::new(WinHttpOpen(w!("Aeria/1.0"), proxy, PCWSTR::null(), PCWSTR::null(), 0))?;
-            let server = Handle::new(WinHttpConnect(session.0, PCWSTR(host.as_ptr()), 443, 0))?;
-            let verb = PCWSTR(method.as_ptr());
-            let target = PCWSTR(path.as_ptr());
-            let nul = PCWSTR::null();
-            let request = WinHttpOpenRequest(server.0, verb, target, nul, nul, std::ptr::null(), WINHTTP_FLAG_SECURE);
-            let request = std::mem::ManuallyDrop::new(Handle::new(request)?);
-            // Fermer la requête est la seule façon d'interrompre une lecture en attente.
-            let raw = request.0 as isize;
-            stop.arm(move || {
-                let _ = WinHttpCloseHandle(raw as _);
-            });
-            let out = exchange(request.0, &headers[..headers.len() - 1], body, &mut part, &mut pending, &mut on);
-            if stop.disarm() {
-                let _ = WinHttpCloseHandle(request.0);
-            }
-            out
-        }
-    };
-    let end = run().unwrap_or_else(failed);
-    if stop.asked() { End::Cancelled } else { end }
+    let mut lines = Lines::default();
+    let r = sys::stream(host, method, path, headers, body, stop, &mut |b, status| lines.push(b, status, &mut on));
+    if stop.asked() {
+        return End::Cancelled;
+    }
+    match r {
+        Ok(status) => lines.end(status, &mut on),
+        Err(code) => End::Network(code),
+    }
 }
 
-unsafe fn exchange(
-    h: *mut c_void, headers: &[u16], body: &[u8], part: &mut [u8], pending: &mut Vec<u8>, on: &mut impl FnMut(String),
-) -> Result<End> {
-    WinHttpSetTimeouts(h, 0, 30_000, 60_000, 300_000)?;
-    let n = body.len() as u32;
-    let data = (n > 0).then_some(body.as_ptr() as *const c_void);
-    WinHttpSendRequest(h, (!headers.is_empty()).then_some(headers), data, n, n, 0)?;
-    WinHttpReceiveResponse(h, std::ptr::null_mut())?;
-    let (mut status, mut size) = (0u32, 4u32);
-    let ask = WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER;
-    let out = Some(&mut status as *mut u32 as *mut c_void);
-    WinHttpQueryHeaders(h, ask, PCWSTR::null(), out, &mut size, std::ptr::null_mut())?;
-    loop {
-        let mut n = 0;
-        WinHttpReadData(h, part.as_mut_ptr() as _, part.len() as u32, &mut n)?;
-        if n == 0 {
-            break;
-        }
-        let new = pending.len();
-        pending.extend_from_slice(&part[..n as usize]);
+/// Morceaux reçus, rendus par lignes entières.
+#[derive(Default)]
+struct Lines(Vec<u8>);
+
+impl Lines {
+    /// Faux : assez lu, la suite est inutile.
+    fn push(&mut self, b: &[u8], status: u32, on: &mut impl FnMut(String)) -> bool {
+        let new = self.0.len();
+        self.0.extend_from_slice(b);
         if status != 200 {
-            if pending.len() > MAX {
-                break;
-            }
-        } else if let Some(cut) = pending[new..].iter().rposition(|&b| b == b'\n').map(|i| new + i) {
-            let rest = pending.split_off(cut + 1);
-            on(String::from_utf8_lossy(&std::mem::replace(pending, rest)).into_owned());
+            // Réponse d'erreur : gardée entière (dans la limite) pour son message.
+            return self.0.len() <= MAX;
         }
+        if let Some(cut) = self.0[new..].iter().rposition(|&b| b == b'\n').map(|i| new + i) {
+            let rest = self.0.split_off(cut + 1);
+            on(String::from_utf8_lossy(&std::mem::replace(&mut self.0, rest)).into_owned());
+        }
+        true
     }
-    let rest = String::from_utf8_lossy(pending).into_owned();
-    if status != 200 {
-        return Ok(End::Status(status, rest));
+
+    fn end(mut self, status: u32, on: &mut impl FnMut(String)) -> End {
+        self.0.truncate(MAX);
+        let rest = String::from_utf8_lossy(&self.0).into_owned();
+        if status != 200 {
+            return End::Status(status, rest);
+        }
+        if !rest.is_empty() {
+            on(rest + "\n");
+        }
+        End::Done
     }
-    if !rest.is_empty() {
-        on(rest + "\n");
-    }
-    Ok(End::Done)
 }
 
 /// `a=b&c=d`, valeurs encodées.
@@ -312,8 +153,8 @@ mod tests {
         for (method, body) in [("GET", vec![]), ("POST", vec![7u8; 20_000]), ("GET", vec![]), ("GET", vec![])] {
             let start = std::time::Instant::now();
             let (status, got) = l.ask(method, "/", "", &body).unwrap();
-            println!("{method} {status} {} octets, {} ms, port {}", got.len(), start.elapsed().as_millis(), l.port);
-            ports.push(l.port);
+            println!("{method} {status} {} octets, {} ms, port {}", got.len(), start.elapsed().as_millis(), l.port());
+            ports.push(l.port());
         }
         assert!(ports[0] != 0 && ports.iter().all(|p| *p == ports[0]), "{ports:?}");
     }
@@ -322,5 +163,35 @@ mod tests {
     fn requete_encodee() {
         let q = super::query(&[("q", "Été & nuit".into()), ("duration", "214".into())]);
         assert_eq!(q, "q=%C3%89t%C3%A9+%26+nuit&duration=214");
+    }
+
+    /// Avec Internet : `cargo test taille_annoncee -- --ignored`. Fichier publié du projet, derrière une redirection.
+    #[test]
+    #[ignore]
+    fn taille_annoncee() {
+        let (mut got, mut said) = (0, 0);
+        let status = super::sys::fetch("github.com", "/leocottaz/Aeria/releases/download/v1.4.0/SHA256SUMS", &mut |b, length| {
+            (got, said) = (got + b.len() as u64, length);
+            true
+        });
+        assert_eq!(status, Ok(200));
+        assert!(got > 0 && got == said, "{got} octets reçus, {said} annoncés");
+        let status = super::sys::fetch("github.com", "/leocottaz/Aeria/releases/download/v1.4.0/absent", &mut |_, _| unreachable!());
+        assert_eq!(status, Ok(404));
+    }
+
+    #[test]
+    fn lignes_entieres() {
+        let (mut l, mut got) = (super::Lines::default(), Vec::new());
+        let text = "un\ndeux é\ntrois".as_bytes();
+        // « é » arrive coupé en deux.
+        for part in [&text[..5], &text[5..9], &text[9..]] {
+            assert!(l.push(part, 200, &mut |s| got.push(s)));
+        }
+        assert!(matches!(l.end(200, &mut |s| got.push(s)), super::End::Done));
+        assert_eq!(got, ["un\n", "deux é\n", "trois\n"]);
+        let mut l = super::Lines::default();
+        l.push(b"non\n", 500, &mut |_| unreachable!());
+        assert!(matches!(l.end(500, &mut |_| unreachable!()), super::End::Status(500, t) if t == "non\n"));
     }
 }

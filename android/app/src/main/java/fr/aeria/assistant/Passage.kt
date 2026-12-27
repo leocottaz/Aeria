@@ -1,14 +1,10 @@
 package fr.aeria.assistant
 
 import java.io.IOException
-import java.security.SecureRandom
 import java.util.concurrent.Callable
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
-import javax.crypto.Cipher
-import javax.crypto.spec.IvParameterSpec
-import javax.crypto.spec.SecretKeySpec
 
 /**
  * Un envoi en direct par le relais, qui ne garde rien (`server/src/pass.rs`, `src/pass.rs` du dock) : celui qui reçoit
@@ -32,7 +28,7 @@ class Passage(private val id: String, private val key: ByteArray, private val si
 
     private val parts = parts(sizes)
     private val base = "/v1/pass/$id"
-    private fun aad(n: Int) = "aeria-fichier:$id:$n".toByteArray()
+    private fun aad(n: Int) = Core.directAad(id, n)
     private fun pct(n: Int) = (n * 100L / parts.size).toInt()
     private fun check() { if (over()) throw Cancelled() }
 
@@ -88,7 +84,7 @@ class Passage(private val id: String, private val key: ByteArray, private val si
             check()
             val have = synchronized(written) { written[0] }
             val (code, raw) = try { ask("GET", "$base/$n?wait=$WAIT&have=$have", null) } catch (_: IOException) { return null }
-            if (code == 200) return open(key, aad(n), raw) ?: throw Refused("contenu illisible")
+            if (code == 200) return Core.open(key, aad(n), raw) ?: throw Refused("contenu illisible")
             if (code != 404 || "pas encore" !in String(raw)) return null
         }
         return null
@@ -114,7 +110,7 @@ class Passage(private val id: String, private val key: ByteArray, private val si
             if (now.isEmpty()) { nap(if (free.isEmpty()) 200 else 1_000); continue }
             val sent = now.map { n -> pool.submit(Callable {
                 check()
-                try { ask("POST", "$base/$n", seal(key, aad(n), read(parts[n]))).first == 200 } catch (_: IOException) { false }
+                try { ask("POST", "$base/$n", Core.seal(key, aad(n), read(parts[n]))).first == 200 } catch (_: IOException) { false }
             }) }
             if (sent.map { result(it) }.any { it }) { last = System.nanoTime(); started = true; step(pct(now.first())) } else nap(PAUSE)
         }
@@ -128,6 +124,7 @@ class Passage(private val id: String, private val key: ByteArray, private val si
     }
 
     companion object {
+        /** Taille d'un morceau (`core/src/files.rs`). */
         const val PART = 2 shl 20
         /** Morceaux en route en même temps : sinon chaque aller-retour jusqu'au relais est du temps perdu. */
         private const val LINES = 3
@@ -142,29 +139,11 @@ class Passage(private val id: String, private val key: ByteArray, private val si
         private const val STALL = 180_000L
 
         /** Morceaux dans l'ordre ; un fichier vide a quand même le sien. */
-        fun parts(sizes: List<Long>): List<Part> = sizes.flatMapIndexed { f, size ->
-            (0 until maxOf(1, (size + PART - 1) / PART)).map { Part(f, it * PART, minOf(PART.toLong(), size - it * PART).toInt()) }
-        }
+        fun parts(sizes: List<Long>): List<Part> =
+            Core.parts(sizes.toLongArray()).toList().chunked(3) { (f, from, size) -> Part(f.toInt(), from, size.toInt()) }
 
         /** Morceaux que le relais attend : `{"free":[3,4],"want":3}`. */
         fun free(json: String): List<Int> =
             Regex("\"free\"\\s*:\\s*\\[([0-9,\\s]*)]").find(json)?.groupValues?.get(1).orEmpty().split(',').mapNotNull { it.trim().toIntOrNull() }
-
-        fun seal(key: ByteArray, aad: ByteArray, plain: ByteArray): ByteArray {
-            val nonce = ByteArray(12).also { SecureRandom().nextBytes(it) }
-            val c = Cipher.getInstance("ChaCha20-Poly1305")
-            c.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "ChaCha20"), IvParameterSpec(nonce))
-            c.updateAAD(aad)
-            return nonce + c.doFinal(plain)
-        }
-
-        fun open(key: ByteArray, aad: ByteArray, raw: ByteArray): ByteArray? = try {
-            val c = Cipher.getInstance("ChaCha20-Poly1305")
-            c.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "ChaCha20"), IvParameterSpec(raw.copyOfRange(0, 12)))
-            c.updateAAD(aad)
-            c.doFinal(raw, 12, raw.size - 12)
-        } catch (_: Exception) {
-            null
-        }
     }
 }

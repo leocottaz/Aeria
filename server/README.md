@@ -4,7 +4,7 @@ Petit serveur qui fait passer les changements entre les docks PC et l'appli Andr
 (e-mail + mot de passe) depuis Aeria ; un compte = un espace, qui garde un journal de blocs **chiffrés de bout
 en bout** : le serveur n'a pas la clé et ne peut pas les lire.
 
-- Code : `src/main.rs` (Rust, sans dépendance hors `serde_json`). Tests : `cargo test` (Linux).
+- Code : `src/main.rs` (Rust ; dépend de `serde_json` et des règles communes de `../core`). Tests : `cargo test` (Linux).
 - Déploiement : `deploy/` (service systemd, bloc Caddy, `deploy.sh` pour une mise à jour ; il ne copie que le binaire :
   si `aeria-relay.service` a changé, le copier dans `/etc/systemd/system/` puis `systemctl daemon-reload`).
 - Sur le VPS : binaire `/opt/aeria-relay/aeria-relay`, utilisateur `aeria`, données `/home/aeria/sync/data`,
@@ -166,7 +166,7 @@ passe par `phoneFiles` ou `pcFiles` ; au-delà de 100 Mo, l'envoi est abandonné
 La clé de l'espace (32 octets) ne passe jamais par le serveur : chaque PC la recalcule du mot de passe, et elle
 va au téléphone dans le QR code de jumelage (`aeria://pair#<base64url de {"h","s","t","k"}>`).
 
-Code des appareils : `src/sync.rs` (règles, chiffrement), `src/relay.rs` (réseau), `android/…/AeriaSync.kt`.
+Code des appareils : `core/src/sync.rs` (règles, chiffrement, partagés), `src/relay.rs` (réseau du dock), `android/…/AeriaSync.kt`.
 
 ## À faire
 

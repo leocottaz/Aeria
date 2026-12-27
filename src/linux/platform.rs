@@ -1,14 +1,9 @@
 //! Petits services du système, Linux : presse-papiers (GTK), dossiers XDG, lancement à l'ouverture de session
 //! (`~/.config/autostart`), son de notification. Même interface que `platform.rs` (Windows).
 
+use super::Copy;
 use crate::linux::ffi::*;
 use std::path::PathBuf;
-
-/// Chaîne UTF-16 terminée par un zéro.
-#[allow(dead_code)]
-pub fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain([0]).collect()
-}
 
 fn xdg(var: &str, home: &str) -> PathBuf {
     std::env::var_os(var)
@@ -39,14 +34,7 @@ pub fn clipboard() -> Option<Vec<u16>> {
     }
 }
 
-/// Copie faite dans une autre appli : pas suivi sous Linux (`offer::ON`), jamais appelé.
-pub enum Copy {
-    #[allow(dead_code)]
-    Text(String),
-    #[allow(dead_code)]
-    Busy,
-    Nothing,
-}
+/// Pas suivi sous Linux (`offer::ON`), jamais appelé.
 pub fn copied() -> Copy {
     Copy::Nothing
 }
@@ -69,14 +57,9 @@ pub fn trim() {
     }
 }
 
-/// Fichiers propres à ce PC (`~/.local/share/Aeria`), à part pour une instance d'essai.
-pub fn local_dir() -> PathBuf {
-    let dir = match std::env::var_os("AERIA_DATA") {
-        Some(d) => PathBuf::from(d).join("local"),
-        None => xdg("XDG_DATA_HOME", ".local/share").join("Aeria"),
-    };
-    let _ = std::fs::create_dir_all(&dir);
-    dir
+/// `~/.local/share/Aeria`.
+pub fn local_base() -> PathBuf {
+    xdg("XDG_DATA_HOME", ".local/share").join("Aeria")
 }
 
 /// Même fichier que la version C++ : une seule entrée « Aeria » au démarrage.

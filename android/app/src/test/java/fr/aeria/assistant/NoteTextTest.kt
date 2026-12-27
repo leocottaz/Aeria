@@ -1,8 +1,6 @@
 package fr.aeria.assistant
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NoteTextTest {
@@ -19,8 +17,7 @@ class NoteTextTest {
 
     @Test
     fun miseEnForme() {
-        assertTrue(NoteText.rich("<p>un <b>mot</b></p>"))
-        assertFalse(NoteText.rich("<blockquote>x</blockquote><p>ok</p>"))
+        assertEquals(listOf(2, 4, 0), listOf("☐ a", "12. a", "a").map { NoteText.prefixLength(it) })
         assertEquals("<p>a &nbsp;b&nbsp;</p>", NoteText.toHtml("a  b "))
         assertEquals("un mot", NoteText.preview("<p>un <b>mot</b></p>"))
     }

@@ -1118,24 +1118,11 @@ impl Model {
     }
 }
 
-/// Prochaine échéance d'un rappel répété, à la même heure locale.
 fn next_occurrence(due: i64, repeat: &str, now: i64) -> i64 {
-    use crate::clock::local;
-    let hm = |t: i64| {
-        let l = local(t);
-        (l.hour * 60 + l.min) as i64
-    };
-    let want = hm(due);
-    let mut d = due;
-    loop {
-        d += if repeat == "weekly" { 7 * DAY_MS } else { DAY_MS };
-        // Changement d'heure : on revient à l'heure voulue.
-        let diff = (want - hm(d) + 720).rem_euclid(1440) - 720;
-        d += diff * 60_000;
-        if d > now && !(repeat == "weekdays" && matches!(local(d).weekday, 0 | 6)) {
-            return d;
-        }
-    }
+    aeria_core::reminder::next(due, repeat, now, |t| {
+        let l = crate::clock::local(t);
+        ((l.hour * 60 + l.min) as i64, l.weekday)
+    })
 }
 
 #[cfg(test)]

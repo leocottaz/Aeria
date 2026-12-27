@@ -17,7 +17,7 @@ Le code de whisper.cpp (commande vocale) est un **sous-module git** : clone avec
 Sans lui, `--no-default-features` compile sans la voix.
 
 ```powershell
-cargo test
+cargo test --workspace
 cargo build --release
 ```
 
@@ -49,7 +49,7 @@ Le tableau « Organisation » du [README](README.md) dit quel fichier fait quoi.
 
 ## 4. Tester
 
-- `cargo test` sur les deux systèmes.
+- `cargo test --workspace` sur les deux systèmes, et `cargo test` dans `server/` si `core/` ou le relais change.
 - **Captures** : `cargo build --release --features shot`, puis `aeria <dossier>` et `python tools/shot.py <dossier>`
   pour comparer le rendu avant et après.
 - **Instance d'essai** : `AERIA_DATA=<dossier>` lance une copie à part, avec ses propres données, qui ne touche ni au

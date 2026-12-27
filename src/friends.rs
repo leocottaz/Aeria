@@ -4,6 +4,7 @@
 
 use crate::pass::Bundle;
 use crate::{sha256, sync};
+pub use aeria_core::account::valid_name;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use x25519_dalek::{PublicKey, StaticSecret};
@@ -89,11 +90,6 @@ pub fn read_code(s: &str) -> Option<(String, Option<String>)> {
     let name = name.strip_prefix('@').unwrap_or(name);
     let good = |p: &str| p.len() == PRINT && p.bytes().all(|b| b.is_ascii_hexdigit());
     (valid_name(name) && print.is_none_or(good)).then(|| (name.to_string(), print.map(str::to_string)))
-}
-
-/// Même règle que le relais (`server/src/social.rs`), qui réserve en plus quelques noms.
-pub fn valid_name(s: &str) -> bool {
-    (3..=20).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
 }
 
 /// Réponse à un toc toc.

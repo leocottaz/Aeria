@@ -43,17 +43,6 @@ object PhoneFiles {
     /** Essais ratés : identifiant → nombre, et heure du prochain essai. */
     private val failed = mutableMapOf<String, Pair<Int, Long>>()
 
-    /** Nom sans chemin ni caractère de contrôle. */
-    fun safeName(name: String): String {
-        // Invisibles, ils changent le sens de lecture : « fdp.apk » se lirait « kpa.pdf ».
-        fun hidden(ch: Char) = ch == '\u061C' || ch in '\u200B'..'\u200F' || ch in '\u202A'..'\u202E' || ch in '\u2060'..'\u2069' || ch == '\uFEFF'
-        val n = name.substringAfterLast('/').substringAfterLast('\\').filter { !it.isISOControl() && !hidden(it) }.trim()
-        return if (n.isEmpty() || n.all { it == '.' }) "fichier" else n
-    }
-
-    /** Donnée associée d'un morceau (`part_aad` du dock). */
-    fun aad(space: String, id: String, n: Int) = "$space:$id:$n"
-
     /** Attente avant de réessayer après `n` échecs (ms) : 1 min, 2 min, 4 min… une heure au plus. */
     fun pause(n: Int): Long = minOf(60_000L shl minOf(n - 1, 10), 3_600_000L)
 
@@ -66,7 +55,7 @@ object PhoneFiles {
             val f = list.optJSONObject(i) ?: continue
             val id = f.optString("id")
             if ((failed[id]?.second ?: 0) > System.currentTimeMillis()) continue
-            val name = safeName(f.optString("name"))
+            val name = Core.safeName(f.optString("name"))
             try {
                 val uri = save(c, a, f, id, name)
                 received(c, id, name, f.optLong("size"), uri)

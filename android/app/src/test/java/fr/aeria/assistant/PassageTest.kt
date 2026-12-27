@@ -2,7 +2,6 @@ package fr.aeria.assistant
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -24,9 +23,6 @@ class PassageTest {
             Passage.parts(listOf(0, p + 5, p)))
         assertEquals(listOf(3, 4), Passage.free("""{"want":3,"free":[3, 4]}"""))
         assertEquals(emptyList<Int>(), Passage.free("""{"free":[],"want":null}"""))
-        val sealed = Passage.seal(key, "a".toByteArray(), byteArrayOf(1, 2))
-        assertArrayEquals(byteArrayOf(1, 2), Passage.open(key, "a".toByteArray(), sealed))
-        assertNull("à sa place seulement", Passage.open(key, "b".toByteArray(), sealed))
     }
 
     @Test

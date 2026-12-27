@@ -19,7 +19,7 @@ jobs:
         shell: pwsh
         run: |
           $env:PATH = "${{ runner.temp }}\msys64\mingw64\bin;$env:PATH"
-          cargo test --target x86_64-pc-windows-gnu
+          cargo test --workspace --target x86_64-pc-windows-gnu
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   linux:
@@ -32,7 +32,9 @@ jobs:
         with:
           profil: test
       - name: Compiler et tester
-        run: cargo test
+        run: cargo test --workspace
+      - name: Tester le relais
+        run: cargo test --manifest-path server/Cargo.toml
 
   # Remplit les caches que lira release.yml (un tag ne lit que ceux de main). Ne compile que si les dépendances
   # ou la version de Rust ont changé.
@@ -75,6 +77,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      # core/ et android/bridge/, compilés par Gradle (`rustPhone`). NDK : celui de la machine de GitHub.
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          targets: aarch64-linux-android
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
       - name: Compiler et tester
         run: |

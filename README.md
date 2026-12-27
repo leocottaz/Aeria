@@ -81,7 +81,7 @@ Il faut Rust avec la cible `x86_64-pc-windows-gnu` et [MSYS2](https://www.msys2.
 `ninja`, `binutils`), tous deux dans le `PATH` : `%USERPROFILE%\.cargo\bin` et `C:\msys64\mingw64\bin`.
 
 ```powershell
-cargo test
+cargo test --workspace
 cargo build --release        # target\release\aeria.exe
 ```
 
@@ -92,7 +92,7 @@ Rust, CMake, Ninja, g++, et les paquets de développement de GTK 3, libcurl et X
 sont écrites à la main dans `src/linux/ffi.rs`.
 
 ```bash
-cargo test --no-default-features      # sans la voix : plus rapide
+cargo test --workspace --no-default-features      # sans la voix : plus rapide
 cargo build --release                 # target/release/aeria
 ```
 
@@ -101,7 +101,8 @@ Programmes appelés s'ils sont là : `xdg-open`, `wpctl` ou `pactl` (volume), `l
 
 ### Android
 
-JDK 17 et le SDK Android (`local.properties` : `sdk.dir=…`). Dans `android/` :
+JDK 17 et le SDK Android (`local.properties` : `sdk.dir=…`), plus Rust : Gradle compile les règles communes (`core/`).
+Une fois pour toutes : `rustup target add aarch64-linux-android` et `sdkmanager "ndk;29.0.14206865"`. Dans `android/` :
 
 ```bash
 ./gradlew testDebugUnitTest assembleDebug                     # app/build/outputs/apk/debug/
@@ -158,6 +159,8 @@ confirmation la première fois). Toutes les APK doivent être signées par la m�
 
 | Fichier | Rôle |
 |---|---|
+| `core/` | règles communes au dock, au relais et au téléphone, sans système, réseau ni écran : `sync.rs` (registre, fusion, chiffrement), `account.rs` (clés du mot de passe), `note.rs` (blocs, styles, HTML), `reminder.rs`, `files.rs`, `sha256.rs` |
+| `android/bridge/` | `core/` pour l'appli Android, par JNI (`Core.kt` de l'autre côté) |
 | `src/main.rs` | instance unique, lancement |
 | `src/dock.rs` | logique du dock (états, animations, souris, raccourci), commune aux deux systèmes |
 | `src/window.rs` | hôte Windows : fenêtre en couches, souris, clavier, menu, icône de notification |
@@ -168,7 +171,6 @@ confirmation la première fois). Toutes les APK doivent être signées par la m�
 | `src/gfx/mod.rs` | couleurs, formes, courbes, ombres (sans dépendance à un système) |
 | `src/gfx/d2d.rs`, `src/gfx/pixels.rs` | dessin Direct2D et DirectWrite ; image partagée avec Windows, fondus |
 | `src/gfx/cairo.rs` | dessin Cairo et Pango, même interface que `d2d.rs` |
-| `src/note.rs` | contenu d'une note : blocs, styles, sélection, annulation, HTML |
 | `src/model.rs`, `src/store.rs`, `src/clock.rs` | réglages, tâches, rappels, minuteur ; fichiers ; dates |
 | `src/media.rs`, `src/lyrics.rs`, `src/http.rs` | lecture en cours, pochette ; paroles ; requêtes HTTPS |
 | `src/appnotifs.rs` | notifications des autres applis |
@@ -183,12 +185,13 @@ confirmation la première fois). Toutes les APK doivent être signées par la m�
 | `src/voice.rs`, `src/ui/listen.rs`, `native/whisper_shim.cpp` | micro, mot de réveil, Whisper ; page Voix et pilule |
 | `src/updater.rs`, `src/ui/update.rs` | Releases GitHub, téléchargement vérifié, bannière et nouveautés |
 | `src/ui/film.rs`, `src/ui/film/` | animations des nouveautés : lecteur, briques communes, un module par film |
-| `src/sync.rs`, `src/relay.rs` | synchro : règles et chiffrement ; client du serveur relais |
+| `src/relay.rs` | synchro : client du serveur relais |
 | `src/remote.rs` | questions posées sur le téléphone, répondues par Claude Code sur le PC |
 | `src/pass.rs` | fichiers envoyés en direct à un ami |
 | `src/photo.rs`, `src/sound.rs` | photo de profil, son du toc toc |
 | `src/friends.rs`, `src/ui/friends.rs` | « Toc toc » : clés et messages entre amis ; profil, amis, pastille |
 | `src/ui/devices.rs`, `src/ui/phone.rs` | Réglages › Compte (synchro, jumelage par QR code) ; annonce de l'appli Android |
+| `src/windows/` | Windows : `http.rs` (WinHTTP), `platform.rs`, `pc.rs`, `appnotifs.rs` |
 | `src/linux/` | Linux : `ffi.rs` (liaisons C), `window.rs` (hôte GTK), `http.rs` (libcurl), `platform.rs`, `mpris.rs`, `pc.rs`, `appnotifs.rs` |
 | `build.rs`, `native/` | compilation de whisper.cpp et de l'icône Windows |
 | `installer/` | `windows/aeria.iss` (Inno Setup), `linux/` (entrée de menu, icône SVG) |
@@ -196,8 +199,8 @@ confirmation la première fois). Toutes les APK doivent être signées par la m�
 | `server/` | serveur relais de la synchro |
 | `tools/` | empaquetage, captures (`shot.py`), mesures (`measure.ps1`), notes de release, secrets Android |
 
-Un module propre à un système est choisi par `#[cfg_attr(not(windows), path = "linux/….rs")]` ; un fichier mixte
-sépare ses parties par `#[cfg(windows)]`.
+Un module commun (`src/http.rs`…) garde types, règles et textes ; son sous-module `sys`, pris dans `src/windows/` ou
+`src/linux/`, ne fait que les appels au système. Une règle qui sert aussi au téléphone ou au relais va dans `core/`.
 
 L'interface est redessinée depuis le modèle à chaque image. `Ui::next` dit quand la prochaine est utile : rien ne
 tourne quand rien ne bouge. L'orbe et le mini-lecteur, qui bougent toujours, sont redessinés seuls (`live_areas`).

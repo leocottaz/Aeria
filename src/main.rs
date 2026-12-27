@@ -5,7 +5,6 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
 mod address;
-#[cfg_attr(not(windows), path = "linux/appnotifs.rs")]
 mod appnotifs;
 mod calc;
 mod chat;
@@ -14,14 +13,12 @@ mod dock;
 #[cfg(windows)]
 mod drop;
 mod shelf;
-mod sha256;
 mod updater;
 mod voice;
 mod engine;
 mod feed;
 mod friends;
 mod gfx;
-#[cfg_attr(not(windows), path = "linux/http.rs")]
 mod http;
 mod icons;
 mod keys;
@@ -30,10 +27,8 @@ mod lyrics;
 mod media;
 mod model;
 mod modes;
-mod note;
 mod offer;
 mod pc;
-#[cfg_attr(not(windows), path = "linux/platform.rs")]
 mod platform;
 mod pass;
 mod photo;
@@ -46,7 +41,6 @@ mod stop;
 mod relay;
 mod remote;
 mod store;
-mod sync;
 mod ui;
 mod when;
 mod write;
@@ -56,6 +50,8 @@ mod window;
 mod linux {
     pub mod ffi;
 }
+
+use aeria_core::{note, sha256, sync};
 
 #[cfg(windows)]
 use windows::{

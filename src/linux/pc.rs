@@ -2,8 +2,11 @@
 //! ouverture par `xdg-open`, volume par `wpctl` ou `pactl`, verrouillage par `loginctl`, sélecteur de fichiers GTK,
 //! applis lancées lues dans `/proc`.
 
-use super::{fold, open, read_files, score, Do, Feed, Found, News, Query, MAX_RESULTS};
+use super::{read_files, score, Found, Query, MAX_RESULTS};
+use crate::appnotifs::open;
+use crate::feed::{Feed, News};
 use crate::linux::ffi::*;
+use crate::model::fold;
 use std::collections::HashSet;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -13,7 +16,7 @@ const MAX_VISITED: usize = 200_000;
 const MAX_TIME: Duration = Duration::from_secs(6);
 
 /// Parcourt le dossier personnel (sans suivre les liens ni entrer dans les dossiers cachés).
-pub(super) fn search_all(q: &Query) -> Vec<Found> {
+pub fn search_all(q: &Query) -> Result<Vec<Found>, String> {
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
     let words: Vec<String> = q.words.iter().map(|w| fold(w)).collect();
     let day = |s: &Option<String>, end: bool| {
@@ -74,7 +77,7 @@ pub(super) fn search_all(q: &Query) -> Vec<Found> {
     }
     hits.sort_by_key(|h| (-h.1, -h.0.modified));
     hits.truncate(MAX_RESULTS);
-    hits.into_iter().map(|h| h.0).collect()
+    Ok(hits.into_iter().map(|h| h.0).collect())
 }
 
 fn spawn(cmd: &str, args: &[&str]) -> bool {
@@ -114,7 +117,7 @@ pub fn open_file(path: &str) {
 }
 
 /// Étape « open » d'un mode : adresse, fichier, dossier, programme ou nom de commande.
-fn open_target(v: &str) {
+pub fn open_target(v: &str) {
     if v.starts_with("http://") || v.starts_with("https://") {
         spawn("xdg-open", &[v]);
     } else if Path::new(v).exists() {
@@ -188,7 +191,7 @@ pub fn pick_photo(feed: &Feed, owner: isize) {
 }
 
 /// Sortie audio par défaut : PipeWire/WirePlumber (wpctl), à défaut PulseAudio (pactl).
-fn set_volume(percent: i32) {
+pub fn set_volume(percent: i32) {
     let percent = percent.clamp(0, 100);
     let mute = if percent == 0 { "1" } else { "0" };
     if run_quiet("wpctl", &["set-volume", "@DEFAULT_AUDIO_SINK@", &format!("{:.2}", percent as f32 / 100.0)]) {
@@ -198,7 +201,7 @@ fn set_volume(percent: i32) {
     }
 }
 
-fn set_mute(how: &str) {
+pub fn set_mute(how: &str) {
     let v = match how {
         "toggle" => "toggle",
         "off" => "0",
@@ -209,88 +212,38 @@ fn set_mute(how: &str) {
     }
 }
 
-/// Lance les étapes l'une après l'autre. `playing` : la musique joue au départ ; `music` transmet un ordre au lecteur.
-pub fn run_steps(steps: Vec<(String, String)>, mut playing: bool, music: impl Fn(Do) + Send + 'static) {
-    if crate::store::trial() {
-        return;
-    }
-    std::thread::spawn(move || {
-        for (kind, value) in &steps {
-            match (kind.as_str(), value.as_str()) {
-                ("open", v) if !v.is_empty() => open_target(v),
-                ("volume", v) => set_volume(v.parse().unwrap_or(0)),
-                ("music", "play" | "pause") => {
-                    if (value == "play") != playing {
-                        music(Do::Toggle);
-                        playing = !playing;
-                    }
-                }
-                ("music", "next") => music(Do::Next),
-                ("music", "previous") => music(Do::Prev),
-                ("mute", v) => set_mute(v),
-                ("lock", _) => {
-                    if !run_quiet("loginctl", &["lock-session"]) {
-                        run_quiet("xdg-screensaver", &["lock"]);
-                    }
-                }
-                ("wait", v) => std::thread::sleep(Duration::from_secs(v.parse::<u64>().unwrap_or(0).min(60))),
-                _ => {}
-            }
-        }
-    });
+/// Rien à préparer ici (COM, sous Windows).
+pub fn session(f: impl FnOnce()) {
+    f();
 }
 
-/// Surveille l'ouverture de quelques applis, par leur nom de programme (en minuscules).
-#[derive(Default)]
-pub struct AppWatch {
-    names: Vec<String>,
-    running: HashSet<String>,
+pub fn lock() {
+    if !run_quiet("loginctl", &["lock-session"]) {
+        run_quiet("xdg-screensaver", &["lock"]);
+    }
 }
 
-impl AppWatch {
-    pub fn set(&mut self, names: Vec<String>) {
-        if names != self.names {
-            self.names = names;
-            self.running = self.look(); // ce qui tourne déjà ne déclenche rien
+/// Parmi `names` (en minuscules), ceux qui tournent : par le nom court du processus (`comm`) ou celui de son
+/// exécutable ; « firefox.exe » compte aussi pour « firefox ».
+pub fn running(names: &[String]) -> HashSet<String> {
+    let mut out = HashSet::new();
+    let Ok(all) = std::fs::read_dir("/proc") else { return out };
+    for e in all.flatten() {
+        let pid = e.file_name();
+        if !pid.to_string_lossy().bytes().all(|b| b.is_ascii_digit()) {
+            continue;
         }
-    }
-
-    /// Un processus correspond par son nom court (`comm`) ou par celui de son exécutable ; « firefox.exe » compte
-    /// aussi pour « firefox ».
-    fn look(&self) -> HashSet<String> {
-        let mut out = HashSet::new();
-        if self.names.is_empty() || crate::store::trial() {
-            return out;
-        }
-        let Ok(all) = std::fs::read_dir("/proc") else { return out };
-        for e in all.flatten() {
-            let pid = e.file_name();
-            if !pid.to_string_lossy().bytes().all(|b| b.is_ascii_digit()) {
-                continue;
-            }
-            let comm = std::fs::read_to_string(e.path().join("comm")).unwrap_or_default().trim().to_lowercase();
-            let exe = std::fs::read_link(e.path().join("exe"))
-                .ok()
-                .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()))
-                .unwrap_or_default();
-            for n in &self.names {
-                let short = n.strip_suffix(".exe").unwrap_or(n);
-                if [&comm, &exe].iter().any(|c| !c.is_empty() && (c.as_str() == n || c.as_str() == short)) {
-                    out.insert(n.clone());
-                }
+        let comm = std::fs::read_to_string(e.path().join("comm")).unwrap_or_default().trim().to_lowercase();
+        let exe = std::fs::read_link(e.path().join("exe"))
+            .ok()
+            .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()))
+            .unwrap_or_default();
+        for n in names {
+            let short = n.strip_suffix(".exe").unwrap_or(n);
+            if [&comm, &exe].iter().any(|c| !c.is_empty() && (c.as_str() == n || c.as_str() == short)) {
+                out.insert(n.clone());
             }
         }
-        out
     }
-
-    /// Applis ouvertes depuis le dernier appel.
-    pub fn started(&mut self) -> Vec<String> {
-        if self.names.is_empty() {
-            return Vec::new();
-        }
-        let now = self.look();
-        let new = now.difference(&self.running).cloned().collect();
-        self.running = now;
-        new
-    }
+    out
 }

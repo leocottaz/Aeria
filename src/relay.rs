@@ -7,6 +7,8 @@ use crate::friends::Keys;
 use crate::http::{self, End};
 use crate::stop::Stop;
 use crate::sync::{self, Change};
+pub use aeria_core::account::derive;
+use aeria_core::files::{self, part_aad, safe_name, valid_file_id};
 use serde_json::{json, Map, Value};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -17,10 +19,6 @@ use std::time::Duration;
 
 /// Serveur par défaut.
 pub const HOST: &str = "aeria.leocottaz.fr";
-/// Taille d'un envoi au plus (avant chiffrement).
-const MAX_SEND: usize = 1 << 20;
-/// Élément le plus gros que le serveur accepte (8 Mio une fois chiffré et mis en base64).
-const MAX_ITEM: usize = 5 << 20;
 /// Attente d'une requête longue (s) : assez pour ne pas rouvrir une connexion chiffrée à tout bout de champ.
 const WAIT: u32 = 120;
 /// Journal du serveur à partir duquel on le résume.
@@ -28,22 +26,9 @@ const LONG_LOG: u64 = 8 << 20;
 /// Fichier envoyé au téléphone : taille au plus, et taille d'un morceau (avant chiffrement ; 64 morceaux au plus
 /// côté serveur).
 pub const MAX_FILE: u64 = 100_000_000;
-const PART: usize = 2 << 20;
+const PART: usize = files::PART as usize;
 /// Le serveur efface au bout de 7 jours un fichier que personne n'est venu chercher (ms).
 pub const KEEP_FILES: i64 = 7 * 86_400_000;
-/// Tours de PBKDF2 sur le mot de passe. Changer ce nombre (ou les préfixes de `derive`) rend les comptes
-/// existants inaccessibles ; Android fait le même calcul (`AeriaSync.kt`).
-const ROUNDS: u32 = 200_000;
-
-/// Du mot de passe : la preuve de connexion (seule envoyée au serveur) et la clé de chiffrement (gardée ici).
-/// Le serveur ne voit jamais le mot de passe et ne peut donc pas en tirer la clé.
-pub fn derive(email: &str, password: &str) -> (String, [u8; 32]) {
-    let e = email.trim().to_lowercase();
-    let pbkdf2 = |what: &str| crate::sha256::pbkdf2(password.as_bytes(), format!("aeria-sync-{what}:{e}").as_bytes(), ROUNDS);
-    let auth = pbkdf2("auth").iter().map(|b| format!("{b:02x}")).collect();
-    (auth, pbkdf2("key"))
-}
-
 /// Nom de cet appareil, pour la liste des appareils du compte.
 pub fn device_name() -> String {
     let n = std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_default();
@@ -353,7 +338,7 @@ pub fn join(feed: &Feed, host: String, email: String, mut password: String, new:
     std::thread::spawn(move || {
         let (auth, key) = derive(&email, &password);
         crate::keys::wipe(unsafe { password.as_bytes_mut() });
-        let email = email.trim().to_lowercase();
+        let email = aeria_core::account::email(&email);
         let dev = device_name();
         let path = if new { "/v1/accounts" } else { "/v1/login" };
         let r = match call(&host, "", "POST", path, &json!({"email": email, "auth": auth, "name": dev})) {
@@ -400,7 +385,7 @@ fn whole(a: &Account, ask: Ask) -> Result<(sync::Whole, u64), Fail> {
 /// appareil en retard retrouve tout dans le résumé ; ce qui arrive pendant ce temps reste. Renvoie la taille gardée.
 fn squash(a: &Account, log: u64, ask: Ask) -> Result<u64, Fail> {
     let (all, upto) = whole(a, ask)?;
-    let parts = sync::repack(&a.dev, &all, MAX_SEND);
+    let parts = sync::repack(&a.dev, &all, sync::MAX_SEND);
     let size = parts.iter().map(|p| p.len() as u64 * 4 / 3).sum::<u64>();
     // Presque rien à gagner : le journal est déjà fait de choses utiles.
     if parts.is_empty() || size > log / 5 * 3 {
@@ -444,7 +429,7 @@ fn change_key(a: &Account, was: &(String, [u8; 32]), now: &(String, [u8; 32]), a
     let mut tries = 0;
     loop {
         let (all, upto) = whole(a, ask).map_err(say)?;
-        let blobs: Vec<String> = sync::repack(&a.dev, &all, MAX_SEND).iter().map(|p| sync::seal(&now.1, &a.space, p)).collect();
+        let blobs: Vec<String> = sync::repack(&a.dev, &all, sync::MAX_SEND).iter().map(|p| sync::seal(&now.1, &a.space, p)).collect();
         if blobs.iter().map(String::len).sum::<usize>() > 7 << 20 {
             return Err("Trop de données pour changer le mot de passe : supprime de grosses notes d'abord".into());
         }
@@ -536,11 +521,6 @@ pub fn send_files(feed: &Feed, a: Account, paths: Vec<PathBuf>) {
             feed.send(News::Sync(Event::FileSent(r)));
         }
     });
-}
-
-/// Donnée associée d'un morceau : il ne se déchiffre qu'à sa place, dans son fichier (même calcul sur Android).
-fn part_aad(space: &str, id: &str, n: usize) -> String {
-    format!("{space}:{id}:{n}")
 }
 
 /// `put` envoie un morceau à cette adresse ; sans contenu, il efface le fichier. Renvoie l'annonce pour le téléphone.
@@ -647,35 +627,6 @@ enum Get {
 }
 
 /// Il repart dans une adresse : de l'hexadécimal seulement.
-fn valid_file_id(id: &str) -> bool {
-    !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_hexdigit())
-}
-
-/// Caractères invisibles qui changent le sens de lecture : « facture\u{202E}fdp.exe » se lirait « factureexe.pdf ».
-fn hidden(c: char) -> bool {
-    matches!(c, '\u{61C}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}')
-}
-
-/// Nom utilisable sous Windows comme sous Linux, sans chemin.
-pub fn safe_name(name: &str) -> String {
-    let last = name.rsplit(['/', '\\']).next().unwrap_or("");
-    let n: String = last.chars().map(|c| if c.is_control() || hidden(c) || "<>:\"|?*".contains(c) { '_' } else { c }).collect();
-    let n = n.trim().trim_end_matches(['.', ' ']);
-    // 255 octets au plus sous Linux : on garde la fin, donc l'extension.
-    let mut from = n.len().saturating_sub(180);
-    while !n.is_char_boundary(from) {
-        from += 1;
-    }
-    let n = &n[from..];
-    let stem = n.split('.').next().unwrap_or("").trim().to_uppercase();
-    let port = |p: &str| stem.strip_prefix(p).is_some_and(|d| d.chars().count() == 1 && d.chars().all(|c| "123456789¹²³".contains(c)));
-    match n {
-        "" => "fichier".into(),
-        _ if ["CON", "PRN", "AUX", "NUL"].contains(&stem.as_str()) || port("COM") || port("LPT") => format!("_{n}"),
-        _ => n.into(),
-    }
-}
-
 /// Crée un fichier de ce nom, ou « nom (2).ext »… s'il est pris : rien n'est jamais remplacé.
 pub fn create_new(dir: &Path, name: &str) -> std::io::Result<(PathBuf, std::fs::File)> {
     let (stem, ext) = match name.rfind('.') {
@@ -765,7 +716,7 @@ impl Relay {
             loop {
                 // Trop gros pour le serveur : il bloquerait tout ce qui le suit.
                 let before = queue.len();
-                queue.retain(|c| c.json().to_string().len() <= MAX_ITEM);
+                queue.retain(|c| !c.too_big());
                 if queue.len() < before {
                     stuck = true;
                     feed2.send(News::Sync(Event::Stuck(Some("un élément trop gros reste sur ce PC".into()))));
@@ -782,16 +733,11 @@ impl Relay {
                 if !live.load(Ordering::SeqCst) {
                     return;
                 }
-                let (mut n, mut size) = (0, 0);
-                while n < queue.len() && n < sync::BATCH && (n == 0 || size < MAX_SEND) {
-                    size += queue[n].json().to_string().len();
-                    n += 1;
-                }
-                let batch: Vec<Change> = queue[..n].to_vec();
+                let batch = sync::batch(&queue).to_vec();
                 let blob = sync::seal(&a2.key, &a2.space, &sync::pack(&a2.dev, &batch));
                 match call(&a2.host, &a2.token, "POST", "/v1/changes", &json!({"blob": blob})) {
                     Ok(_) => {
-                        queue.drain(..n);
+                        queue.drain(..batch.len());
                         pause = 2;
                         if std::mem::take(&mut stuck) {
                             feed2.send(News::Sync(Event::Stuck(None)));
@@ -981,11 +927,6 @@ mod tests {
 
         #[cfg(windows)]
         assert!(std::fs::read_to_string(dir.join("Été.txt:Zone.Identifier")).unwrap().contains("ZoneId=3"));
-
-        assert_eq!(safe_name("facture\u{202E}fdp.exe"), "facture_fdp.exe");
-        let names = ["C:\\a\\b?.txt", "..", "con.txt", "COM1", "Command.txt", "a. "].map(safe_name);
-        assert_eq!(names, ["b_.txt", "fichier", "_con.txt", "_COM1", "Command.txt", "a"]);
-        assert!(safe_name(&("é".repeat(300) + ".pdf")).ends_with(".pdf"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1068,18 +1009,5 @@ mod tests {
         let seen: Vec<_> = l.iter().map(|d| (d.id.as_str(), d.name.as_str(), d.created, d.me)).collect();
         assert_eq!(seen, [("b2", "Sans nom", 7, true), ("a1", "téléphone", 5, false)]);
         assert_eq!(devices_in(&json!({"error": "x"})), None);
-    }
-
-    #[test]
-    #[ignore = "lent sans optimisation (2 × 200 000 tours)"]
-    fn derivation_stable() {
-        // Valeurs à retrouver telles quelles sur Android.
-        let (auth, key) = derive(" Moi@Exemple.fr", "correct horse");
-        assert_eq!(derive("moi@exemple.fr", "correct horse"), (auth.clone(), key));
-        assert_ne!(derive("moi@exemple.fr", "correct horsE").1, key);
-        // Mêmes valeurs que `KdfTest.kt` (Android) et que hashlib.pbkdf2_hmac de Python.
-        assert_eq!(auth, "fe5c3e7d389ba172a3929ecaf2b40b8ced4645e49daf37587aa16adf9215a19f");
-        let hex: String = key.iter().map(|b| format!("{b:02x}")).collect();
-        assert_eq!(hex, "6a7f05c3f792a32869bd384d6fea83bb2db9c2bd54ad76d8a249cb4fa15fab8a");
     }
 }

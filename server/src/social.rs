@@ -37,8 +37,7 @@ const RESERVED: [&str; 5] = ["aeria", "admin", "support", "aide", "claude"];
 fn pseudo(v: &Value) -> Option<String> {
     let p = v.as_str()?.trim().to_lowercase();
     let p = p.strip_prefix('@').unwrap_or(&p);
-    let ok = (3..=20).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
-    (ok && !RESERVED.contains(&p)).then(|| p.to_string())
+    (aeria_core::account::valid_name(p) && !RESERVED.contains(&p)).then(|| p.to_string())
 }
 
 struct Mail {

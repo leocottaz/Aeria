@@ -13,12 +13,11 @@
 //! Administration, sur le serveur seulement : `sudo aeria-relay admin list | revoke | allow | delete <e-mail>`.
 //! Protocole : voir README.md.
 
-#[path = "../../src/sha256.rs"]
-mod sha256;
 mod gate;
 mod pass;
 mod social;
 
+use aeria_core::sha256;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};

@@ -9,7 +9,7 @@ import java.io.InputStream
 class ShareToPcTest {
     @Test
     fun nombreDeMorceaux() {
-        val p = ShareToPc.PART.toLong()
+        val p = Passage.PART.toLong()
         assertEquals(listOf(1, 1, 1, 2), listOf(0L, 1L, p, p + 1).map { ShareToPc.parts(it) })
         assertEquals("le relais en prend 64", true, ShareToPc.parts(ShareToPc.KEPT) <= 64)
     }

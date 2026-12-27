@@ -1,0 +1,16 @@
+[package]
+name = "aeria-core"
+version = "0.1.0"
+edition = "2021"
+description = "Règles d'Aeria communes au dock, au relais et au téléphone"
+publish = false
+
+[features]
+default = ["sync"]
+# Registre des éléments et chiffrement ; le relais s'en passe, il ne sait pas lire ce qu'il garde.
+sync = ["dep:serde_json", "dep:chacha20poly1305", "dep:getrandom"]
+
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order"], optional = true }
+chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"], optional = true }
+getrandom = { version = "0.2", optional = true }

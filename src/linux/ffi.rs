@@ -603,6 +603,7 @@ pub const CURLOPT_ACCEPT_ENCODING: c_int = 10102;
 pub const CURLOPT_LOW_SPEED_LIMIT: c_int = 19;
 pub const CURLOPT_LOW_SPEED_TIME: c_int = 20;
 pub const CURLINFO_RESPONSE_CODE: c_int = 0x200002;
+pub const CURLINFO_CONTENT_LENGTH_DOWNLOAD_T: c_int = 0x600000 + 15;
 pub const CURL_GLOBAL_DEFAULT: c_long = 3;
 pub const CURLE_OK: c_int = 0;
 pub const CURLE_ABORTED_BY_CALLBACK: c_int = 42;

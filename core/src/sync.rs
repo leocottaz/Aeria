@@ -27,7 +27,11 @@ pub const LISTS: [&str; 14] = [
 /// Réglages communs à tous les appareils ; les autres (largeur, position…) restent propres à chacun.
 pub const SETTINGS: [&str; 3] = ["theme", "accent", "customInstr"];
 /// Changements par envoi au plus.
-pub const BATCH: usize = 200;
+const BATCH: usize = 200;
+/// Taille d'un envoi au plus (avant chiffrement).
+pub const MAX_SEND: usize = 1 << 20;
+/// Élément le plus gros que le serveur accepte (8 Mio une fois chiffré et mis en base64).
+const MAX_ITEM: usize = 5 << 20;
 
 /// Un élément créé, modifié (`data`) ou supprimé (`None`) à l'heure `t` (ms).
 #[derive(Clone, Debug, PartialEq)]
@@ -54,6 +58,29 @@ impl Change {
         }
         Some(Change { kind: kind.into(), id: id.into(), t: v.get("t")?.as_i64()?, data })
     }
+}
+
+impl Change {
+    fn len(&self) -> usize {
+        self.json().to_string().len()
+    }
+    /// Trop gros pour le serveur : il bloquerait tout ce qui le suit.
+    pub fn too_big(&self) -> bool {
+        self.len() > MAX_ITEM
+    }
+}
+
+/// Le prochain envoi : le début de la file, un changement au moins s'il y en a.
+pub fn batch(queue: &[Change]) -> &[Change] {
+    let (mut n, mut size) = (0, 0);
+    for c in queue.iter().take(BATCH) {
+        size += c.len();
+        if n > 0 && size > MAX_SEND {
+            break;
+        }
+        n += 1;
+    }
+    &queue[..n]
 }
 
 /// Empreinte courte d'un élément ; vide pour une pierre tombale.
@@ -169,6 +196,17 @@ impl Ledger {
             self.outbox.retain(|o| !(o.kind == c.kind && o.id == c.id && o.t <= c.t));
         }
         wins
+    }
+
+    /// Refait les empreintes des éléments connus d'une clé, tels qu'ils sont enregistrés, sans toucher à leurs dates ni
+    /// à la file : pour reprendre un registre dont les empreintes étaient calculées autrement.
+    pub fn rehash(&mut self, kind: &str, v: &Value) {
+        let Some(known) = self.known.get_mut(kind) else { return };
+        for (id, item) in items(kind, v) {
+            if let Some((_, h)) = known.get_mut(&id).filter(|e| !e.1.is_empty()) {
+                *h = print(Some(&item));
+            }
+        }
     }
 
     /// Retire de la file les changements que le serveur a reçus.
@@ -337,6 +375,16 @@ mod tests {
     }
 
     #[test]
+    fn envois_decoupes() {
+        let c = |n: usize| Change { kind: "notes".into(), id: "a".into(), t: 1, data: Some(json!({"id": "a", "html": "x".repeat(n)})) };
+        assert_eq!(batch(&[]).len(), 0);
+        assert_eq!(batch(&vec![c(1); 450]).len(), 200);
+        assert_eq!(batch(&[c(600_000), c(600_000), c(1)]).len(), 1, "un Mio par envoi");
+        assert_eq!(batch(&[c(3 << 20), c(1)]).len(), 1, "un gros élément part seul");
+        assert!(!c(3 << 20).too_big() && c(6 << 20).too_big());
+    }
+
+    #[test]
     fn journal_resume() {
         let send = |c: Value| json!({"dev": "x", "changes": c}).to_string().into_bytes();
         let mut all = Whole::new();
@@ -409,7 +457,7 @@ mod tests {
     }
 
     fn list_of(v: &Value) -> Vec<Map<String, Value>> {
-        crate::model::list(Some(v.clone()))
+        v.as_array().unwrap().iter().map(|x| x.as_object().unwrap().clone()).collect()
     }
 
     #[test]

@@ -3,9 +3,14 @@
 version = 4
 
 [[package]]
+name = "aeria-core"
+version = "0.1.0"
+
+[[package]]
 name = "aeria-relay"
 version = "0.1.0"
 dependencies = [
+ "aeria-core",
  "serde_json",
 ]
 

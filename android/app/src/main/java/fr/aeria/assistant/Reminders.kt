@@ -15,10 +15,9 @@ import android.content.Context
 import android.content.Intent
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.Calendar
 
 /**
- * Rappels sur le téléphone : mêmes données et mêmes règles que le dock (`Model::check`, `next_occurrence`).
+ * Rappels sur le téléphone : mêmes données et mêmes règles que le dock (`Model::check`, `core/src/reminder.rs`).
  * Une seule alarme est programmée, pour la prochaine échéance ; quand elle sonne, tout ce qui est dû est notifié.
  */
 object Reminders {
@@ -77,17 +76,6 @@ object Reminders {
         }
     }
 
-    /** Prochaine échéance d'un rappel répété après `now`, à la même heure locale (`next_occurrence` du dock). */
-    fun next(due: Long, repeat: String, now: Long): Long {
-        val c = Calendar.getInstance().apply { timeInMillis = due }
-        while (true) {
-            c.add(Calendar.DAY_OF_MONTH, if (repeat == "weekly") 7 else 1)
-            val day = c.get(Calendar.DAY_OF_WEEK)
-            val weekend = day == Calendar.SATURDAY || day == Calendar.SUNDAY
-            if (c.timeInMillis > now && !(repeat == "weekdays" && weekend)) return c.timeInMillis
-        }
-    }
-
     /** Ce qui est dû sonne : notification, et le rappel est marqué (ou avance s'il se répète). */
     fun check(c: Context) {
         val now = System.currentTimeMillis()
@@ -98,7 +86,7 @@ object Reminders {
             val due = r.optLong("due")
             if (r.optBoolean("done") || r.optLong("firedAt") > 0 || due == 0L || due > now) continue
             if (r.optString("repeat") in listOf("", "none")) r.put("firedAt", now)
-            else r.put("created", now).put("due", next(due, r.optString("repeat"), now))
+            else r.put("created", now).put("due", Core.nextDue(due, r.optString("repeat"), now))
             rang += r
         }
         if (rang.isNotEmpty()) {

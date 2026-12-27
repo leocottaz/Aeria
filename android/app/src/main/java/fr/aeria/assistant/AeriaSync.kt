@@ -12,23 +12,17 @@ import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
-import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.concurrent.Executors
-import javax.crypto.Cipher
-import javax.crypto.spec.IvParameterSpec
-import javax.crypto.spec.SecretKeySpec
 
 /**
- * Synchro avec le dock PC par le serveur relais : même format et mêmes règles que `src/sync.rs` et
- * `src/relay.rs` (le plus récent l'emporte, élément par élément ; une suppression laisse une pierre tombale).
+ * Synchro avec le dock PC par le serveur relais. Les règles sont celles du dock (`core/src/sync.rs`, par [Core]) : le
+ * plus récent l'emporte, élément par élément ; une suppression laisse une pierre tombale. Ici : fichiers et réseau.
  * Les données sont gardées dans des fichiers JSON comme sur PC (todos.json, notes.json…).
  */
 object AeriaSync {
     private const val TAG = "Aeria"
-    val LISTS = listOf("todos", "reminders", "notes", "noteFolders", "modes", "phoneChat", "phoneFiles", "pcFiles", "phoneLinks", PhoneBattery.LIST,
-        PcOrders.LIST, PcOrders.PCS, Direct.LIST)
-    private val SETTINGS = listOf("theme", "accent", "customInstr")
+    val LISTS get() = Core.LISTS
 
     const val HOST = "aeria.leocottaz.fr"
 
@@ -76,9 +70,9 @@ object AeriaSync {
             .putString("key", Base64.encodeToString(key, Base64.NO_WRAP)).putString("email", email).commit()
             .also { Log.i(TAG, "keep: accès enregistré ($it), espace ${space.take(4)}…") }
         synchronized(this) {
-            val l = ledger(c)
-            for (k in LISTS) l.diff(k, load(c, k), if (early) 1 else System.currentTimeMillis())
-            write(c, "sync", l.json())
+            var l = ledger(c)
+            for (k in LISTS) l = Core.diff(l, k, load(c, k).toString(), if (early) 1 else System.currentTimeMillis()) ?: l
+            write(c, "sync", l)
         }
         LinkService.kick()
     }
@@ -91,8 +85,8 @@ object AeriaSync {
         val app = c.applicationContext
         worker.execute {
             val err = try {
-                val (auth, key) = Kdf.derive(email, password)
-                val e = Kdf.normalize(email)
+                val (auth, key) = Core.derive(email, password)
+                val e = Core.email(email)
                 val body = JSONObject().put("email", e).put("auth", auth).put("name", phoneName(app))
                 val r = request(HOST, "", "POST", if (new) "/v1/accounts" else "/v1/login", body, 0)
                 keep(app, HOST, r.getString("space"), r.getString("token"), key, e, wipe = false, early = !new)
@@ -177,8 +171,7 @@ object AeriaSync {
     @Synchronized
     fun save(c: Context, kind: String, v: JSONArray, auto: Boolean = false) {
         write(c, kind, v)
-        val l = ledger(c)
-        if (l.diff(kind, v, System.currentTimeMillis(), auto) > 0) write(c, "sync", l.json())
+        Core.diff(ledger(c), kind, v.toString(), System.currentTimeMillis(), auto)?.let { write(c, "sync", it) }
         syncSoon(c)
     }
 
@@ -210,120 +203,17 @@ object AeriaSync {
 
     // ------------------------------------------------------------ registre
 
-    private fun print(v: Any?): String {
-        if (v == null) return ""
-        val d = MessageDigest.getInstance("SHA-256").digest(v.toString().toByteArray())
-        return d.joinToString("") { "%02x".format(it) }.substring(0, 16)
-    }
-
-    private class Ledger(var seen: Long, val known: MutableMap<String, MutableMap<String, Pair<Long, String>>>,
-                         val outbox: MutableList<JSONObject>) {
-
-        fun items(kind: String, v: Any): List<Pair<String, Any>> {
-            if (kind == "settings") {
-                val o = v as? JSONObject ?: return emptyList()
-                return SETTINGS.filter { o.has(it) }.map { it to JSONObject().put("v", o.get(it)) }
-            }
-            val a = v as? JSONArray ?: return emptyList()
-            return (0 until a.length()).mapNotNull { i ->
-                val o = a.optJSONObject(i) ?: return@mapNotNull null
-                o.optString("id").takeIf { it.isNotEmpty() }?.let { it to o }
-            }
+    /** Registre des éléments connus (`Ledger` de `core/src/sync.rs`), en JSON. */
+    private fun ledger(c: Context): String {
+        val l = try { File(c.filesDir, "sync.json").readText() } catch (_: Exception) { "{}" }
+        if (!Core.outdated(l)) return l
+        // Écrit avant `core/` : ses empreintes sont refaites, sinon tout semblerait modifié et partirait écraser le PC.
+        val lists = JSONObject().put("settings", loadObject(c, "settings"))
+        for (k in LISTS) lists.put(k, load(c, k))
+        return Core.upgrade(l, lists.toString()).also {
+            write(c, "sync", it)
+            Log.i(TAG, "registre repris")
         }
-
-        fun diff(kind: String, v: Any, now: Long, auto: Boolean = false): Int {
-            val k = known.getOrPut(kind) { mutableMapOf() }
-            val found = mutableListOf<JSONObject>()
-            val here = HashSet<String>()
-            for ((id, item) in items(kind, v)) {
-                val h = AeriaSync.print(item)
-                here += id
-                val old = k[id]
-                if (old == null || old.second != h) {
-                    // Automatique sur un élément connu : sa date + 1, pour ne pas l'emporter sur une suppression faite ailleurs.
-                    val t = if (auto && old != null) old.first + 1 else maxOf(now, (old?.first ?: 0) + 1)
-                    k[id] = t to h
-                    found += change(kind, id, t, item)
-                }
-            }
-            for ((id, e) in k.entries.toList()) {
-                if (e.second.isNotEmpty() && id !in here) {
-                    val t = maxOf(now, e.first + 1)
-                    k[id] = t to ""
-                    found += change(kind, id, t, null)
-                }
-            }
-            outbox.removeAll { o -> found.any { it.getString("k") == o.getString("k") && it.getString("id") == o.getString("id") } }
-            outbox += found
-            return found.size
-        }
-
-        /** Le changement reçu l'emporte-t-il ? Si oui, il devient l'état connu. */
-        fun accept(c: JSONObject): Boolean {
-            val kind = c.getString("k"); val id = c.getString("id"); val t = c.getLong("t")
-            val data = c.opt("d").takeIf { it != null && it != JSONObject.NULL }
-            val h = AeriaSync.print(data)
-            val k = known.getOrPut(kind) { mutableMapOf() }
-            val old = k[id]
-            val wins = if (old == null) data != null else t > old.first || (t == old.first && h > old.second)
-            if (wins || (data == null && old == null)) {
-                k[id] = t to h
-                outbox.removeAll { it.getString("k") == kind && it.getString("id") == id && it.getLong("t") <= t }
-            }
-            return wins
-        }
-
-        fun json(): JSONObject {
-            val k = JSONObject()
-            for ((kind, ids) in known) {
-                val o = JSONObject()
-                for ((id, e) in ids) o.put(id, JSONArray().put(e.first).put(e.second))
-                k.put(kind, o)
-            }
-            return JSONObject().put("seen", seen).put("known", k).put("outbox", JSONArray(outbox))
-        }
-    }
-
-    private fun change(kind: String, id: String, t: Long, d: Any?) =
-        JSONObject().put("k", kind).put("id", id).put("t", t).put("d", d ?: JSONObject.NULL)
-
-    private fun ledger(c: Context): Ledger {
-        val v = loadObject(c, "sync")
-        val known = mutableMapOf<String, MutableMap<String, Pair<Long, String>>>()
-        v.optJSONObject("known")?.let { k ->
-            for (kind in k.keys()) {
-                val ids = mutableMapOf<String, Pair<Long, String>>()
-                val o = k.getJSONObject(kind)
-                for (id in o.keys()) o.getJSONArray(id).let { ids[id] = it.getLong(0) to it.getString(1) }
-                known[kind] = ids
-            }
-        }
-        val out = v.optJSONArray("outbox") ?: JSONArray()
-        return Ledger(v.optLong("seen"), known, (0 until out.length()).map { out.getJSONObject(it) }.toMutableList())
-    }
-
-    // ------------------------------------------------------------ chiffrement
-
-    private fun seal(a: Account, plain: ByteArray): String = Base64.encodeToString(sealRaw(a, a.space, plain), Base64.NO_WRAP)
-
-    private fun sealRaw(a: Account, aad: String, plain: ByteArray): ByteArray {
-        val nonce = ByteArray(12).also { SecureRandom().nextBytes(it) }
-        val c = Cipher.getInstance("ChaCha20-Poly1305")
-        c.init(Cipher.ENCRYPT_MODE, SecretKeySpec(a.key, "ChaCha20"), IvParameterSpec(nonce))
-        c.updateAAD(aad.toByteArray())
-        return nonce + c.doFinal(plain)
-    }
-
-    private fun open(a: Account, blob: String): ByteArray? = openRaw(a, a.space, Base64.decode(blob, Base64.DEFAULT))
-
-    private fun openRaw(a: Account, aad: String, raw: ByteArray): ByteArray? = try {
-        val c = Cipher.getInstance("ChaCha20-Poly1305")
-        c.init(Cipher.DECRYPT_MODE, SecretKeySpec(a.key, "ChaCha20"), IvParameterSpec(raw.copyOfRange(0, 12)))
-        c.updateAAD(aad.toByteArray())
-        c.doFinal(raw, 12, raw.size - 12)
-    } catch (e: Exception) {
-        Log.w(TAG, "bloc illisible", e)
-        null
     }
 
     // ------------------------------------------------------------ réseau
@@ -368,12 +258,12 @@ object AeriaSync {
         if (code == 404) throw PhoneFiles.Lost("il n'est plus sur le serveur")
         if (code != 200) throw java.io.IOException("erreur $code")
         val raw = con.inputStream.use { it.readBytes() }
-        return openRaw(a, PhoneFiles.aad(a.space, id, n), raw) ?: throw PhoneFiles.Lost("contenu illisible")
+        return Core.open(a.key, Core.partAad(a.space, id, n), raw) ?: throw PhoneFiles.Lost("contenu illisible")
     }
 
     /** Dépose un morceau chiffré d'un fichier pour le PC (voir `ShareToPc`). */
     fun sendPart(a: Account, id: String, n: Int, plain: ByteArray) {
-        val raw = sealRaw(a, PhoneFiles.aad(a.space, id, n), plain)
+        val raw = Core.seal(a.key, Core.partAad(a.space, id, n), plain)
         val con = URL("https://${a.host}/v1/files/$id/$n").openConnection() as HttpURLConnection
         con.requestMethod = "POST"
         con.connectTimeout = 15_000
@@ -434,24 +324,6 @@ object AeriaSync {
         private set
 
     private val sending = Any()
-    /** Un envoi au plus (texte clair), et un élément au plus : le serveur refuse au-delà de 8 Mio une fois chiffré. */
-    private const val MAX_SEND = 1 shl 20
-    private const val MAX_ITEM = 5 shl 20
-
-    /** Prochain envoi. Un élément trop gros reste ici : il bloquerait tout ce qui le suit. */
-    internal fun batch(all: List<JSONObject>): List<JSONObject> {
-        val out = mutableListOf<JSONObject>()
-        var size = 0
-        for (ch in all) {
-            val n = ch.toString().toByteArray().size
-            if (n > MAX_ITEM) { Log.w(TAG, "élément trop gros, gardé ici : ${ch.optString("k")}"); continue }
-            if (out.isNotEmpty() && (size + n > MAX_SEND || out.size == 200)) break
-            size += n
-            out += ch
-        }
-        return out
-    }
-
     /** Envoie ce qui attend, puis reçoit les changements (attente de `waitS` s au plus s'il n'y en a pas). */
     private fun exchange(c: Context, waitS: Int, line: Line? = null): Boolean {
         line?.failed = false
@@ -461,21 +333,15 @@ object AeriaSync {
         try {
             // Un seul fil envoie à la fois : sinon les mêmes changements partiraient en double.
             synchronized(sending) { while (true) {
-                val batch = batch(synchronized(this) { ledger(c).outbox.toList() })
-                if (batch.isEmpty()) break
-                val plain = JSONObject().put("dev", "tel").put("changes", JSONArray(batch)).toString().toByteArray()
-                call(a, "POST", "/v1/changes", JSONObject().put("blob", seal(a, plain)))
-                synchronized(this) {
-                    val l = ledger(c)
-                    l.outbox.removeAll { o -> batch.any { it.toString() == o.toString() } }
-                    write(c, "sync", l.json())
-                }
+                val batch = Core.next(synchronized(this) { ledger(c) }, a.key, a.space) ?: break
+                call(a, "POST", "/v1/changes", JSONObject().put("blob", JSONObject(batch).getString("blob")))
+                synchronized(this) { write(c, "sync", Core.sent(ledger(c), batch)) }
             } }
             var more = true
             var changed = false
             var wait = waitS
             while (more) {
-                val seen = synchronized(this) { ledger(c).seen }
+                val seen = synchronized(this) { JSONObject(ledger(c)).optLong("seen") }
                 val r = call(a, "GET", "/v1/changes?since=$seen&wait=$wait", null, wait, line)
                 if (stale()) return false
                 // Changements reçus : on prend la suite sans attendre, puis l'écran est prévenu aussitôt
@@ -483,7 +349,7 @@ object AeriaSync {
                 wait = 0
                 val items = r.getJSONArray("items")
                 more = items.length() > 0 && r.getLong("last") != seen
-                changed = absorb(c, a, items, r.getLong("last")) || changed
+                changed = absorb(c, a, r) || changed
                 // Le PC attend : on ouvre le passage sans finir ce tour de synchro.
                 directNow(c)
                 if (items.length() == 0) break
@@ -505,40 +371,17 @@ object AeriaSync {
     }
 
     @Synchronized
-    private fun absorb(c: Context, a: Account, items: JSONArray, last: Long): Boolean {
-        val l = ledger(c)
-        val lists = mutableMapOf<String, JSONArray>()
-        var settings: JSONObject? = null
-        for (i in 0 until items.length()) {
-            val plain = open(a, items.getJSONObject(i).getString("blob")) ?: continue
-            val changes = JSONObject(String(plain)).optJSONArray("changes") ?: continue
-            for (j in 0 until changes.length()) {
-                val ch = changes.getJSONObject(j)
-                val kind = ch.optString("k")
-                if (kind !in LISTS && kind != "settings") continue
-                if (!l.accept(ch)) continue
-                val id = ch.getString("id")
-                val d = ch.opt("d").takeIf { it != JSONObject.NULL }
-                if (kind == "settings") {
-                    val s = settings ?: loadObject(c, "settings").also { settings = it }
-                    if (d is JSONObject && d.has("v")) s.put(id, d.get("v")) else s.remove(id)
-                    continue
-                }
-                val list = lists.getOrPut(kind) { load(c, kind) }
-                val at = (0 until list.length()).firstOrNull { list.optJSONObject(it)?.optString("id") == id }
-                when {
-                    d is JSONObject && at != null -> list.put(at, d)
-                    d is JSONObject -> list.put(d)
-                    d == null && at != null -> list.remove(at)
-                }
-            }
+    private fun absorb(c: Context, a: Account, reply: JSONObject): Boolean {
+        val r = JSONObject(Core.receive(ledger(c), a.key, a.space, reply.toString()))
+        if (r.getInt("lost") > 0) Log.w(TAG, "envois illisibles : ${r.getInt("lost")}")
+        val won = r.getJSONObject("changes")
+        for (k in won.keys()) {
+            val v = if (k == "settings") loadObject(c, k) else load(c, k)
+            write(c, k, Core.apply(k, v.toString(), won.getJSONArray(k).toString()))
         }
-        l.seen = last
-        for ((k, v) in lists) write(c, k, v)
-        if ("reminders" in lists) Reminders.schedule(c)
-        settings?.let { write(c, "settings", it) }
-        write(c, "sync", l.json())
-        return lists.isNotEmpty() || settings != null
+        if (won.has("reminders")) Reminders.schedule(c)
+        write(c, "sync", r.getJSONObject("ledger"))
+        return won.length() > 0
     }
 
     private fun notifyChange() = main.post { listeners.toList().forEach { it() } }

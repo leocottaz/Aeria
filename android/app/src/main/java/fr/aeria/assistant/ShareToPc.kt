@@ -40,7 +40,6 @@ object ShareToPc {
     const val MAX_FILE = 1_000_000_000L
     /** Place à laisser libre sur le téléphone, le temps de la copie. */
     private const val ROOM = 500_000_000L
-    const val PART = 2 shl 20
     private const val KEEP = 7 * 86_400_000L
 
     class Refused(msg: String) : Exception(msg)
@@ -60,7 +59,7 @@ object ShareToPc {
     }
 
     /** Morceaux d'un fichier de cette taille ; un fichier vide en a un. */
-    fun parts(size: Long): Int = maxOf(1, ((size + PART - 1) / PART).toInt())
+    fun parts(size: Long): Int = Passage.parts(listOf(size)).size
 
     /** Copie un fichier partagé dans la file. */
     fun queue(c: Context, uri: Uri) {
@@ -70,7 +69,7 @@ object ShareToPc {
         var name = r.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
             if (it.moveToFirst()) it.getString(0) else null
         } ?: "fichier"
-        name = PhoneFiles.safeName(name)
+        name = Core.safeName(name)
         if ('.' !in name) MimeTypeMap.getSingleton().getExtensionFromMimeType(r.getType(uri))?.let { name += ".$it" }
         val id = ByteArray(16).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
         val f = File(dir(c), id)
@@ -143,7 +142,7 @@ object ShareToPc {
                 val parts = parts(size)
                 notify(c, id, "Envoi au PC", name, 0)
                 data.inputStream().use { i ->
-                    val buf = ByteArray(PART)
+                    val buf = ByteArray(Passage.PART)
                     for (n in 0 until parts) {
                         if (stop()) return false
                         AeriaSync.sendPart(a, id, n, buf.copyOf(fill(i, buf)))

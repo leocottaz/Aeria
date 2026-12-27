@@ -91,13 +91,18 @@ pub(super) struct Open {
     place: Vec<(f32, f32)>,
 }
 
+/// Mise en page gardée dans un paragraphe (`aeria_core` ne sait pas ce que c'est).
+fn layout(b: &Block) -> Option<Rc<Layout>> {
+    b.laid.as_ref()?.1.clone().downcast().ok()
+}
+
 impl Open {
     /// Le dock est rangé : les mises en page se referont à l'ouverture.
     pub(super) fn rest(&mut self) {
         self.doc.blocks.iter_mut().for_each(|b| b.laid = None);
     }
-    fn laid(&self, b: usize) -> Option<&Rc<Layout>> {
-        self.doc.blocks[b].laid.as_ref().map(|l| &l.1)
+    fn laid(&self, b: usize) -> Option<Rc<Layout>> {
+        layout(&self.doc.blocks[b])
     }
     /// Paragraphe sous une ordonnée de la fenêtre.
     fn block_at(&self, y: f32) -> usize {
@@ -124,7 +129,7 @@ impl Open {
     /// Ligne du dessus ou du dessous, à la même abscisse.
     fn line(&mut self, down: bool) -> Pos {
         let (b, i) = self.doc.caret;
-        let Some(l) = self.laid(b).cloned() else { return (b, i) };
+        let Some(l) = self.laid(b) else { return (b, i) };
         let (x, y) = l.spot(i);
         let left = |b: usize| self.place.get(b).map_or(0.0, |p| p.0);
         let goal = self.goal.unwrap_or(x + left(b));
@@ -772,11 +777,11 @@ impl Ui {
             let max = (w - left).max(40.0);
             let id = key("laid", (cv.scale().to_bits(), max.to_bits(), style(b.kind).strike));
             if b.laid.as_ref().is_none_or(|l| l.0 != id) {
-                b.laid = cv.rich(&b.text, &b.style, &style(b.kind), max).map(|l| (id, Rc::new(l)));
+                b.laid = cv.rich(&b.text, &b.style, &style(b.kind), max).map(|l| (id, Rc::new(l) as _));
             }
             h += gap(before, b.kind) + pad;
             n.place.push((left, h));
-            h += b.laid.as_ref().map_or(line_height(b.kind), |l| l.1.h) + pad;
+            h += layout(b).map_or(line_height(b.kind), |l| l.h) + pad;
             before = Some(b.kind);
         }
         if n.doc.blocks.last().is_some_and(|b| b.kind.list()) {
@@ -806,7 +811,7 @@ impl Ui {
         let mut number = 0;
         for (i, b) in n.doc.blocks.iter().enumerate() {
             number = if b.kind == Kind::Ol { number + 1 } else { 0 };
-            let Some((_, l)) = &b.laid else { continue };
+            let Some(l) = layout(b) else { continue };
             let (x, y) = (ox + n.place[i].0, oy + n.place[i].1);
             if y + l.h < r.y - 4.0 || y > r.bottom() + 4.0 {
                 continue;
@@ -838,7 +843,7 @@ impl Ui {
                 Kind::Check(true) => self.t.fg3,
                 _ => self.t.fg,
             };
-            cv.draw(l, x, y, c);
+            cv.draw(&l, x, y, c);
         }
         if n.doc.blank() {
             cv.text("Écris ta note…", &text(14.5, 400).line(23.2), ox, r.y + 2.0, w, self.t.fg3);

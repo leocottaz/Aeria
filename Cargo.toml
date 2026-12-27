@@ -1,3 +1,6 @@
+[workspace]
+members = ["core", "android/bridge"]
+
 [package]
 name = "aeria"
 version = "0.1.0"
@@ -8,11 +11,11 @@ publish = false
 
 [dependencies]
 serde_json = { version = "1", features = ["preserve_order"] }
-# Synchro : chiffrement de bout en bout (pur Rust) et QR code de jumelage
-chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
-getrandom = "0.2"
+# Règles partagées avec le relais et le téléphone : synchro, chiffrement, notes
+aeria-core = { path = "core" }
 # Clés entre amis (« Toc toc »)
 x25519-dalek = { version = "2", default-features = false, features = ["static_secrets"] }
+# QR code de jumelage
 qrcodegen = "1.8"
 
 [target.'cfg(windows)'.dependencies]
@@ -83,3 +86,8 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# Bibliothèque de l'APK : une panique devient une exception Kotlin (`android/bridge`), elle n'arrête pas l'appli.
+[profile.android]
+inherits = "release"
+panic = "unwind"

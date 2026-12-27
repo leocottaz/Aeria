@@ -8,6 +8,7 @@
 use crate::feed::{Feed, News as Feeds};
 use crate::relay::{self, Account, Event};
 use crate::sync;
+use aeria_core::files::{self, PART};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -24,8 +25,6 @@ const MAX_FILES: usize = 20;
 const MAX_FILE: u64 = 1_000_000_000;
 /// Le relais compte 1000 morceaux par envoi : pas plus de 2 Go sans le changer.
 const MAX_SIZE: u64 = 2_000_000_000;
-/// Taille d'un morceau avant chiffrement (le relais en refuse de plus gros).
-const PART: u64 = 2 << 20;
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Item {
@@ -75,7 +74,7 @@ impl Bundle {
     /// Vient d'un autre ordinateur : tout est vérifié.
     pub fn read(v: &Value) -> Option<Bundle> {
         let id = text(v, "id").filter(|i| i.len() == 32 && i.bytes().all(|b| b.is_ascii_hexdigit()))?;
-        let read = |f: &Value| Some(Item { name: relay::safe_name(f["n"].as_str()?), size: f["s"].as_u64().filter(|s| *s <= MAX_FILE)? });
+        let read = |f: &Value| Some(Item { name: files::safe_name(f["n"].as_str()?), size: f["s"].as_u64().filter(|s| *s <= MAX_FILE)? });
         let files: Vec<Item> = v["files"].as_array()?.iter().map(read).collect::<Option<_>>()?;
         let b = Bundle { id, key: sync::unb64(v["key"].as_str()?)?.try_into().ok()?, files };
         ((1..=MAX_FILES).contains(&b.files.len()) && b.size() <= MAX_SIZE).then_some(b)
@@ -92,15 +91,11 @@ impl Bundle {
     }
     /// Morceaux dans l'ordre : fichier, début, longueur. Un fichier vide a quand même le sien.
     fn parts(&self) -> Vec<(usize, u64, u64)> {
-        let of = |(i, f): (usize, &Item)| {
-            let size = f.size;
-            (0..size.div_ceil(PART).max(1)).map(move |n| (i, n * PART, PART.min(size - n * PART)))
-        };
-        self.files.iter().enumerate().flat_map(of).collect()
+        files::parts(&self.files.iter().map(|f| f.size).collect::<Vec<_>>())
     }
     /// Un morceau ne se déchiffre qu'à sa place.
     fn aad(&self, n: usize) -> String {
-        format!("aeria-fichier:{}:{n}", self.id)
+        files::direct_aad(&self.id, n)
     }
 }
 
