@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
-import android.os.Build
 import android.os.PowerManager
 import org.json.JSONObject
 import kotlin.concurrent.thread
@@ -52,7 +51,7 @@ object PhoneBattery {
             val now = step(level, plugged, was)
             if (now != was) {
                 if (was != 0) AeriaSync.remove(c, LIST, id)
-                if (now != 0) AeriaSync.add(c, LIST, JSONObject().put("id", id).put("name", Build.MODEL ?: "").put("level", level)
+                if (now != 0) AeriaSync.add(c, LIST, JSONObject().put("id", id).put("name", AeriaSync.phoneName(c)).put("level", level)
                     .put("step", now).put("created", System.currentTimeMillis()), System.currentTimeMillis() - DAY)
             }
             last = now

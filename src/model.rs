@@ -542,6 +542,9 @@ impl Model {
         *self.ledger.borrow_mut() = Some(Ledger::default());
         self.fresh.borrow_mut().clear();
         self.track_all_at(if join { 1 } else { now_ms() });
+        // Rien à envoyer (dock tout neuf) : la synchro doit quand même se retrouver au prochain lancement.
+        let l = self.ledger.borrow().as_ref().map(Ledger::json);
+        self.save_key("sync", &l.unwrap_or(Value::Null));
     }
     pub fn sync_stop(&mut self) {
         *self.ledger.borrow_mut() = None;
@@ -1109,6 +1112,15 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("aeria-model-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         Model::load(Store::at(dir))
+    }
+
+    #[test]
+    fn synchro_gardee_sans_rien_a_envoyer() {
+        let mut m = model("sync-vide");
+        m.sync_start(false);
+        assert!(matches!(m.store.load("sync"), Some(Value::Object(_))));
+        m.sync_stop();
+        assert!(!matches!(m.store.load("sync"), Some(Value::Object(_))));
     }
 
     #[test]

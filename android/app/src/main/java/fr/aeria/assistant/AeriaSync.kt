@@ -50,6 +50,11 @@ object AeriaSync {
             p.getString("email", "")!!)
     }
 
+    /** Nom donné au téléphone dans ses réglages (« Xiaomi 15 »), sinon le code de son modèle. */
+    fun phoneName(c: Context): String =
+        android.provider.Settings.Global.getString(c.contentResolver, android.provider.Settings.Global.DEVICE_NAME)?.trim()?.ifEmpty { null }
+            ?: android.os.Build.MODEL ?: "téléphone"
+
     /** Accès retiré par le serveur (compte révoqué ou appareil retiré). */
     fun refused(c: Context) = prefs(c).getBoolean("refused", false)
 
@@ -87,7 +92,7 @@ object AeriaSync {
             val err = try {
                 val (auth, key) = Kdf.derive(email, password)
                 val e = Kdf.normalize(email)
-                val body = JSONObject().put("email", e).put("auth", auth).put("name", android.os.Build.MODEL ?: "téléphone")
+                val body = JSONObject().put("email", e).put("auth", auth).put("name", phoneName(app))
                 val r = request(HOST, "", "POST", if (new) "/v1/accounts" else "/v1/login", body, 0)
                 keep(app, HOST, r.getString("space"), r.getString("token"), key, e, wipe = false, early = !new)
                 null
