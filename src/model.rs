@@ -150,6 +150,8 @@ pub struct Settings {
     pub update_skipped: String,
     /// répondre par Claude Code aux questions posées sur le téléphone
     pub phone_chat: bool,
+    /// obéir au téléphone : verrouiller, démarrer ou arrêter un mode
+    pub phone_orders: bool,
 }
 
 /// La valeur enregistrée si elle est connue, sinon la première.
@@ -229,6 +231,7 @@ impl Settings {
             update_dev: on("updateDev", false),
             update_skipped: v.s("updateSkipped").into(),
             phone_chat: on("phoneChat", true),
+            phone_orders: on("phoneOrders", true),
         }
     }
 }
@@ -397,6 +400,10 @@ pub struct Model {
     pub phone_links: Vec<Map<String, Value>>,
     /// téléphones presque déchargés (synchronisée)
     pub phone_low: Vec<Map<String, Value>>,
+    /// ordres du téléphone, à exécuter (synchronisée)
+    pub pc_orders: Vec<Map<String, Value>>,
+    /// les PC du compte et leur mode en cours (synchronisée)
+    pub pcs: Vec<Map<String, Value>>,
     /// photos de profil : `me` et les amis
     faces: Vec<Map<String, Value>>,
     /// change avec elles
@@ -438,6 +445,8 @@ impl Model {
             pc_files: list(store.load("pcFiles")),
             phone_links: list(store.load("phoneLinks")),
             phone_low: list(store.load("phoneLow")),
+            pc_orders: list(store.load("pcOrders")),
+            pcs: list(store.load("pcs")),
             faces: list(store.load("faces")),
             faces_rev: 0,
             notes_rev: 0,
@@ -486,6 +495,8 @@ impl Model {
             "pcFiles" => objects(&self.pc_files),
             "phoneLinks" => objects(&self.phone_links),
             "phoneLow" => objects(&self.phone_low),
+            "pcOrders" => objects(&self.pc_orders),
+            "pcs" => objects(&self.pcs),
             "faces" => objects(&self.faces),
             "activeMode" => self.active.as_ref().map_or(Value::Null, |(id, t)| json!({"id": id, "since": t})),
             _ => Value::Object(self.raw_settings.clone()),
@@ -541,6 +552,9 @@ impl Model {
     pub fn sync_start(&mut self, join: bool) {
         *self.ledger.borrow_mut() = Some(Ledger::default());
         self.fresh.borrow_mut().clear();
+        // Restes d'un ancien compte : ils ne concernent pas celui-ci.
+        self.pc_orders.clear();
+        self.pcs.clear();
         self.track_all_at(if join { 1 } else { now_ms() });
         // Rien à envoyer (dock tout neuf) : la synchro doit quand même se retrouver au prochain lancement.
         let l = self.ledger.borrow().as_ref().map(Ledger::json);
@@ -596,6 +610,8 @@ impl Model {
                     "pcFiles" => sync::apply_list(&mut self.pc_files, c),
                     "phoneLinks" => sync::apply_list(&mut self.phone_links, c),
                     "phoneLow" => sync::apply_list(&mut self.phone_low, c),
+                    "pcOrders" => sync::apply_list(&mut self.pc_orders, c),
+                    "pcs" => sync::apply_list(&mut self.pcs, c),
                     "faces" => sync::apply_list(&mut self.faces, c),
                     "settings" => sync::apply_setting(&mut self.raw_settings, c),
                     _ => continue,
@@ -673,6 +689,15 @@ impl Model {
     pub fn pc_file_done(&mut self, id: &str) {
         self.pc_files.retain(|f| f.s("id") != id);
         self.save("pcFiles");
+    }
+
+    /// Ordres du téléphone exécutés : retirés partout, ce qui lui sert de réponse.
+    pub fn pc_orders_done(&mut self, done: impl Fn(&Map<String, Value>) -> bool) {
+        self.pc_orders.retain(|o| !done(o));
+        self.save("pcOrders");
+    }
+    pub fn save_pcs(&self) {
+        self.save("pcs");
     }
 
     pub fn save_modes(&self) {

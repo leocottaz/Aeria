@@ -18,9 +18,11 @@ use std::collections::BTreeMap;
 /// `pcFiles` : l'inverse, fichiers partagés sur le téléphone, que le premier PC vient chercher.
 /// `phoneLinks` : liens envoyés au téléphone, qui les montre puis les retire de la liste.
 /// `phoneLow` : téléphones presque déchargés et débranchés, écrits par eux seuls (voir `ui/low.rs`).
+/// `pcOrders` : ordres du téléphone (verrouiller, mode), retirés par le PC qui les exécute ; `pcs` : les PC et leur mode en cours (voir `ui/orders.rs`).
 /// `faces` : photos de profil, la sienne (`me`) et celles des amis (leur `uid`) ; le téléphone les ignore.
-pub const LISTS: [&str; 11] =
-    ["todos", "reminders", "notes", "noteFolders", "modes", "phoneChat", "phoneFiles", "pcFiles", "phoneLinks", "phoneLow", "faces"];
+pub const LISTS: [&str; 13] = [
+    "todos", "reminders", "notes", "noteFolders", "modes", "phoneChat", "phoneFiles", "pcFiles", "phoneLinks", "phoneLow", "pcOrders", "pcs", "faces",
+];
 /// Réglages communs à tous les appareils ; les autres (largeur, position…) restent propres à chacun.
 pub const SETTINGS: [&str; 3] = ["theme", "accent", "customInstr"];
 /// Changements par envoi au plus.

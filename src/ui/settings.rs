@@ -466,6 +466,7 @@ impl Ui {
                     "updateCheck" => s.update_check,
                     "updateDev" => s.update_dev,
                     "phoneChat" => s.phone_chat,
+                    "phoneOrders" => s.phone_orders,
                     _ => s.sound,
                 };
                 self.m.set(k, !on);

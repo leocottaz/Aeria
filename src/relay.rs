@@ -38,7 +38,7 @@ pub fn derive(email: &str, password: &str) -> (String, [u8; 32]) {
 }
 
 /// Nom de cet appareil, pour la liste des appareils du compte.
-fn device_name() -> String {
+pub fn device_name() -> String {
     let n = std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_default();
     let n = n.trim();
     if n.is_empty() { "pc".into() } else { n.chars().take(40).collect() }

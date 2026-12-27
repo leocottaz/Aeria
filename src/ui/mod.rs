@@ -19,6 +19,7 @@ mod moment;
 mod music;
 mod notes;
 mod offer;
+mod orders;
 mod reminders;
 mod settings;
 mod shelf;
@@ -1395,6 +1396,7 @@ impl Ui {
         }
         self.cmds.push(Cmd::Mini);
         self.low_tick();
+        self.orders(now);
         self.phone_tick(now);
         self.friends_tick();
         if self.state != State::Hidden {

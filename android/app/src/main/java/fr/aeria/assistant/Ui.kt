@@ -11,6 +11,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import java.text.SimpleDateFormat
@@ -82,6 +83,37 @@ object Ui {
             if (i > 0) (x.layoutParams as LinearLayout.LayoutParams).marginStart = dp(c, 8f)
             addView(x)
         }
+    }
+
+    /** Boutons de même largeur sur toute la ligne. */
+    fun even(c: Context, top: Float, vararg v: View) = row(c, *v, top = top).apply {
+        for (x in v) (x.layoutParams as LinearLayout.LayoutParams).apply { width = 0; weight = 1f }
+    }
+
+    /** Feuille en bas de l'écran, sur un fond assombri ; un appui à côté appelle `close`. */
+    fun sheet(c: Context, card: View, close: () -> Unit): View {
+        card.isClickable = true // un appui dessus ne ferme pas
+        // Le verre laisse voir ce qu'il y a derrière : ici, cela gênerait la lecture.
+        card.setBackgroundColor(c.getColor(R.color.aeria_fill) or 0xFF000000.toInt())
+        // Le cadre garde les marges : `fitsSystemWindows` remplace celles de la vue qui le porte.
+        val frame = FrameLayout(c).apply {
+            val p = dp(c, 12f)
+            setPadding(p, p, p, p)
+            addView(card, FrameLayout.LayoutParams(MATCH, WRAP))
+        }
+        val root = FrameLayout(c).apply {
+            fitsSystemWindows = true
+            setBackgroundColor(AeriaStyle.fade(0xFF000000.toInt(), 0.5f))
+            setOnClickListener { close() }
+            addView(frame, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM))
+        }
+        if (AeriaStyle.animated()) {
+            root.alpha = 0f
+            root.animate().alpha(1f).setDuration(160).start()
+            card.translationY = dp(c, 120f).toFloat()
+            card.animate().translationY(0f).setDuration(280).setInterpolator(android.view.animation.DecelerateInterpolator(2f)).start()
+        }
+        return root
     }
 
     /** Ligne d'une liste : marque à gauche, texte et sous-titre, appui et appui long. */

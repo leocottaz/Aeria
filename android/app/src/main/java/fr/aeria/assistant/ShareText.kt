@@ -1,12 +1,10 @@
 package fr.aeria.assistant
 
 import android.app.Activity
-import android.graphics.Color
 import android.os.Build
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
-import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.Toast
 import org.json.JSONArray
@@ -87,7 +85,6 @@ object ShareText {
 
     /** La feuille : le texte, modifiable, puis un appui suffit. */
     fun show(a: Activity, text: String) {
-        fun dp(v: Float) = Ui.dp(a, v)
         fun end(said: String) {
             AeriaSync.changed()
             Toast.makeText(a.applicationContext, said, Toast.LENGTH_SHORT).show()
@@ -113,26 +110,19 @@ object ShareText {
         val now = System.currentTimeMillis()
         val choices = times(now).map { (label, due) -> Ui.button(a, label) { remind(due) } } +
             Ui.button(a, "Choisir…") { Ui.pickTime(a, now + 3_600_000) { remind(it) } }
-        /** Boutons de même largeur sur toute la ligne. */
-        fun even(top: Float, vararg v: View) = Ui.row(a, *v, top = top).apply {
-            for (x in v) (x.layoutParams as LinearLayout.LayoutParams).apply { width = 0; weight = 1f }
-        }
         // Deux par ligne : aucun n'est caché sur le côté.
         val hours = LinearLayout(a).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
             layoutParams = Ui.params(a)
-            for (two in choices.chunked(2)) addView(even(8f, *two.toTypedArray()))
+            for (two in choices.chunked(2)) addView(Ui.even(a, 8f, *two.toTypedArray()))
         }
-        val kinds = even(12f,
+        val kinds = Ui.even(a, 12f,
             Ui.button(a, "Tâche", primary = true) { said { addTask(a, it); end("Tâche ajoutée ✓") } },
             Ui.button(a, "Rappel") { hours.visibility = if (hours.visibility == View.GONE) View.VISIBLE else View.GONE },
             Ui.button(a, "Note") { said { addNote(a, it); end("Note ajoutée ✓") } })
 
         val sheet = Ui.card(a, 0f).apply {
-            isClickable = true // un appui à côté ferme, pas un appui dessus
-            // Le verre laisse voir ce qu'il y a derrière : ici, l'appli d'origine gênerait la lecture.
-            setBackgroundColor(a.getColor(R.color.aeria_fill) or 0xFF000000.toInt())
             addView(Ui.heading(a, "Ajouter à Aeria"))
             addView(field)
             if (text.length > LINE_MAX) addView(Ui.text(a, "Texte long : une tâche ou un rappel n'en garde que le début, une note garde tout.", 12.5f, 2)
@@ -140,22 +130,6 @@ object ShareText {
             addView(kinds)
             addView(hours)
         }
-        val root = FrameLayout(a).apply {
-            fitsSystemWindows = true
-            setBackgroundColor(AeriaStyle.fade(Color.BLACK, 0.5f))
-            setOnClickListener { a.finish() }
-            // Le cadre garde les marges : `fitsSystemWindows` remplace celles de la vue qui le porte.
-            addView(FrameLayout(a).apply {
-                setPadding(dp(12f), dp(12f), dp(12f), dp(12f))
-                addView(sheet, FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
-            }, FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.BOTTOM))
-        }
-        a.setContentView(root)
-        if (AeriaStyle.animated()) {
-            root.alpha = 0f
-            root.animate().alpha(1f).setDuration(160).start()
-            sheet.translationY = dp(120f).toFloat()
-            sheet.animate().translationY(0f).setDuration(280).setInterpolator(android.view.animation.DecelerateInterpolator(2f)).start()
-        }
+        a.setContentView(Ui.sheet(a, sheet) { a.finish() })
     }
 }

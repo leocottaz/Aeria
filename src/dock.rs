@@ -630,6 +630,7 @@ impl Dock {
             Event::Got(c, last) => {
                 if self.ui.m.absorb(&c, last) {
                     self.ui.synced();
+                    self.ui.orders(now);
                 }
                 self.get_files();
             }

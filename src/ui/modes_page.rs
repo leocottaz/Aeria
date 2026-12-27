@@ -802,15 +802,21 @@ impl Ui {
     pub fn app_started(&mut self, now: f64, app: &str) {
         self.now = now;
         let Some(id) = self.m.mode_for_app(app) else { return };
-        let steps = self.m.start_mode(&id);
+        if let Some(name) = self.begin_mode(&id) {
+            self.say(&format!("Mode « {name} » démarré ({})", app_file(app)));
+        }
+    }
+
+    /// Démarre un mode sans qu'on ait cliqué ici ; renvoie son nom, ou rien s'il n'existe plus.
+    pub(super) fn begin_mode(&mut self, id: &str) -> Option<String> {
+        let name = self.m.mode(id)?.s("name").trim().to_string();
+        let steps = self.m.start_mode(id);
         if !steps.is_empty() {
             self.cmds.push(Cmd::Steps(steps));
         }
-        let name = self.m.mode(&id).map(|m| m.s("name").trim().to_string()).unwrap_or_default();
-        let name = if name.is_empty() { "Mode".into() } else { name };
-        self.marks.insert(key("pill", &id), now);
-        self.say(&format!("Mode « {name} » démarré ({})", app_file(app)));
+        self.marks.insert(key("pill", id), self.now);
         self.mode_changed();
+        Some(if name.is_empty() { "Mode".into() } else { name })
     }
 
     /// Curseur de volume d'une étape relâché.

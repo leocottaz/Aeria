@@ -26,7 +26,8 @@ import javax.crypto.spec.SecretKeySpec
  */
 object AeriaSync {
     private const val TAG = "Aeria"
-    val LISTS = listOf("todos", "reminders", "notes", "noteFolders", "modes", "phoneChat", "phoneFiles", "pcFiles", "phoneLinks", PhoneBattery.LIST)
+    val LISTS = listOf("todos", "reminders", "notes", "noteFolders", "modes", "phoneChat", "phoneFiles", "pcFiles", "phoneLinks", PhoneBattery.LIST,
+        PcOrders.LIST, PcOrders.PCS)
     private val SETTINGS = listOf("theme", "accent", "customInstr")
 
     const val HOST = "aeria.leocottaz.fr"

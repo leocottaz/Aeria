@@ -159,7 +159,7 @@ impl Ui {
         let lh = l.as_ref().map_or(0.0, |l| l.h);
         let err = s.error.clone();
         let qr = if on { s.qr.clone() } else { None };
-        let form = if on { 34.0 + 12.0 + 40.0 } else { 34.0 * 3.0 + 8.0 + 12.0 };
+        let form = if on { 34.0 + 12.0 + 40.0 + 40.0 } else { 34.0 * 3.0 + 8.0 + 12.0 };
         let h = 42.4 + lh + 12.0 + form + if err.is_some() { 22.0 } else { 0.0 } + if qr.is_some() { QR + 14.0 } else { 0.0 };
         let c = self.section(cv, Rect::new(r.x, r.y, r.w, h + FOOT + 6.0), "Synchro");
         let mut y = r.y + 42.4;
@@ -189,6 +189,9 @@ impl Ui {
             y += 34.0 + 12.0;
             let on = self.m.settings.phone_chat;
             self.switch(cv, "phoneChat", "Répondre au téléphone", "avec Claude Code (onglet Chat de l'appli)", on, &c, y);
+            y += 40.0;
+            let on = self.m.settings.phone_orders;
+            self.switch(cv, "phoneOrders", "Obéir au téléphone", "verrouiller ce PC, démarrer ou arrêter un mode", on, &c, y);
             y += 6.0;
         }
         y += 34.0;

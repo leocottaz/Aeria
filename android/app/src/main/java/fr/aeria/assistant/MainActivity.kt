@@ -48,6 +48,8 @@ class MainActivity : Activity() {
     private lateinit var title: TextView
     private lateinit var dot: View
     private lateinit var action: android.widget.ImageView
+    /** Commander le PC (`PcOrders`), avec un compte seulement. */
+    private lateinit var pc: android.widget.ImageView
     private lateinit var tabs: LinearLayout
     /** Saisie du chat, fixée au-dessus des onglets. */
     private lateinit var composer: LinearLayout
@@ -171,6 +173,15 @@ class MainActivity : Activity() {
             visibility = View.GONE
         }
         head.addView(action, LinearLayout.LayoutParams(dp(40f), dp(40f)).apply { marginEnd = dp(8f) })
+        pc = android.widget.ImageView(this).apply {
+            setImageResource(R.drawable.ic_pc)
+            setColorFilter(getColor(R.color.aeria_fg2))
+            setPadding(dp(10f), dp(10f), dp(10f), dp(10f))
+            background = AeriaStyle.circle(getColor(R.color.aeria_hover), getColor(R.color.aeria_stroke), 1)
+            contentDescription = "Mon PC"
+            setOnClickListener { PcOrders.show(this@MainActivity) }
+        }
+        head.addView(pc, LinearLayout.LayoutParams(dp(40f), dp(40f)).apply { marginEnd = dp(8f) })
         head.addView(OrbView(this), LinearLayout.LayoutParams(dp(38f), dp(38f)))
         col.addView(head)
 
@@ -249,6 +260,7 @@ class MainActivity : Activity() {
         }
         status.text = text
         dot.background = AeriaStyle.circle(color)
+        pc.visibility = if (a != null) View.VISIBLE else View.GONE
     }
 
     private fun show() {
