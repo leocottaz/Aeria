@@ -26,6 +26,13 @@ hébergé par l'auteur du projet (`aeria.leocottaz.fr`).
 - tes données, **chiffrées de bout en bout** (ChaCha20-Poly1305). La clé est tirée de ton mot de passe sur tes
   appareils et n'est jamais envoyée : le serveur ne peut pas lire tes tâches, rappels, notes ou messages.
 
+**Notifications du téléphone et codes reçus** (désactivé par défaut, à activer sur le téléphone) : le téléphone envoie
+à tes PC les notifications des applis que tu as choisies, et les codes reçus par SMS ou WhatsApp. Elles sont
+chiffrées de bout en bout, comme le reste, et le serveur les garde **en mémoire, deux minutes au plus**, sans jamais les écrire. Tes appareils ne
+les enregistrent pas non plus. Un code copié ne va pas dans l'historique de Windows, et il est effacé du
+presse-papiers après deux minutes. Sous Linux, il est seulement marqué comme confidentiel : à ton gestionnaire de
+presse-papiers de le respecter.
+
 **Ce qu'il ne garde pas :**
 
 - ni journal des connexions ;
@@ -62,6 +69,8 @@ sur le téléphone fonctionnent **sans connexion** : ta voix et tes questions re
 | Micro | dictée dans le panneau d'assistant |
 | Contacts | trouver un numéro quand tu demandes d'appeler ou d'écrire à quelqu'un, sur le téléphone seulement |
 | Notifications, alarmes exactes | rappels à l'heure |
+| Accès aux notifications | montrer sur le PC celles que tu as choisies, et y repérer les codes reçus par SMS ou WhatsApp. Android donne accès à toutes : Aeria trie sur le téléphone, et n'envoie que ce que tu as demandé |
+| Notifications sensibles | lire les codes des SMS, qu'Android 15 et plus masquent aux applis ; accordé seulement si Aeria est l'assistant du téléphone |
 | Service au premier plan, batterie sans restriction | garder la connexion au serveur relais pour recevoir tout de suite ce que tu envoies du PC (à couper dans les réglages) |
 | Installer des applis | mises à jour d'Aeria depuis GitHub |
 | Texte de l'écran | seulement quand tu ouvres l'assistant, pour qu'il voie ce que tu regardes |

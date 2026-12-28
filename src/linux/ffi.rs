@@ -12,6 +12,14 @@ pub type Obj = *mut c_void;
 
 pub const PANGO_SCALE: f64 = 1024.0;
 
+/// `GtkTargetEntry` : un format proposé par le presse-papiers.
+#[repr(C)]
+pub struct TargetEntry {
+    pub target: *mut c_char,
+    pub flags: c_uint,
+    pub info: c_uint,
+}
+
 // ------------------------------------------------------------------ cairo
 
 pub const CAIRO_FORMAT_ARGB32: c_int = 0;
@@ -452,6 +460,17 @@ extern "C" {
     pub fn gtk_clipboard_wait_for_text(c: Obj) -> *mut c_char;
     pub fn gtk_clipboard_set_text(c: Obj, t: *const c_char, len: c_int);
     pub fn gtk_clipboard_store(c: Obj);
+    pub fn gtk_clipboard_clear(c: Obj);
+    pub fn gtk_clipboard_set_with_data(
+        c: Obj,
+        targets: *const TargetEntry,
+        n: c_uint,
+        get: unsafe extern "C" fn(Obj, Obj, c_uint, Obj),
+        clear: unsafe extern "C" fn(Obj, Obj),
+        data: Obj,
+    ) -> gboolean;
+    pub fn gtk_selection_data_set(d: Obj, kind: Obj, format: c_int, data: *const u8, len: c_int);
+    pub fn gtk_selection_data_set_text(d: Obj, t: *const c_char, len: c_int) -> gboolean;
     pub fn gtk_menu_new() -> Obj;
     pub fn gtk_menu_item_new_with_label(l: *const c_char) -> Obj;
     pub fn gtk_check_menu_item_new_with_label(l: *const c_char) -> Obj;

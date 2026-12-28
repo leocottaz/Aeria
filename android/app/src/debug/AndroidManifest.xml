@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- « Aeria dev » seulement, absent de l'appli publiée : essai des notifications par un relais local (NotesTrial.kt). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:usesCleartextTraffic="true">
+        <!-- DUMP : seul adb peut l'ouvrir. -->
+        <activity
+            android:name=".NotesTrial"
+            android:exported="true"
+            android:permission="android.permission.DUMP"
+            android:theme="@android:style/Theme.Material.Light" />
+    </application>
+</manifest>

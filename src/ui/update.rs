@@ -588,17 +588,17 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("aeria-lancement-{}", std::process::id()));
         let mut ui = Ui::new(crate::model::Model::load(crate::store::Store::at(dir.clone())));
         let list = updater::embedded();
-        assert!(ui.show_news("2.4.2", "2.6.0", &list));
+        assert!(ui.show_news("2.6.2", "2.7.0", &list));
         assert!(ui.update.film.is_some() && !ui.update.reading() && ui.film_left() > 30_000.0);
-        assert_eq!(ui.update.whats_new.iter().map(|g| g.0.as_str()).collect::<Vec<_>>(), ["2.6.0", "2.5.0"]);
-        assert!(ui.cmds.contains(&Cmd::Open) && ui.kv(LAST_SEEN) == Some("2.6.0".into()));
+        assert_eq!(ui.update.whats_new.iter().map(|g| g.0.as_str()).collect::<Vec<_>>(), ["2.7.0", "2.6.3"]);
+        assert!(ui.cmds.contains(&Cmd::Open) && ui.kv(LAST_SEEN) == Some("2.7.0".into()));
         ui.click(Act::WhatsNewClose);
-        assert!(!ui.show_news("2.6.0", "2.6.0", &list) && ui.film_left() == 0.0);
+        assert!(!ui.show_news("2.7.0", "2.7.0", &list) && ui.film_left() == 0.0);
         // Préversion : pas de film.
-        assert!(!ui.show_news("2.5.0", "2.6.0-dev1", &list) && ui.update.film.is_none());
+        assert!(!ui.show_news("2.6.3", "2.7.0-dev1", &list) && ui.update.film.is_none());
         // Animations réduites : le texte d'abord.
         ui.m.set("reduceMotion", true);
-        assert!(ui.show_news("2.5.0", "2.6.0", &list) && ui.update.reading() && ui.film_left() == 0.0);
+        assert!(ui.show_news("2.6.3", "2.7.0", &list) && ui.update.reading() && ui.film_left() == 0.0);
         let _ = std::fs::remove_dir_all(dir);
     }
 

@@ -994,7 +994,7 @@ impl Ui {
         };
         let ask = |id: &str, icon, (uid, pseudo): (&str, &str), detail: &str, buttons| {
             let (face, title) = (Some((uid.to_string(), pseudo.to_string())), at(pseudo));
-            Some(Ask { key: key("alarm-in", id), icon, face, title, detail: format!("{detail}{more}"), red: false, buttons, left: None, level: None })
+            Some(Ask { key: key("alarm-in", id), icon, face, title, detail: format!("{detail}{more}"), red: false, buttons, left: None, level: None, big: false })
         };
         if let Some(l) = knocks.first() {
             let who = (l.from.as_str(), self.friends.circle.as_ref()?.friend(&l.from)?.pseudo.as_str());
@@ -1877,7 +1877,7 @@ mod tests {
                             self.ui.m.sync_start(false);
                             self.ui.m.sync_sent(&[]); // enregistre l'activation
                             self.ui.friends_start(a.keys());
-                            self.relay = Some(Relay::start(a, 0, self.feed.clone()));
+                            self.relay = Some(Relay::start(a, 0, false, self.feed.clone()));
                         }
                         News::Sync(Event::Circle(v)) => self.ui.friends_news(&v, self.now),
                         News::Sync(Event::Pass(id, n)) => {
@@ -1913,7 +1913,7 @@ mod tests {
             let a = Account::load(ui.m.keys_dir()).unwrap();
             assert!(a.host.starts_with("127.0.0.1:"), "relais local seulement");
             ui.friends_start(a.keys());
-            let relay = Some(Relay::start(a.clone(), 0, feed.clone()));
+            let relay = Some(Relay::start(a.clone(), 0, false, feed.clone()));
             (Dock { ui, feed, news, relay, now: 1e5, passes: Default::default(), inbox: root.join("recu"), got: vec![] }, a)
         };
         let mine = |d: &Dock| Account::load(d.ui.m.keys_dir()).unwrap();

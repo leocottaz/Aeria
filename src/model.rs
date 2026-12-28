@@ -105,6 +105,10 @@ pub struct Settings {
     pub alert_stay: bool,
     /// prévenir quand la batterie du téléphone est faible
     pub phone_low: bool,
+    /// notifications et codes envoyés par le téléphone, qui choisit lesquels
+    pub phone_notes: bool,
+    pub phone_codes: bool,
+    pub phone_notes_text: bool,
     /// notifications des autres applis, et leur contenu
     pub app_notifs: bool,
     pub app_notifs_text: bool,
@@ -170,6 +174,11 @@ pub const ACCENTS: [(&str, u32, u32); 6] = [
 ];
 
 impl Settings {
+    /// Le téléphone peut envoyer ses notifications ou ses codes à ce PC.
+    pub fn phone_live(&self) -> bool {
+        self.phone_notes || self.phone_codes
+    }
+
     pub fn read(v: &Map<String, Value>) -> Settings {
         let num = |k: &str, d: f64, lo: f64, hi: f64| v.get(k).and_then(Value::as_f64).unwrap_or(d).clamp(lo, hi);
         let on = |k: &str, d: bool| v.get(k).and_then(Value::as_bool).unwrap_or(d);
@@ -197,6 +206,9 @@ impl Settings {
             mini_lyrics: on("miniLyrics", true),
             alert_stay: on("alertStay", true),
             phone_low: on("phoneLow", true),
+            phone_notes: on("phoneNotes", true),
+            phone_codes: on("phoneCodes", true),
+            phone_notes_text: on("phoneNotesText", true),
             app_notifs: on("appNotifs", false),
             app_notifs_text: on("appNotifsText", true),
             clip_offer: crate::offer::ON && on("clipOffer", false),

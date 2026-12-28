@@ -3,7 +3,7 @@
 
 mod phone;
 
-use aeria_core::{account, files, note, reminder, sync};
+use aeria_core::{account, code, files, note, reminder, sync};
 use jni::objects::{JByteArray, JClass, JLongArray};
 use jni::sys::{jboolean, jbyteArray, jint, jlong, jlongArray};
 use jni::JNIEnv;
@@ -103,6 +103,11 @@ calls! {
     }
     Java_fr_aeria_assistant_Core_directAad(env, id: JByteArray<'a>, n: jint) {
         give(env, files::direct_aad(&text(env, &id)?, n as usize).as_bytes())
+    }
+
+    // ---- messages reçus
+    Java_fr_aeria_assistant_Core_code(env, message: JByteArray<'a>) {
+        give_if(env, code::find(&text(env, &message)?).map(String::into_bytes))
     }
 
     // ---- notes

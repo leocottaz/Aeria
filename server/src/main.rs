@@ -14,6 +14,7 @@
 //! Protocole : voir README.md.
 
 mod gate;
+mod live;
 mod pass;
 mod social;
 
@@ -177,6 +178,8 @@ struct State {
     social: social::Social,
     /// fichiers entre amis, en train de passer
     pass: Arc<pass::Pass>,
+    /// notifications et codes en route, jamais écrits
+    live: live::Live,
     /// connexions ouvertes, par adresse IP
     conns: Arc<gate::Gate>,
     /// octets en mémoire, par espace
@@ -413,7 +416,8 @@ enum Route {
     Now(Reply),
     /// `mail` : dernière version connue des amis et messages ; absent, l'appareil n'en veut pas (téléphone, vieux dock)
     /// `key` : empreinte du jeton, revérifiée à chaque réveil
-    Wait { key: String, space: String, since: u64, wait: u64, mail: Option<u64> },
+    /// `live` : dernier bloc éphémère reçu ; absent, de même (voir `live.rs`)
+    Wait { key: String, me: Device, since: u64, wait: u64, mail: Option<u64>, live: Option<u64> },
     /// fichier entre amis : traité hors de l'état commun, qui ne reste pas bloqué pendant l'attente
     Pass(pass::Ask),
     /// fichiers du téléphone : dossier de tous, espace, suite de l'adresse. Hors de l'état commun aussi : le disque
@@ -437,6 +441,7 @@ impl State {
             fails: HashMap::new(),
             social: social::Social::open(dir),
             pass: Arc::default(),
+            live: live::Live::default(),
             conns: gate::Gate::new(MAX_CONNS_IP, MAX_CONNS),
             room: gate::Gate::new(MAX_ROOM, MAX_ALL_ROOM),
         };
@@ -644,6 +649,7 @@ impl State {
         let _ = fs::remove_file(self.dir.join(before));
         // Chiffrés avec l'ancienne clé : plus personne ne pourra les lire.
         let _ = fs::remove_dir_all(self.dir.join("files").join(&me.space));
+        self.live.forget(&me.space);
         reply(200, json!({"token": token}))
     }
 
@@ -705,6 +711,7 @@ impl State {
         match (method, path) {
             ("POST", "/v1/admin/revoke") => {
                 a.revoked = true;
+                self.live.forget(&space);
                 self.devices.retain(|_, d| d.space != space);
             }
             ("POST", "/v1/admin/allow") => a.revoked = false,
@@ -713,6 +720,7 @@ impl State {
                 self.accounts.remove(&email);
                 self.devices.retain(|_, d| d.space != space);
                 self.spaces.remove(&space);
+                self.live.forget(&space);
                 let _ = fs::remove_file(self.dir.join(log));
                 let _ = fs::remove_dir_all(self.dir.join("files").join(&space));
                 if self.social.forget(&space).is_err() {
@@ -853,10 +861,12 @@ impl State {
                 sp.last = t;
                 now(reply(200, json!({"seq": seq})))
             }
+            ("POST", "/v1/live") => now(self.live.post(&me.space, &me.id, &body)),
             ("GET", "/v1/changes") => {
                 let since = param("since").parse().unwrap_or(0);
                 let wait = param("wait").parse::<u64>().unwrap_or(0).min(MAX_WAIT);
-                Route::Wait { key: hash(token), space: me.space, since, wait, mail: param("mail").parse().ok() }
+                let (mail, live) = (param("mail").parse().ok(), param("live").parse().ok());
+                Route::Wait { key: hash(token), me, since, wait, mail, live }
             }
             _ => now(error(404, "inconnu")),
         }
@@ -901,17 +911,26 @@ impl State {
         Some(reply(200, serde_json::from_slice(&r.blocks.as_mut().unwrap().read(&r.body).unwrap()).unwrap()))
     }
 
-    /// Ce qu'il y a de neuf pour un appareil : des blocs, et ses amis et messages s'ils ont changé depuis `mail`.
-    fn news(&self, space: &str, since: u64, mail: Option<u64>) -> Option<Reply> {
+    /// Ce qu'il y a de neuf pour un appareil : des blocs, ses amis et messages s'ils ont changé depuis `mail`, et les
+    /// blocs éphémères des autres appareils depuis `live`.
+    fn news(&self, me: &Device, since: u64, mail: Option<u64>, live: Option<u64>) -> Option<Reply> {
+        let space = me.space.as_str();
         let social = mail.is_some_and(|m| m != self.social.version(space)).then(|| {
             let mut v = self.social.view(space);
             v["seal"] = self.accounts.values().find(|a| a.space == space).map_or("", |a| &a.friends).into();
             v
         });
         let blocks = self.blocks(space, since);
-        let Some(social) = social else { return blocks };
+        let live = live.and_then(|n| self.live.after(space, &me.id, n));
+        if social.is_none() && live.is_none() {
+            return blocks;
+        }
         let mut r = blocks.unwrap_or_else(|| self.nothing(space));
-        r.body["social"] = social;
+        for (k, v) in [("social", social), ("live", live)] {
+            if let Some(v) = v {
+                r.body[k] = v;
+            }
+        }
         Some(r)
     }
 
@@ -1143,22 +1162,29 @@ fn serve(mut s: TcpStream, shared: Shared) {
             }
             r
         }
-        Route::Wait { key, space, since, wait, mail } => {
+        Route::Wait { key, me, since, wait, mail, live } => {
             let end = Instant::now() + Duration::from_secs(wait);
-            loop {
+            if live.is_some() {
+                st.live.listen(&me.space, &me.id, true);
+            }
+            let r = loop {
                 // Retiré ou révoqué pendant l'attente : plus rien ne lui est donné.
                 if !st.devices.contains_key(&key) {
                     break error(401, "jeton inconnu");
                 }
-                if let Some(r) = st.news(&space, since, mail) {
+                if let Some(r) = st.news(&me, since, mail, live) {
                     break r;
                 }
                 let left = end.saturating_duration_since(Instant::now());
                 if left.is_zero() {
-                    break st.nothing(&space);
+                    break st.nothing(&me.space);
                 }
                 st = cv.wait_timeout(st, left).unwrap_or_else(|e| e.into_inner()).0;
+            };
+            if live.is_some() {
+                st.live.listen(&me.space, &me.id, false);
             }
+            r
         }
     };
     drop(st);
@@ -1302,9 +1328,11 @@ fn main() {
         std::thread::sleep(Duration::from_secs(3600));
     });
     let pass = shared.0.lock().unwrap_or_else(|e| e.into_inner()).pass.clone();
+    let live = shared.clone();
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_secs(30));
         pass.purge();
+        live.0.lock().unwrap_or_else(|e| e.into_inner()).live.purge();
     });
     let listener = TcpListener::bind(&addr).expect("adresse d'écoute indisponible");
     let seats = gate::Gate::new(MAX_CONNS, MAX_CONNS);
@@ -1405,6 +1433,42 @@ mod tests {
         assert_eq!(go(&mut s, "DELETE", &format!("/v1/devices/{id}"), &pc, Value::Null).status, 200);
         assert_eq!(go(&mut s, "GET", "/v1/changes?since=0", &tel, Value::Null).status, 401);
         assert!(matches!(s.route(&req("GET", "/v1/changes?since=0", &pc2, Value::Null)), Route::Wait { .. }));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn canal_ephemere() {
+        let (mut s, dir) = state();
+        let b = signup(&mut s, "a@x.fr", A).body;
+        let (space, pc) = (b["space"].as_str().unwrap().to_string(), b["token"].as_str().unwrap().to_string());
+        let tel = go(&mut s, "POST", "/v1/devices", &pc, json!({"name": "tel"})).body["token"].as_str().unwrap().to_string();
+        let other = signup(&mut s, "b@x.fr", A).body["token"].as_str().unwrap().to_string();
+        let send = |s: &mut State| go(s, "POST", "/v1/live", &tel, json!({"blob": "secret482913"}));
+        let news = |s: &State, tok: &str, live| s.news(&s.device(tok).unwrap(), 0, None, live).map(|r| r.body);
+
+        assert_eq!(go(&mut s, "POST", "/v1/live", "", json!({"blob": "x"})).status, 401);
+        let n = send(&mut s).body["n"].as_u64().unwrap();
+        let v = news(&s, &pc, Some(0)).unwrap();
+        assert_eq!((&v["live"]["items"][0]["blob"], &v["live"]["n"], &v["last"]), (&json!("secret482913"), &json!(n), &json!(0)));
+        // Déjà reçu, autre compte, celui qui l'a envoyé, ancienne appli : rien.
+        assert!(news(&s, &pc, Some(n)).is_none() && news(&s, &other, Some(0)).is_none());
+        assert!(news(&s, &tel, Some(0)).is_none() && news(&s, &pc, None).is_none());
+        // Avec un bloc du journal, les deux arrivent ensemble.
+        go(&mut s, "POST", "/v1/changes", &tel, json!({"blob": "journal"}));
+        let v = s.news(&s.device(&pc).unwrap(), 0, None, Some(0)).map(|mut r| {
+            let text = r.blocks.as_mut().unwrap().read(&r.body).unwrap();
+            serde_json::from_slice::<Value>(&text).unwrap()
+        });
+        let v = v.unwrap();
+        assert_eq!((&v["items"][0]["blob"], &v["live"]["items"][0]["blob"]), (&json!("journal"), &json!("secret482913")));
+        // Rien sur le disque, rien après un redémarrage.
+        for f in fs::read_dir(&dir).unwrap().flatten().filter(|f| f.path().is_file()) {
+            assert!(!fs::read_to_string(f.path()).unwrap().contains("secret482913"), "{:?}", f.path());
+        }
+        assert!(State::open(&dir, 50).live.after(&space, "", 0).is_none());
+        // Accès coupé : les blocs partent avec.
+        assert_eq!(admin(&mut s, "POST", "/v1/admin/revoke", json!({"email": "a@x.fr"})).status, 200);
+        assert!(s.live.after(&space, "", 0).is_none());
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -1720,9 +1784,9 @@ mod tests {
         let (vb, vc) = (s.social.view(&sb), s.social.view(&sc));
         assert_eq!((&vb["friends"][0]["key"], &vb["friends"][0]["proof"]), (&json!(B), &json!("preuve")));
         assert!(vc["sent"][0].get("proof").is_none());
-        let me = s.news(&sa, 0, Some(1)).unwrap();
+        let me = s.news(&s.device(&a).unwrap(), 0, Some(1), None).unwrap();
         assert_eq!((&me.body["social"]["seal"], &me.body["social"]["key"]), (&json!("scelle"), &json!(B)));
-        assert_eq!(s.news(&sb, 0, Some(1)).unwrap().body["social"]["seal"], "");
+        assert_eq!(s.news(&s.device(&b).unwrap(), 0, Some(1), None).unwrap().body["social"]["seal"], "");
         let _ = fs::remove_dir_all(dir);
     }
 

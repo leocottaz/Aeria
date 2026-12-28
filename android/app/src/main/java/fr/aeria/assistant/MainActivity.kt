@@ -170,6 +170,7 @@ class MainActivity : Activity() {
         // Le service d'assistant peut mettre un instant à se relier au démarrage de l'appli.
         content.postDelayed({ if (!isFinishing) update() }, 1500)
         Reminders.check(this)
+        PhoneNotes.wake(this)
         Updater.check(this)
     }
 
@@ -842,6 +843,26 @@ class MainActivity : Activity() {
 
     fun askExact() = startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName")))
 
+    /** Accès du lecteur de notifications (`PhoneNotes`) : il ne se donne que dans les réglages d'Android. */
+    fun askNoteAccess() {
+        val a = this
+        // Appli installée hors d'un magasin : Android 13+ peut griser cet interrupteur, sans dire comment le débloquer.
+        val grey = if (Build.VERSION.SDK_INT < 33) "" else "\n\nSi l'interrupteur est grisé : « Infos de l'appli » ci-dessous, menu ⋮ en haut, « Autoriser les paramètres restreints », puis réessaie."
+        Sheet.open(a, "Accès aux notifications", "Android ouvre la page d'Aeria : active l'interrupteur, puis reviens ici.$grey") { body, close ->
+            body.addView(Ui.even(a, 20f,
+                Ui.button(a, "Infos de l'appli") { close(); go(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${a.packageName}"))) },
+                Ui.button(a, "Ouvrir le réglage", primary = true) {
+                    close()
+                    val page = Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
+                        .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, PhoneNotes.me(a).flattenToString())
+                    // Page absente de certains téléphones : la liste de toutes les applis.
+                    runCatching { startActivity(page) }.onFailure { go(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+                }))
+        }
+    }
+
+    private fun go(i: Intent) { runCatching { startActivity(i) }.onFailure { toast("Réglage introuvable sur ce téléphone.") } }
+
     fun isAssistant() = getSystemService(RoleManager::class.java)?.isRoleHeld(RoleManager.ROLE_ASSISTANT) == true
 
     /** Ce qui manque pour que tout marche, une entrée par action à faire. */
@@ -857,6 +878,7 @@ class MainActivity : Activity() {
                 "Ouvrir le réglage", no = "Plus tard") { Miui.openAutostart(a) }
         })
         if (stay && !Miui.batteryFree(a)) add(Alert(R.drawable.l_phone, "Batterie sans restriction", "Pour que le téléphone n'endorme pas Aeria.") { Miui.askBattery(a) })
+        if (PhoneNotes.on(a) && !PhoneNotes.allowed(a)) add(Alert(R.drawable.l_monitor, "Accès aux notifications", "Pour les montrer sur le PC.") { askNoteAccess() })
         if (AeriaInteractionService.detached(a)) add(Alert(R.drawable.l_sparkles, "Réactiver l'assistant", "Le panneau s'ouvre, mais n'entend plus rien.") {
             Sheet.confirm(a, "Réactiver l'assistant",
                 "Android a détaché le service d'assistant d'Aeria (souvent après un arrêt forcé ou une autorisation changée) : " +

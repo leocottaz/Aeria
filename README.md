@@ -51,6 +51,11 @@ Tes rappels, notes et clés sont conservés quand tu désinstalles ou mets à jo
   à l'autre. Sur le téléphone, Aeria s'ouvre par-dessus n'importe quelle appli avec le raccourci d'assistant, une fois
   choisie comme assistant par défaut ; les questions y sont répondues par Claude Code sur ton PC allumé, ou par un
   modèle installé sur le téléphone, hors ligne.
+- **Notifications du téléphone et codes reçus** (avec un compte, désactivé par défaut) : sur le téléphone, Réglages ›
+  « Notifications sur le PC ». Un code reçu par SMS ou WhatsApp s'affiche dans la pastille avec « Copier » ; les notifications des
+  applis choisies s'y montrent quand tu n'utilises pas le téléphone. Fermée d'un côté, une notification disparaît de
+  l'autre. Depuis Android 15, lire les codes des SMS demande qu'Aeria soit l'assistant du téléphone ; sinon la pastille dit seulement
+  qu'un code est arrivé.
 - **Toc toc** (Réglages › Compte, avec un compte) : choisis un pseudo, ajoute un ami par son pseudo ou son code, et toque
   chez lui depuis la carte Amis d'Aujourd'hui. Son dock lui propose de répondre « 👍 OK », « 5 min » ou « Pas dispo ». Les
   échanges sont chiffrés entre vous deux : le serveur voit seulement les pseudos, qui est ami avec qui, l'heure et la taille
@@ -159,7 +164,7 @@ confirmation la première fois). Toutes les APK doivent être signées par la m�
 
 | Fichier | Rôle |
 |---|---|
-| `core/` | règles communes au dock, au relais et au téléphone, sans système, réseau ni écran : `sync.rs` (registre, fusion, chiffrement), `account.rs` (clés du mot de passe), `note.rs` (blocs, styles, HTML), `reminder.rs`, `files.rs`, `sha256.rs` |
+| `core/` | règles communes au dock, au relais et au téléphone, sans système, réseau ni écran : `sync.rs` (registre, fusion, chiffrement), `account.rs` (clés du mot de passe), `note.rs` (blocs, styles, HTML), `reminder.rs`, `files.rs`, `code.rs` (code de connexion dans un message), `sha256.rs` |
 | `android/bridge/` | `core/` pour l'appli Android, par JNI (`Core.kt` de l'autre côté) |
 | `src/main.rs` | instance unique, lancement |
 | `src/dock.rs` | logique du dock (états, animations, souris, raccourci), commune aux deux systèmes |
@@ -190,6 +195,7 @@ confirmation la première fois). Toutes les APK doivent être signées par la m�
 | `src/pass.rs` | fichiers envoyés en direct à un ami |
 | `src/photo.rs`, `src/sound.rs` | photo de profil, son du toc toc |
 | `src/friends.rs`, `src/ui/friends.rs` | « Toc toc » : clés et messages entre amis ; profil, amis, pastille |
+| `src/ui/phone_notes.rs` | notifications du téléphone et codes reçus, dans la pastille (`PhoneNotes.kt` sur Android) |
 | `src/ui/devices.rs`, `src/ui/phone.rs` | Réglages › Compte (synchro, jumelage par QR code) ; annonce de l'appli Android |
 | `src/windows/` | Windows : `http.rs` (WinHTTP), `platform.rs`, `pc.rs`, `appnotifs.rs` |
 | `src/linux/` | Linux : `ffi.rs` (liaisons C), `window.rs` (hôte GTK), `http.rs` (libcurl), `platform.rs`, `mpris.rs`, `pc.rs`, `appnotifs.rs` |

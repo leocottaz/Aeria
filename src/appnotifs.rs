@@ -24,6 +24,8 @@ pub struct Note {
     pub icon: Option<Image>,
     /// identifiant de l'appli, pour la rouvrir au clic ; vide si inconnu
     pub aumid: String,
+    /// notification du téléphone : son identifiant là-bas ; vide si elle vient de ce PC
+    pub phone: String,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]

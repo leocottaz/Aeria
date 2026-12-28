@@ -79,14 +79,15 @@ pub fn run(dir: &str) {
         ("upd-busy", State::Panel, Tab::Today, vec![]),
         ("upd-notes", State::Panel, Tab::Today, vec![]),
         ("film-1.5", State::Panel, Tab::Today, vec![]),
-        ("film-5.2", State::Panel, Tab::Today, vec![]),
-        ("film-9.0", State::Panel, Tab::Today, vec![]),
-        ("film-13.4", State::Panel, Tab::Today, vec![]),
-        ("film-15.5", State::Panel, Tab::Today, vec![]),
-        ("film-20.4", State::Panel, Tab::Today, vec![]),
-        ("film-23.5", State::Panel, Tab::Today, vec![]),
-        ("film-28.6", State::Panel, Tab::Today, vec![]),
-        ("film-36.0", State::Panel, Tab::Today, vec![]),
+        ("film-5.9", State::Panel, Tab::Today, vec![]),
+        ("film-8.0", State::Panel, Tab::Today, vec![]),
+        ("film-10.9", State::Panel, Tab::Today, vec![]),
+        ("film-14.4", State::Panel, Tab::Today, vec![]),
+        ("film-18.2", State::Panel, Tab::Today, vec![]),
+        ("film-21.6", State::Panel, Tab::Today, vec![]),
+        ("film-25.0", State::Panel, Tab::Today, vec![]),
+        ("film-29.4", State::Panel, Tab::Today, vec![]),
+        ("film-35.5", State::Panel, Tab::Today, vec![]),
         ("film-text", State::Panel, Tab::Today, vec![Act::FilmText]),
         ("film-small", State::Panel, Tab::Today, vec![]),
         ("film-light", State::Panel, Tab::Today, vec![]),
@@ -144,6 +145,13 @@ pub fn run(dir: &str) {
         ("low-20", State::Mini, Tab::Today, vec![]),
         ("low-10", State::Mini, Tab::Today, vec![]),
         ("low-none", State::Mini, Tab::Today, vec![]),
+        ("phone-note", State::Mini, Tab::Today, vec![]),
+        ("phone-masked", State::Mini, Tab::Today, vec![]),
+        ("phone-code", State::Mini, Tab::Today, vec![]),
+        ("phone-code-hidden", State::Mini, Tab::Today, vec![]),
+        ("phone-code-done", State::Mini, Tab::Today, vec![]),
+        ("phone-none", State::Mini, Tab::Today, vec![]),
+        ("set-notifs-phone", State::Panel, Tab::Settings, vec![Ui::page("notifications")]),
         ("write-hear", State::Mini, Tab::Today, vec![]),
         ("write-work", State::Mini, Tab::Today, vec![]),
         ("write-done", State::Mini, Tab::Today, vec![]),
@@ -197,13 +205,13 @@ pub fn run(dir: &str) {
             "film-small" => {
                 ui.m.set("width", 480);
                 ui.m.set("panelH", 320);
-                ui.film_demo(20.4);
+                ui.film_demo(18.2);
             }
             "film-light" => {
                 ui.m.set("width", width);
                 ui.m.set("panelH", panel_h);
                 ui.act(Act::Dark(false));
-                ui.film_demo(9.0);
+                ui.film_demo(4.9);
             }
             n if n.starts_with("film-") => ui.film_demo(n[5..].parse().unwrap_or(0.0)),
             "phone-0" | "phone-1" | "phone-2" | "phone-3" => {
@@ -246,6 +254,7 @@ pub fn run(dir: &str) {
                 saved.get_or_insert_with(|| std::mem::take(&mut ui.m.reminders));
                 ui.m.reminders.extend(r.as_object().cloned());
             }
+            "phone-note" | "phone-masked" | "phone-code" | "phone-code-hidden" | "phone-code-done" | "phone-none" => ui.phone_note_demo(name, now),
             "low-20" => ui.low_demo(20, now),
             "low-10" => ui.low_demo(10, now),
             "low-none" => ui.low_demo(0, now),

@@ -220,12 +220,15 @@ object AeriaSync {
 
     private class Refused(msg: String) : Exception(msg)
 
+    /** Toujours en HTTPS. Une adresse entière ne vient que des essais (`NotesTrial`) : Android refuse le reste dans l'appli publiée. */
+    private fun base(host: String) = if ("://" in host) host else "https://$host"
+
     private fun call(a: Account, method: String, path: String, body: JSONObject?, waitS: Int = 0, line: Line? = null): JSONObject =
         request(a.host, a.token, method, path, body, waitS, line)
 
     private fun request(host: String, token: String, method: String, path: String, body: JSONObject?, waitS: Int,
                         line: Line? = null): JSONObject {
-        val con = URL("https://$host$path").openConnection() as HttpURLConnection
+        val con = URL("${base(host)}$path").openConnection() as HttpURLConnection
         line?.opened(con)
         con.requestMethod = method
         con.connectTimeout = 15_000
@@ -250,7 +253,7 @@ object AeriaSync {
 
     /** Un morceau déchiffré d'un fichier envoyé par le PC (voir `PhoneFiles`). */
     fun filePart(a: Account, id: String, n: Int): ByteArray {
-        val con = URL("https://${a.host}/v1/files/$id/$n").openConnection() as HttpURLConnection
+        val con = URL("${base(a.host)}/v1/files/$id/$n").openConnection() as HttpURLConnection
         con.connectTimeout = 15_000
         con.readTimeout = 60_000
         con.setRequestProperty("Authorization", "Bearer ${a.token}")
@@ -264,7 +267,7 @@ object AeriaSync {
     /** Dépose un morceau chiffré d'un fichier pour le PC (voir `ShareToPc`). */
     fun sendPart(a: Account, id: String, n: Int, plain: ByteArray) {
         val raw = Core.seal(a.key, Core.partAad(a.space, id, n), plain)
-        val con = URL("https://${a.host}/v1/files/$id/$n").openConnection() as HttpURLConnection
+        val con = URL("${base(a.host)}/v1/files/$id/$n").openConnection() as HttpURLConnection
         con.requestMethod = "POST"
         con.connectTimeout = 15_000
         con.readTimeout = 60_000
@@ -281,7 +284,7 @@ object AeriaSync {
 
     /** Requête brute, pour les envois en direct (`Passage`) : code et contenu de la réponse. */
     fun raw(a: Account, method: String, path: String, body: ByteArray?): Pair<Int, ByteArray> {
-        val con = URL("https://${a.host}$path").openConnection() as HttpURLConnection
+        val con = URL("${base(a.host)}$path").openConnection() as HttpURLConnection
         con.requestMethod = method
         con.connectTimeout = 15_000
         con.readTimeout = 60_000
@@ -295,6 +298,9 @@ object AeriaSync {
         val code = con.responseCode
         return code to ((if (code < 400) con.inputStream else con.errorStream)?.use { it.readBytes() } ?: ByteArray(0))
     }
+
+    /** Bloc éphémère pour les autres appareils (`PhoneNotes`) ; vrai si l'un d'eux écoute. */
+    fun live(a: Account, blob: String): Boolean = call(a, "POST", "/v1/live", JSONObject().put("blob", blob)).optBoolean("here")
 
     /** Efface un fichier du relais. */
     fun dropFile(a: Account, id: String) { call(a, "DELETE", "/v1/files/$id", null) }
@@ -342,8 +348,10 @@ object AeriaSync {
             var wait = waitS
             while (more) {
                 val seen = synchronized(this) { JSONObject(ledger(c)).optLong("seen") }
-                val r = call(a, "GET", "/v1/changes?since=$seen&wait=$wait", null, wait, line)
+                val notes = if (PhoneNotes.on(c)) "&live=${PhoneNotes.cursor}" else ""
+                val r = call(a, "GET", "/v1/changes?since=$seen&wait=$wait$notes", null, wait, line)
                 if (stale()) return false
+                PhoneNotes.receive(a, r.optJSONObject("live"))
                 // Changements reçus : on prend la suite sans attendre, puis l'écran est prévenu aussitôt
                 // (sinon une nouvelle requête longue le retarderait jusqu'à 25 s).
                 wait = 0

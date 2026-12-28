@@ -22,6 +22,8 @@ use std::time::Instant;
 const POLL_MS: f64 = 30.0;
 /// Sans toucher à rien aussi longtemps, plus personne n'est devant le PC.
 const AWAY_MS: f64 = 120_000.0;
+/// Un code copié s'efface du presse-papiers au bout de ce temps.
+const SECRET_MS: f64 = 120_000.0;
 
 pub enum Event {
     Move(f32, f32),
@@ -114,6 +116,8 @@ pub struct Dock {
     engine: Engine,
     /// fils de la synchro, quand elle est activée
     relay: Option<crate::relay::Relay>,
+    /// code copié, à effacer du presse-papiers à cette heure
+    secret: Option<(Vec<u16>, f64)>,
     /// fichiers du téléphone en train d'arriver (identifiants)
     getting: Vec<String>,
     /// fichiers échangés avec des amis
@@ -179,6 +183,7 @@ impl Dock {
             app_tick: false,
             engine: Engine::new(feed.clone(), ui.m.keys_dir()),
             relay: None,
+            secret: None,
             getting: Vec::new(),
             passes: Default::default(),
             remote: Default::default(),
@@ -503,6 +508,7 @@ impl Dock {
         let fresh = self.ui.m.sync_fresh();
         if let Some(r) = &self.relay {
             r.send(fresh);
+            r.want_notes(self.ui.m.settings.phone_live());
         }
         for c in std::mem::take(&mut self.ui.cmds) {
             match c {
@@ -550,6 +556,16 @@ impl Dock {
                 Cmd::Url(url) if ["https://", "http://"].iter().any(|p| url.starts_with(p)) => appnotifs::open(&url),
                 Cmd::Url(_) => {}
                 Cmd::Copy(t) => platform::set_clipboard(&t.encode_utf16().collect::<Vec<_>>()),
+                Cmd::Secret(t) => {
+                    let t: Vec<u16> = t.encode_utf16().collect();
+                    platform::set_secret(&t);
+                    self.secret = Some((t, self.now() + SECRET_MS));
+                }
+                Cmd::Phone(v) => {
+                    if let Some(a) = crate::relay::Account::load(self.ui.m.keys_dir()) {
+                        crate::relay::tell_phone(a, v);
+                    }
+                }
                 Cmd::File(path) => pc::open_file(&path),
                 Cmd::Steps(steps) => {
                     let player = self.player.clone();
@@ -613,7 +629,7 @@ impl Dock {
         let Some(a) = crate::relay::Account::load(self.ui.m.keys_dir()) else { return };
         self.ui.sync.email = a.email.clone();
         self.ui.friends_start(a.keys());
-        let r = crate::relay::Relay::start(a, self.ui.m.sync_seen(), self.feed.clone());
+        let r = crate::relay::Relay::start(a, self.ui.m.sync_seen(), self.ui.m.settings.phone_live(), self.feed.clone());
         r.send(self.ui.m.sync_outbox());
         self.relay = Some(r);
     }
@@ -636,7 +652,7 @@ impl Dock {
         let s = &mut self.ui.sync;
         match e {
             // Réponses arrivées après « Désactiver » : elles ne concernent plus personne.
-            Event::Refused | Event::Devices(_) | Event::Removed(_) | Event::Rekeyed(_) | Event::Stuck(_) | Event::Circle(_) | Event::Social(..) | Event::Pass(..) if !self.ui.m.sync_on() => {}
+            Event::Refused | Event::Devices(_) | Event::Removed(_) | Event::Rekeyed(_) | Event::Stuck(_) | Event::Circle(_) | Event::Phone(_) | Event::Social(..) | Event::Pass(..) if !self.ui.m.sync_on() => {}
             Event::Sent(c) => self.ui.m.sync_sent(&c),
             Event::Got(c, last) => {
                 if self.ui.m.absorb(&c, last) {
@@ -654,6 +670,10 @@ impl Dock {
                 }
             }
             Event::Stuck(why) => s.stuck = why,
+            Event::Phone(v) => {
+                self.ui.away |= platform::locked();
+                self.ui.phone_note(&v, now);
+            }
             Event::Rekeyed(r) => {
                 s.busy = false;
                 match r {
@@ -938,6 +958,9 @@ impl Dock {
     }
 
     fn quit(&mut self) {
+        if let Some((t, _)) = self.secret.take() {
+            platform::clear_secret(&t);
+        }
         self.ui.flush();
         self.voice.shutdown();
         self.host.close();
@@ -1183,6 +1206,10 @@ impl Dock {
                 // Calé sur le changement de seconde, comme l'horloge et le minuteur.
                 next_tick = now + 1005.0 - (crate::clock::now_ms() % 1000) as f64;
                 self.ui.away = platform::idle_ms().unwrap_or(now - self.moved.1) > AWAY_MS;
+                self.ui.away |= self.ui.code_waits() && platform::locked();
+                if self.secret.as_ref().is_some_and(|(t, at)| now >= *at && platform::clear_secret(t)) {
+                    self.secret = None;
+                }
                 if self.ui.tick(now) && self.ui.m.settings.sound {
                     platform::chime();
                 }

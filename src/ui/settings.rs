@@ -191,21 +191,32 @@ impl Ui {
 
     fn notifications(&mut self, cv: &mut Canvas, r: &Rect) -> f32 {
         let phone = self.m.sync_on();
-        let own = 35.4 + if phone { 120.0 } else { 80.0 } + FOOT;
+        let own = 35.4 + 80.0 + FOOT;
         let c = self.section(cv, Rect::new(r.x, r.y, r.w, own), "Aeria");
         self.switch(cv, "sound", "Son des notifications", "", self.m.settings.sound, &c, r.y + 35.4);
         let hint = "rappel ou minuteur terminé ; désactivé : quelques secondes, puis une cloche";
         let stay = self.m.settings.alert_stay;
         self.switch(cv, "alertStay", "Garder l'alerte jusqu'à ta réponse", hint, stay, &c, r.y + 75.4);
+        let mut top = r.y + own + 10.0;
         if phone {
-            let on = self.m.settings.phone_low;
-            self.switch(cv, "phoneLow", "Batterie du téléphone", "un mot à 20 %, une alerte à 10 %, quand tu es sur le PC", on, &c, r.y + 115.4);
+            let s = &self.m.settings;
+            let (low, notes, codes, full) = (s.phone_low, s.phone_notes, s.phone_codes, s.phone_notes_text);
+            let h = 35.4 + 160.0 + FOOT;
+            let c = self.section(cv, Rect::new(r.x, top, r.w, h), "Téléphone");
+            let y = top + 35.4;
+            self.switch(cv, "phoneLow", "Batterie faible", "un mot à 20 %, une alerte à 10 %, quand tu es sur le PC", low, &c, y);
+            let hint = "à activer d'abord sur le téléphone : Aeria › Réglages › Notifications sur le PC";
+            self.switch(cv, "phoneNotes", "Notifications du téléphone", hint, notes, &c, y + 40.0);
+            let hint = "SMS et WhatsApp : « Copier » dans la pastille ; effacé du presse-papiers après 2 min";
+            self.switch(cv, "phoneCodes", "Codes reçus", hint, codes, &c, y + 80.0);
+            let hint = "désactivé : ni message, ni expéditeur, ni code à l'écran, utile pour le partager";
+            self.switch(cv, "phoneNotesText", "Afficher leur contenu", hint, full, &c, y + 120.0);
+            top += h + 10.0;
         }
 
         // État de l'accès aux notifications : une ligne de plus quand Windows a répondu.
         let status = self.notifs.filter(|s| self.m.settings.app_notifs || *s != Status::Allowed).map(mini::status_text);
         let note = if status.is_some() { 20.0 } else { 0.0 };
-        let top = r.y + own + 10.0;
         let others = 35.4 + 80.0 + note + FOOT;
         let c = self.section(cv, Rect::new(r.x, top, r.w, others), "Autres applis");
         let y = top + 35.4;
@@ -448,6 +459,9 @@ impl Ui {
                     "miniLyrics" => s.mini_lyrics,
                     "alertStay" => s.alert_stay,
                     "phoneLow" => s.phone_low,
+                    "phoneNotes" => s.phone_notes,
+                    "phoneCodes" => s.phone_codes,
+                    "phoneNotesText" => s.phone_notes_text,
                     "appNotifs" => s.app_notifs,
                     "appNotifsText" => s.app_notifs_text,
                     "clipOffer" => s.clip_offer,

@@ -50,6 +50,63 @@ pub fn set_clipboard(t: &[u16]) {
     }
 }
 
+thread_local! {
+    /// Code copié, fourni aux applis qui le demandent.
+    static SECRET: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+/// Marque de KDE, que suivent aussi d'autres historiques de presse-papiers.
+const KDE: u32 = 1;
+
+unsafe extern "C" fn give_secret(_: Obj, data: Obj, info: u32, _: Obj) {
+    unsafe {
+        if info == KDE {
+            let kind = gdk_atom_intern(c"x-kde-passwordManagerHint".as_ptr(), 0);
+            return gtk_selection_data_set(data, kind, 8, b"secret".as_ptr(), 6);
+        }
+        SECRET.with_borrow(|t| {
+            gtk_selection_data_set_text(data, t.as_ptr() as _, t.len() as _);
+        });
+    }
+}
+unsafe extern "C" fn drop_secret(_: Obj, _: Obj) {
+    SECRET.with_borrow_mut(|t| t.clear());
+}
+
+/// Copie confidentielle : marquée pour les historiques qui le respectent, et jamais confiée au gestionnaire du bureau.
+pub fn set_secret(t: &[u16]) {
+    let text = String::from_utf16_lossy(t).into_bytes();
+    let kind = |name: &'static std::ffi::CStr, info| TargetEntry { target: name.as_ptr() as _, flags: 0, info };
+    let kinds = [kind(c"UTF8_STRING", 0), kind(c"text/plain;charset=utf-8", 0), kind(c"STRING", 0), kind(c"x-kde-passwordManagerHint", KDE)];
+    unsafe {
+        let c = gtk_clipboard_get_default(gdk_display_get_default());
+        if !c.is_null() {
+            // GTK rend d'abord l'ancien contenu (`drop_secret`) : le nouveau n'est posé qu'après.
+            gtk_clipboard_set_with_data(c, kinds.as_ptr(), kinds.len() as _, give_secret, drop_secret, std::ptr::null_mut());
+            SECRET.with_borrow_mut(|s| *s = text);
+        }
+    }
+}
+
+/// Vide le presse-papiers s'il contient encore `t`.
+pub fn clear_secret(t: &[u16]) -> bool {
+    if clipboard().is_some_and(|now| now == t) {
+        unsafe {
+            let c = gtk_clipboard_get_default(gdk_display_get_default());
+            // `clear` ne vaut que pour ce qui vient d'ici ; un texte vide remplace ce qu'un gestionnaire aurait repris.
+            gtk_clipboard_set_text(c, c"".as_ptr(), 0);
+            gtk_clipboard_clear(c);
+        }
+    }
+    true
+}
+
+/// La session est verrouillée (systemd-logind). Faux si on ne sait pas.
+pub fn locked() -> bool {
+    let id = std::env::var("XDG_SESSION_ID").unwrap_or_else(|_| "auto".into());
+    let out = std::process::Command::new("loginctl").args(["show-session", &id, "-p", "LockedHint", "--value"]).stderr(std::process::Stdio::null()).output();
+    out.is_ok_and(|o| o.stdout.starts_with(b"yes"))
+}
+
 /// Rend au système les pages libres du tas.
 pub fn trim() {
     unsafe {

@@ -66,6 +66,15 @@ pub fn image(photo: &str, px: usize) -> Option<Image> {
     Image::decode(&bytes(photo)?, px, |_| None)
 }
 
+/// Petite image reçue du téléphone (icône d'appli), en Base64.
+pub fn png(b64: &str, px: usize) -> Option<Image> {
+    if b64.is_empty() || b64.len() > 16 << 10 {
+        return None;
+    }
+    ready();
+    Image::decode(&aeria_core::sync::unb64(b64)?, px, |_| None)
+}
+
 /// Largeur et hauteur d'un JPEG, lues dans son en-tête, sans le décoder.
 fn size(j: &[u8]) -> Option<(usize, usize)> {
     let mut at = 2;

@@ -24,7 +24,7 @@ class SettingsTab(private val a: MainActivity) {
             if ((AeriaSync.account(a) != null) != joined) { box.post { if (a.tab == MainActivity.Tab.SETTINGS) a.show() }; return@fill }
             box.removeAllViews()
             a.alertRow()?.let { box.addView(it.apply { if (!joined) (layoutParams as LinearLayout.LayoutParams).topMargin = dp(12f) }) }
-            if (joined) account(box)
+            if (joined) { account(box); notes(box) }
             phone(box)
             local(box)
             updates(box)
@@ -152,6 +152,47 @@ class SettingsTab(private val a: MainActivity) {
         c.addView(Ui.even(a, 14f, signup, login))
         c.addView(Ui.text(a, "Le mot de passe sert aussi de clé de chiffrement : il ne peut pas être réinitialisé.", 12.5f, 2).apply { layoutParams = Ui.params(a, top = 12f) })
         a.add(c)
+    }
+
+    // ------------------------------------------------------------ notifications sur le PC
+
+    private fun notes(box: LinearLayout) {
+        val w = PhoneNotes.want(a)
+        val rows = mutableListOf(
+            switch("Codes reçus", "Un code reçu par SMS ou WhatsApp s'affiche sur le PC, prêt à copier.", w.codes) { on -> turn(on) { PhoneNotes.setCodes(a, it) } },
+            switch("Notifications", "Celles des applis choisies, quand tu n'utilises pas le téléphone.", w.notes) { on -> turn(on) { PhoneNotes.setNotes(a, it) } },
+        )
+        if (w.notes) rows += line("Applis", when (w.apps.size) {
+            0 -> "Aucune pour l'instant"
+            1 -> "1 appli choisie"
+            else -> "${w.apps.size} applis choisies"
+        }) { pickApps() }
+        // Ce qui manque encore, et rien d'autre.
+        if (w.codes || w.notes) {
+            if (!PhoneNotes.allowed(a)) rows += line("Accès aux notifications", "Android ne laisse encore rien lire à Aeria.", state(false)) { a.askNoteAccess() }
+            if (PhoneNotes.needsRole(a) && !a.isAssistant()) rows += line("Lire aussi les codes des SMS",
+                "Android masque ces codes, sauf à l'assistant du téléphone. Sans cela, le PC dira seulement qu'un code est arrivé.") { a.openAssistantSettings() }
+        }
+        group(box, "Notifications sur le PC", R.drawable.l_monitor, rows)
+    }
+
+    /** Première activation : ce qui est lu et où ça va, avant tout accord. */
+    private fun turn(on: Boolean, set: (Boolean) -> Unit) {
+        if (!on || PhoneNotes.on(a) || PhoneNotes.allowed(a)) return set(on)
+        Sheet.confirm(a, "Montrer sur le PC ?",
+            "Aeria pourra lire les notifications de ce téléphone, y compris des messages privés et des codes de connexion.\n\n" +
+                "Elle n'envoie que ce que tu as choisi ici, à tes PC seulement, chiffré de bout en bout. Le serveur le garde deux minutes au plus, sans l'écrire ni pouvoir le lire.",
+            "Continuer") { set(true); a.update(); if (!PhoneNotes.allowed(a)) a.askNoteAccess() }
+    }
+
+    private fun pickApps() {
+        val all = PhoneNotes.apps(a)
+        Sheet.open(a, "Applis à montrer", if (all.isEmpty()) "Une appli apparaît ici après sa première notification."
+            else "Une appli absente apparaîtra après sa prochaine notification. Inutile de cocher celles que tu as déjà sur le PC.") { body, close ->
+            val on = PhoneNotes.want(a).apps
+            for ((pkg, name) in all) body.addView(switch(name, null, pkg in on) { PhoneNotes.setApp(a, pkg, it) })
+            body.addView(Ui.button(a, "Fermer") { close() }.apply { layoutParams = Ui.params(a, top = 14f) })
+        }
     }
 
     // ------------------------------------------------------------ téléphone

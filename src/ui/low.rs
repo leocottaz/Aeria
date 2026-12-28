@@ -90,6 +90,7 @@ impl Ui {
             buttons: vec![("OK", Act::LowOk)],
             left: None,
             level: None,
+            big: false,
         })
     }
 

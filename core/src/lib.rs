@@ -2,6 +2,7 @@
 //! (`android/bridge/`) les partagent. Ni écran, ni réseau, ni appel au système ici.
 
 pub mod account;
+pub mod code;
 pub mod files;
 pub mod note;
 pub mod reminder;

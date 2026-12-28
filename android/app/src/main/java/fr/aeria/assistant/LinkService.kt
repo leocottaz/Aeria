@@ -97,6 +97,7 @@ class LinkService : Service() {
         }
         if (!wanted(this)) { stopSelf(); return START_NOT_STICKY }
         running = this
+        PhoneNotes.wake(this)
         if (worker == null) worker = thread(name = "aeria-reception") { listen() }
         return START_STICKY
     }

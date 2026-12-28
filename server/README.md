@@ -47,6 +47,7 @@ Les requêtes d'un appareil portent `Authorization: Bearer <jeton>` ; corps et r
 | `POST /v1/changes` `{"blob"}` | appareil | `{"seq"}` : bloc ajouté au journal |
 | `GET /v1/changes?since=N&wait=S` | appareil | `{"items": [{"seq","dev","blob","t"}], "last"}` (`t` : heure de réception) ; attend jusqu'à `S` s (300 au plus) s'il n'y a rien après `N`. Avec des blocs, `log` = taille du journal en octets |
 | `DELETE /v1/changes?upto=N` | appareil | `{"ok"}` : efface les blocs jusqu'à `N` (jamais le dernier) |
+| `POST /v1/live` `{"blob"}` | appareil | `{"n","here"}` : bloc éphémère pour les autres appareils (16 Kio au plus) ; `here` = l'un d'eux écoute |
 | `POST /v1/files/<id>/<n>` (octets) | appareil | `{"ok"}` : morceau `n` (0 à 63) d'un fichier pour le téléphone |
 | `GET /v1/files/<id>/<n>` | appareil | les octets du morceau |
 | `DELETE /v1/files/<id>` | appareil | efface le fichier |
@@ -87,6 +88,21 @@ Quand `log` dépasse 8 Mio (et le double du dernier résumé), un dock relit tou
 (pierres tombales et sortes inconnues comprises), le renvoie en blocs ordinaires, puis efface ce qui précédait. Un
 appareil en retard retrouve tout dans ce résumé ; les anciennes versions n'y voient que des changements comme les autres.
 Au moindre bloc illisible, rien n'est effacé (`squash`, `src/relay.rs`).
+
+### Canal éphémère
+
+Pour ce qui ne doit pas rester : notifications et codes du téléphone (`src/live.rs`). Un appareil qui ajoute `&live=<n>` à
+`GET /v1/changes` reçoit aussi, dès qu'il y en a, `live` : `{"n","items": [{"n","blob"}]}`, les blocs des **autres**
+appareils du compte après le numéro `n` (`0` la première fois). Sans `live`, rien ne change pour les anciennes versions.
+
+- **En mémoire seulement**, 2 minutes : ni journal, ni disque, ni trace. Un redémarrage du relais les perd.
+- Même chiffrement qu'un bloc du journal, avec `<espace>:live` comme donnée associée : un bloc ne passe pas de l'un à l'autre.
+- Contenu (`PhoneNotes.kt`) : `{"do": "note", "id", "t", "app", "pkg", "title", "text", "icon", "code", "hidden"}`, puis
+  `{"do": "gone", "id", "t"}` si elle a disparu du téléphone ; du PC, `{"do": "close", "id", "t"}` pour l'y fermer. `t` est
+  l'heure de l'appareil qui envoie : ne pas la comparer à la sienne (30 s d'écart vues), la garde de 2 minutes suffit.
+- Le serveur voit l'heure et la taille, jamais le contenu.
+- **Limites** : 50 blocs gardés par compte (le plus ancien sort), 300 envois en 10 minutes, 32 Mio en tout.
+- Effacés aussi quand le mot de passe change ou que l'accès du compte est coupé.
 
 ### Amis (« Toc toc »)
 

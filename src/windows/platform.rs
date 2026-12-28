@@ -85,11 +85,42 @@ pub fn copied() -> Copy {
 }
 
 pub fn set_clipboard(t: &[u16]) {
+    put(t, false);
+}
+
+/// Copie confidentielle : ni l'historique de Windows, ni ses autres appareils, ni les gestionnaires de presse-papiers.
+pub fn set_secret(t: &[u16]) {
+    put(t, true);
+}
+
+/// Vide le presse-papiers s'il contient encore `t`. Faux s'il est tenu par une autre appli : à refaire.
+pub fn clear_secret(t: &[u16]) -> bool {
+    unsafe {
+        if OpenClipboard(None).is_err() {
+            return false;
+        }
+        if read_text((t.len() + 8) * 4).is_some_and(|now| now == t) {
+            let _ = EmptyClipboard();
+        }
+        let _ = CloseClipboard();
+        true
+    }
+}
+
+fn put(t: &[u16], secret: bool) {
     unsafe {
         if OpenClipboard(None).is_err() {
             return;
         }
         let _ = EmptyClipboard();
+        if secret {
+            for n in [w!("ExcludeClipboardContentFromMonitorProcessing"), w!("CanIncludeInClipboardHistory"), w!("CanUploadToCloudClipboard")] {
+                // 0 = non, sur quatre octets.
+                if let Ok(h) = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, 4) {
+                    let _ = SetClipboardData(RegisterClipboardFormatW(n), Some(HANDLE(h.0)));
+                }
+            }
+        }
         if let Ok(h) = GlobalAlloc(GMEM_MOVEABLE, (t.len() + 1) * 2) {
             let p = GlobalLock(h) as *mut u16;
             if !p.is_null() {
@@ -155,6 +186,21 @@ pub fn idle_ms() -> Option<f64> {
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
     let mut i = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
     unsafe { GetLastInputInfo(&mut i).as_bool().then(|| GetTickCount().wrapping_sub(i.dwTime) as f64) }
+}
+
+/// La session est verrouillée : personne ne lit l'écran, même si la souris vient de bouger.
+pub fn locked() -> bool {
+    use windows::Win32::System::RemoteDesktop::*;
+    unsafe {
+        let (mut p, mut n) = (windows::core::PWSTR::null(), 0u32);
+        if WTSQuerySessionInformationW(None, WTS_CURRENT_SESSION, WTSSessionInfoEx, &mut p, &mut n).is_err() || p.is_null() {
+            return false;
+        }
+        let i = p.0 as *const WTSINFOEXW;
+        let locked = n as usize >= size_of::<WTSINFOEXW>() && (*i).Level == 1 && (*i).Data.WTSInfoExLevel1.SessionFlags == WTS_SESSIONSTATE_LOCK as i32;
+        WTSFreeMemory(p.0 as _);
+        locked
+    }
 }
 
 /// Son de notification du thème Windows.

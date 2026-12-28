@@ -58,6 +58,11 @@ object Core {
     /** Morceaux d'un envoi, à plat : fichier, début, longueur, fichier… */
     @JvmStatic external fun parts(sizes: LongArray): LongArray
 
+    // ------------------------------------------------------------ messages reçus
+
+    /** Code de connexion annoncé par un message, prêt à coller ; `null` s'il n'y en a pas. */
+    fun code(message: String) = code(message.b())?.s()
+
     // ------------------------------------------------------------ rappels et notes
 
     /** Prochaine échéance d'un rappel répété après `now`, à la même heure locale. */
@@ -85,6 +90,7 @@ object Core {
     @JvmStatic private external fun safeName(name: ByteArray): ByteArray
     @JvmStatic private external fun partAad(space: ByteArray, id: ByteArray, n: Int): ByteArray
     @JvmStatic private external fun directAad(id: ByteArray, n: Int): ByteArray
+    @JvmStatic private external fun code(message: ByteArray): ByteArray?
     @JvmStatic private external fun nextDue(due: Long, repeat: ByteArray, now: Long): Long
     @JvmStatic private external fun noteLines(html: ByteArray): ByteArray
     @JvmStatic private external fun noteHtml(lines: ByteArray, style: ByteArray): ByteArray

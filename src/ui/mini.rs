@@ -10,6 +10,8 @@ const COUNT: Style = text(12.5, 700).line(12.5).tabular();
 const PILL_TIME: Style = display(13.5, 600, 13.5).tabular();
 const LINE: Style = display(13.5, 650, 16.875).spaced(-0.1).centered();
 const NOTE_TITLE: Style = display(13.5, 650, 17.0).spaced(-0.1);
+/// Code reçu, à lire d'un coup d'œil.
+const CODE: Style = display(20.0, 700, 24.0).tabular();
 const NOTE_TEXT: Style = text(12.5, 500).line(16.0);
 const ANSWER: Style = text(12.0, 600);
 /// Alerte : début du texte, marges d'un bouton, écart entre deux boutons.
@@ -58,6 +60,8 @@ pub(super) struct Ask {
     pub left: Option<f32>,
     /// niveau du micro (0 à 1) : des barres à la place de l'icône
     pub level: Option<f32>,
+    /// titre en grand, sous le détail (code à lire)
+    pub big: bool,
 }
 
 /// Ligne affichée : texte, silence, icône d'une notification.
@@ -115,7 +119,7 @@ impl Ui {
     }
     /// Une notification attend : la pastille se montre même devant une appli en plein écran.
     pub fn has_notice(&self) -> bool {
-        self.notice.is_some() || self.writing() || self.friend_new() || self.low_new()
+        self.notice.is_some() || self.writing() || self.code_new() || self.friend_new() || self.low_new()
     }
 
     /// Rappel ou minuteur qui vient de sonner.
@@ -166,14 +170,26 @@ impl Ui {
 
     /// Le mini-dock montre une alerte ou une proposition avec ses boutons.
     pub fn pill_has_buttons(&self) -> bool {
-        self.alarm_shown() || self.low_shown() || self.has_offer() || self.writing() || self.friend_shown()
+        self.alarm_shown() || self.code_shown() || self.low_shown() || self.has_offer() || self.writing() || self.friend_shown()
     }
 
-    /// Ce qui s'écrit dans une autre appli, sinon un ami qui toque (il attend), sinon l'alerte, sinon le téléphone
-    /// presque vide, sinon une proposition ; une notification passe devant ces quatre-là.
+    /// Ce qui s'écrit dans une autre appli ou un code reçu : rien ne passe devant.
+    fn pill_busy(&self) -> bool {
+        self.writing() || self.code_shown()
+    }
+    /// Téléphone dont la notification est affichée.
+    pub(super) fn notice_phone(&self) -> Option<&str> {
+        self.notice.as_ref()?.card.as_ref().map(|c| c.phone.as_str()).filter(|p| !p.is_empty())
+    }
+
+    /// Ce qui s'écrit dans une autre appli, sinon un code reçu, sinon un ami qui toque (il attend), sinon l'alerte, sinon le téléphone
+    /// presque vide, sinon une proposition ; une notification passe devant ces quatre derniers.
     fn pill_question(&self) -> Option<Ask> {
         if self.writing() {
             return self.write_ask();
+        }
+        if self.code_shown() {
+            return self.code_ask();
         }
         if self.friend_shown() {
             return self.friend_ask();
@@ -192,6 +208,7 @@ impl Ui {
             red: true,
             left: None,
             level: None,
+            big: false,
         })
     }
 
@@ -204,16 +221,22 @@ impl Ui {
     }
 
     /// Notification d'une autre appli.
-    pub fn got_note(&mut self, mut n: Note, now: f64) {
+    pub fn got_note(&mut self, n: Note, now: f64) {
         self.now = now;
         if !self.m.settings.app_notifs {
             return; // coupé entre-temps
         }
+        self.show_note(n, self.m.settings.app_notifs_text);
+    }
+
+    /// `full` : avec son contenu, sinon seulement le nom de l'appli.
+    pub(super) fn show_note(&mut self, mut n: Note, full: bool) {
+        let now = self.now;
         n.app = n.app.trim().to_string();
         if n.app.is_empty() {
             n.app = "Application".into();
         }
-        if !self.m.settings.app_notifs_text {
+        if !full {
             (n.title, n.text) = (n.app.clone(), "Nouvelle notification".into());
         }
         let line = [&n.title, &n.text].into_iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join(" — ");
@@ -247,8 +270,8 @@ impl Ui {
     pub(super) fn run_notice(&mut self) {
         let last = std::mem::replace(&mut self.pill.seen, (self.state == State::Mini).then_some(self.now));
         let Some(n) = &mut self.notice else { return };
-        if self.write.is_some() {
-            n.born = self.now; // cachée derrière ce qui s'écrit : elle se montrera après
+        if self.write.is_some() || self.phone_notes.busy() {
+            n.born = self.now; // cachée derrière ce qui s'écrit ou un code : elle se montrera après
             return;
         }
         if let (Some(last), State::Mini) = (last, self.state) {
@@ -267,6 +290,9 @@ impl Ui {
         if self.writing() {
             return self.write_dismiss();
         }
+        if self.code_shown() {
+            return self.code_copy();
+        }
         if self.friend_shown() {
             return self.friend_click();
         }
@@ -275,6 +301,10 @@ impl Ui {
         }
         if self.has_offer() {
             return self.ignore_offer(); // à côté des boutons : non merci
+        }
+        if let Some(id) = self.notice_phone().map(String::from) {
+            self.drop_notice(); // vue ici : elle disparaît aussi du téléphone
+            return self.phone_close(id);
         }
         let app = self.notice.as_ref().and_then(|n| n.card.as_ref()).map(|c| c.aumid.clone()).filter(|a| !a.is_empty());
         if let Some(app) = app {
@@ -312,13 +342,13 @@ impl Ui {
 
     /// Le mini-dock a-t-il quelque chose à montrer ?
     pub fn wants_mini(&self) -> bool {
-        self.notice.is_some() || self.writing() || self.friend_shown() || self.low_shown() || self.has_offer() || self.m.alert_count() > 0 || self.pill_timer().is_some() || self.pill_shelf() > 0 || self.lyric().is_some()
+        self.notice.is_some() || self.pill_busy() || self.friend_shown() || self.low_shown() || self.has_offer() || self.m.alert_count() > 0 || self.pill_timer().is_some() || self.pill_shelf() > 0 || self.lyric().is_some()
     }
 
     /// Taille du mini-dock.
     pub fn measure_mini(&mut self, cv: &mut Canvas) {
         self.wall = crate::clock::now_ms();
-        let front = self.writing();
+        let front = self.pill_busy();
         if let Some(card) = self.notice.as_mut().filter(|_| !front).and_then(|n| n.card.as_mut()) {
             let title = cv.width(&card.title, &NOTE_TITLE);
             let body = cv.width(&card.text, &NOTE_TEXT) * 1.06; // 6 % de marge pour les retours à la ligne
@@ -331,7 +361,7 @@ impl Ui {
         }
         if let Some(a) = self.pill_question() {
             let answers: f32 = a.buttons.iter().map(|(t, _)| cv.width(t, &ANSWER) + ANSWER_PAD + ANSWER_GAP).sum();
-            let text = cv.width(&a.title, &NOTE_TITLE).max(cv.width(&a.detail, &NOTE_TEXT));
+            let text = cv.width(&a.title, if a.big { &CODE } else { &NOTE_TITLE }).max(cv.width(&a.detail, &NOTE_TEXT));
             let w = ALERT_X + text + 14.0 + answers + 12.0;
             (self.mini_w, self.mini_h) = (((w / 8.0).ceil() * 8.0).clamp(if a.buttons.is_empty() { 200.0 } else { 264.0 }, 480.0), 56.0);
             return;
@@ -377,7 +407,7 @@ impl Ui {
             self.button(cv, Act::Pill, &r);
         }
         let g = self.fx(cv, &r, op, 1.0, 0.0, 0.0);
-        if !self.writing() && self.notice.as_ref().is_some_and(|n| n.card.is_some()) {
+        if !self.pill_busy() && self.notice.as_ref().is_some_and(|n| n.card.is_some()) {
             self.pill_card(cv, &r);
         } else if let Some(a) = self.pill_question() {
             self.pill_ask(cv, &r, a);
@@ -437,8 +467,13 @@ impl Ui {
         }
         let left = r.x + ALERT_X;
         let room = (x - 8.0 - left).max(1.0);
-        cv.text(&a.title, &NOTE_TITLE, left, r.cy() - 17.5, room, self.t.fg);
-        cv.text(&a.detail, &NOTE_TEXT, left, r.cy() + 1.5, room, self.t.fg2);
+        if a.big {
+            cv.text(&a.detail, &NOTE_TEXT, left, r.cy() - 21.0, room, self.t.fg2);
+            cv.text(&a.title, &CODE, left, r.cy() - 4.0, room, self.t.fg);
+        } else {
+            cv.text(&a.title, &NOTE_TITLE, left, r.cy() - 17.5, room, self.t.fg);
+            cv.text(&a.detail, &NOTE_TEXT, left, r.cy() + 1.5, room, self.t.fg2);
+        }
         if let Some(p) = a.left {
             let all = Rect::new(r.x + tokens::SHELL_RADIUS, r.bottom() - 2.0, r.w - 2.0 * tokens::SHELL_RADIUS, 2.0);
             cv.fill(&Rect { w: all.w * p, ..all }, 1.0, linear(all, 90.0, self.t.accent, self.t.accent2));
@@ -538,6 +573,12 @@ impl Ui {
             cv.fill(&logo, 9.0, linear(logo, 135.0, self.t.accent, self.t.accent2));
             let first: String = n.app.chars().next().unwrap_or('?').to_uppercase().collect();
             cv.text_in(&first, &display(16.0, 700, 16.0), &logo, Color::WHITE);
+        }
+        if !n.phone.is_empty() {
+            // Elle vient du téléphone : un petit téléphone au coin de l'icône.
+            let b = Rect::centered(logo.right() - 2.0, logo.bottom() - 2.0, 17.0, 17.0);
+            cv.fill(&b, 8.5, linear(b, 135.0, self.t.accent, self.t.accent2));
+            cv.icon("phone", &Rect::centered(b.cx(), b.cy(), 10.0, 10.0), Color::WHITE, 2.4, false);
         }
         let (x, w) = (logo.right() + 12.0, r.w - 80.0);
         let body = if n.text.is_empty() { None } else { cv.layout(&n.text, &NOTE_TEXT, w, true) };

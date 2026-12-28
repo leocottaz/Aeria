@@ -68,6 +68,12 @@ class CoreTest {
     }
 
     @Test
+    fun codeRecu() {
+        assertEquals("482913", Core.code("Votre code de vérification est 482913 🌞"))
+        assertNull(Core.code("On se voit demain à 14:30 ?"))
+    }
+
+    @Test
     fun rappelRepete() {
         val now = 1_792_738_800_000 // vendredi 23/10/2026, 7 h UTC
         val next = Core.nextDue(now, "weekdays", now)

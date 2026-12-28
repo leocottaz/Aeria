@@ -180,6 +180,8 @@ fn devices_in(v: &Value) -> Option<Vec<Device>> {
 /// Nouvelles des fils de synchro.
 #[derive(Debug)]
 pub enum Event {
+    /// notification du téléphone, code reçu, ou l'une d'elles effacée (`PhoneNotes.kt`)
+    Phone(Value),
     /// le serveur a reçu ces changements
     Sent(Vec<Change>),
     /// changements des appareils (les siens compris), et numéro du dernier
@@ -685,10 +687,63 @@ fn get_file(a: &Account, f: &Map<String, Value>, dir: &Path, get: &mut dyn FnMut
     r
 }
 
+/// Donnée associée du canal éphémère, différente de celle du journal.
+fn live_aad(space: &str) -> String {
+    format!("{space}:live")
+}
+
+fn send_live(a: &Account, v: &Value) -> Result<Value, Fail> {
+    let blob = sync::seal(&a.key, &live_aad(&a.space), v.to_string().as_bytes());
+    call(&a.host, &a.token, "POST", "/v1/live", &json!({"blob": blob}))
+}
+
+/// Message éphémère pour le téléphone (`PhoneNotes.kt`). Sans réessai : raté, la notification y reste, c'est tout.
+pub fn tell_phone(a: Account, v: Value) {
+    std::thread::spawn(move || {
+        if let Err(Fail::Net(e) | Fail::Refused(e)) = send_live(&a, &v) {
+            eprintln!("Téléphone pas prévenu : {e}");
+        }
+    });
+}
+
+/// Compte neuf sur un relais local, vu du PC et du téléphone. `f` reçoit de quoi lire côté PC (message, attente en
+/// secondes) et envoyer côté téléphone ; ce qu'il rend part du PC et doit arriver au téléphone.
+#[cfg(test)]
+pub fn phone_bench(host: &str, f: impl FnOnce(&dyn Fn() -> (Value, f64), &dyn Fn(Value)) -> Value) {
+    let ok = |r: Result<Value, Fail>| r.unwrap_or_else(|e| panic!("{}", match e { Fail::Net(e) | Fail::Refused(e) => e }));
+    let email = format!("tel{}@exemple.fr", crate::clock::now_ms());
+    let made = ok(call(host, "", "POST", "/v1/accounts", &json!({"email": email, "auth": "a".repeat(64), "name": "pc"})));
+    let s = |v: &Value, k: &str| v[k].as_str().unwrap().to_string();
+    let pc = Account { host: host.into(), space: s(&made, "space"), token: s(&made, "token"), key: sync::random(), dev: "pc".into(), email, friends: None, past: None };
+    let token = s(&ok(call(host, &pc.token, "POST", "/v1/devices", &json!({"name": "tel"}))), "token");
+    let phone = Account { token, dev: "tel".into(), ..pc.clone() };
+    let (feed, news) = Feed::new(Arc::new(|| {}));
+    let _relay = Relay::start(pc.clone(), 0, true, feed);
+    std::thread::sleep(Duration::from_millis(500));
+    let sent = std::cell::Cell::new(std::time::Instant::now());
+    let next = || loop {
+        if let News::Sync(Event::Phone(v)) = news.recv_timeout(Duration::from_secs(5)).expect("rien reçu") {
+            return (v, sent.get().elapsed().as_secs_f64());
+        }
+    };
+    let back = f(&next, &|v| {
+        sent.set(std::time::Instant::now());
+        assert_eq!(ok(send_live(&phone, &v))["here"], true, "le PC écoute");
+    });
+    tell_phone(pc, back.clone());
+    let got = ok(call(host, &phone.token, "GET", "/v1/changes?since=0&wait=5&live=0", &Value::Null));
+    let items = got["live"]["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "seulement ce qui vient du PC");
+    let plain = sync::open(&phone.key, &live_aad(&phone.space), items[0]["blob"].as_str().unwrap()).unwrap();
+    assert_eq!(serde_json::from_slice::<Value>(&plain).unwrap(), back);
+}
+
 /// Fils d'envoi et de réception ; s'arrêtent quand on lâche la valeur.
 pub struct Relay {
     tx: Sender<Vec<Change>>,
     alive: Arc<AtomicBool>,
+    /// notifications du téléphone attendues ici
+    notes: Arc<AtomicBool>,
 }
 
 impl Drop for Relay {
@@ -698,7 +753,8 @@ impl Drop for Relay {
 }
 
 impl Relay {
-    pub fn start(a: Account, seen: u64, feed: Feed) -> Relay {
+    pub fn start(a: Account, seen: u64, notes: bool, feed: Feed) -> Relay {
+        let notes = Arc::new(AtomicBool::new(notes));
         let alive = Arc::new(AtomicBool::new(true));
         let (tx, rx) = channel::<Vec<Change>>();
 
@@ -761,8 +817,9 @@ impl Relay {
         });
 
         // Réception : requête longue ; le serveur répond dès qu'un changement arrive, sinon au bout de `WAIT`.
-        let live = alive.clone();
+        let (live, wanted) = (alive.clone(), notes.clone());
         std::thread::spawn(move || {
+            let mut note = 0;
             // Version connue des amis et messages. 1 n'est jamais la bonne : le relais répond tout de suite, même à un
             // compte qui n'a pas encore de pseudo.
             let mut mail = 1;
@@ -770,7 +827,10 @@ impl Relay {
             // Taille du journal après le dernier résumé ; un seul à la fois, à part : la réception continue.
             let kept = Arc::new(std::sync::Mutex::new(0u64));
             while live.load(Ordering::SeqCst) {
-                let path = format!("/v1/changes?since={seen}&wait={WAIT}&mail={mail}");
+                let mut path = format!("/v1/changes?since={seen}&wait={WAIT}&mail={mail}");
+                if wanted.load(Ordering::SeqCst) {
+                    path += &format!("&live={note}");
+                }
                 match call(&a.host, &a.token, "GET", &path, &Value::Null) {
                     Ok(v) => {
                         pause = 2;
@@ -782,6 +842,15 @@ impl Relay {
                             mail = ver;
                             if live.load(Ordering::SeqCst) {
                                 feed.send(News::Sync(Event::Circle(v["social"].clone())));
+                            }
+                        }
+                        // Notifications du téléphone : rien n'en est écrit, ni ici ni sur le disque.
+                        note = v["live"]["n"].as_u64().unwrap_or(note);
+                        for it in v["live"]["items"].as_array().into_iter().flatten() {
+                            let plain = sync::open(&a.key, &live_aad(&a.space), it["blob"].as_str().unwrap_or(""));
+                            let v = plain.and_then(|p| serde_json::from_slice::<Value>(&p).ok());
+                            if let Some(v) = v.filter(|_| live.load(Ordering::SeqCst)) {
+                                feed.send(News::Sync(Event::Phone(v)));
                             }
                         }
                         let mut got = Vec::new();
@@ -828,7 +897,12 @@ impl Relay {
                 }
             }
         });
-        Relay { tx, alive }
+        Relay { tx, alive, notes }
+    }
+
+    /// Réglage changé : compte à la prochaine requête.
+    pub fn want_notes(&self, on: bool) {
+        self.notes.store(on, Ordering::SeqCst);
     }
 
     /// Transmet des changements faits ici au fil d'envoi.

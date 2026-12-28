@@ -16,6 +16,7 @@ mod film;
 mod friends;
 mod low;
 mod mini;
+mod phone_notes;
 mod moment;
 mod music;
 mod notes;
@@ -125,6 +126,9 @@ pub enum Act {
     AlertDone,
     /// « OK » de l'alerte du téléphone presque vide
     LowOk,
+    /// code reçu par le téléphone
+    CodeCopy,
+    CodeClose,
     /// boutons de l'alerte du mini-dock (id du rappel, ou « timer »)
     PillDone(String),
     PillSnooze(String),
@@ -319,6 +323,10 @@ pub enum Cmd {
     File(String),
     /// mettre ce texte dans le presse-papiers
     Copy(String),
+    /// pareil pour un code : hors des historiques, effacé au bout de 2 minutes
+    Secret(String),
+    /// message éphémère pour le téléphone (`phone_notes.rs`)
+    Phone(serde_json::Value),
     /// étapes de démarrage d'un mode : type, valeur
     Steps(Vec<(String, String)>),
     /// fenêtre « Parcourir… » d'un mode
@@ -570,6 +578,7 @@ pub struct Ui {
     notice: Option<mini::Notice>,
     offers: offer::Offers,
     low: low::Low,
+    phone_notes: phone_notes::PhoneNotes,
     direct: direct::Direct,
     /// personne devant le PC depuis un moment (`Dock`)
     pub away: bool,
@@ -668,6 +677,7 @@ impl Ui {
             music: music::Music::new(&Theme::new(&m.settings)),
             t: Theme::new(&m.settings),
             low: low::Low::new(&m),
+            phone_notes: Default::default(),
             direct: Default::default(),
             away: false,
             m,
@@ -1188,6 +1198,8 @@ impl Ui {
                 self.answer_alert(&id, a == Act::AlertDone);
             }
             Act::LowOk => self.low_ok(),
+            Act::CodeCopy => self.code_copy(),
+            Act::CodeClose => self.code_close(),
             Act::PillDone(id) => self.answer_pill(&id, true),
             Act::PillSnooze(id) => self.answer_pill(&id, false),
             Act::Offer(label) => self.accept_offer(label),
@@ -1410,6 +1422,7 @@ impl Ui {
         }
         self.cmds.push(Cmd::Mini);
         self.low_tick();
+        self.code_tick();
         self.orders(now);
         self.direct_tick(now);
         self.phone_tick(now);
@@ -1431,6 +1444,7 @@ impl Ui {
         self.settle(false);
         self.run_notice();
         self.run_offer();
+        self.run_code();
         self.run_write();
         self.dye();
         self.hits.clear();

@@ -11,6 +11,17 @@ la place du texte, qui reste derrière « Lire le détail ». Elle ne se lance j
 Les versions 1.4.0 et précédentes (version C++) : voir les
 [releases GitHub](https://github.com/leocottaz/Aeria/releases).
 
+## 2.7.0
+
+**Nouveautés :**
+- Codes reçus sur le téléphone : un code arrivé par SMS ou WhatsApp s'affiche dans la pastille du PC, prêt à copier
+- Notifications du téléphone sur le PC : choisis les applis, elles s'affichent quand tu n'utilises pas le téléphone
+- Fermer une notification sur le PC l'efface du téléphone, et inversement
+- Tout est désactivé au départ : sur le téléphone, Réglages › Notifications sur le PC. Pour lire les codes des SMS depuis Android 15, Aeria doit être l'assistant du téléphone
+
+**Sécurité :**
+- Notifications et codes sont chiffrés de bout en bout et jamais enregistrés ; un code copié est effacé du presse-papiers après 2 minutes
+
 ## 2.6.3
 
 - Aeria à été entièrement refactorisé pour simplifier le travail du développeur

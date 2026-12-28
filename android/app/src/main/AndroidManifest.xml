@@ -22,6 +22,8 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Gros fichiers vers le PC : une tâche qu'Android ne coupe pas au bout de quelques minutes. -->
     <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />
+    <!-- Codes reçus en clair (PhoneNotes.kt) : Android 15+ les masque sauf à l'assistant du téléphone, à qui il accorde ce droit. -->
+    <uses-permission android:name="android.permission.RECEIVE_SENSITIVE_NOTIFICATIONS" />
     <!-- Mises à jour : installer l'APK de la release GitHub (Updater.kt). -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
@@ -115,6 +117,17 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Garde la connexion au relais pour recevoir aussitôt ce que le PC envoie" />
+        </service>
+
+        <!-- Notifications et codes montrés sur le PC. Rien n'est lu sans l'accès donné dans les réglages d'Android. -->
+        <service
+            android:name=".NoteListener"
+            android:exported="true"
+            android:label="Notifications sur le PC"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
         </service>
 
         <!-- Menu Partager : envoyer un ou plusieurs fichiers au PC. Pas de « */* » : un texte aurait deux entrées. -->

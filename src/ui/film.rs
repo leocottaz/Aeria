@@ -3,7 +3,7 @@
 //! On ne garde que le dernier : le nouveau (un module dans `film/`, sa fonction `draw`, son entrée dans `FILMS`) remplace
 //! l'ancien, qui reste dans l'historique Git. Ses 2 à 3 premières secondes montrent le nom de la fonctionnalité (`card`).
 
-mod telephone;
+mod notifications;
 
 use super::*;
 use crate::updater;
@@ -19,7 +19,7 @@ pub(super) struct Film {
 
 /// Le plus récent d'abord.
 pub(super) const FILMS: &[Film] = &[
-    Film { version: "2.6.0", title: "PC et téléphone", secs: telephone::SECS, draw: telephone::draw },
+    Film { version: "2.7.0", title: "Notifications du téléphone", secs: notifications::SECS, draw: notifications::draw },
 ];
 
 /// Ce qu'un film emprunte à l'utilisateur : ses couleurs.
@@ -197,19 +197,26 @@ struct Pill<'a> {
     detail: &'a str,
     /// de droite à gauche
     buttons: &'a [&'static str],
+    /// code à copier : `title` en grand, sous `detail`
+    big: bool,
+    /// notification du téléphone : initiale et couleur de l'appli, à la place de l'icône
+    app: Option<(&'a str, Color)>,
+    /// part du temps restant
+    left: Option<f32>,
 }
 
 /// La pastille est grossie : la scène, elle, est réduite dans la carte.
 const PILL: f32 = 1.5;
 const PILL_H: f32 = 56.0;
 const PILL_TITLE: Style = display(13.5, 650, 17.0).spaced(-0.1);
+const PILL_CODE: Style = display(21.0, 700, 25.0).spaced(0.4);
 const PILL_TEXT: Style = text(12.5, 500).line(16.0);
 const PILL_BTN: Style = text(12.0, 600);
 
 impl Pill<'_> {
     fn width(&self, cv: &mut Canvas) -> f32 {
         let buttons: f32 = self.buttons.iter().map(|t| cv.width(t, &PILL_BTN) + 30.0).sum();
-        let text = cv.width(self.title, &PILL_TITLE).max(cv.width(self.detail, &PILL_TEXT));
+        let text = cv.width(self.title, if self.big { &PILL_CODE } else { &PILL_TITLE }).max(cv.width(self.detail, &PILL_TEXT));
         (84.0 + text + buttons).clamp(200.0, 520.0)
     }
 
@@ -243,9 +250,21 @@ impl Pill<'_> {
             cv.group(&all, fresh);
         }
         let c = Rect::new(a + 12.0, PILL_H / 2.0 - 17.0, 34.0, 34.0);
-        cv.shadow(&c, 17.0, &[shadow(0.0, 12.0, -2.0, s.accent)]);
-        cv.fill(&c, 17.0, linear(c, 135.0, s.accent, s.accent2));
-        cv.icon(self.icon, &Rect::centered(c.cx(), c.cy(), 18.0, 18.0), Color::WHITE, 2.0, false);
+        if let Some((letter, color)) = self.app {
+            cv.fill(&c, 9.5, color);
+            cv.text_in(letter, &display(18.0, 700, 24.0), &c, Color::WHITE);
+            let b = Rect::centered(c.right() - 1.0, c.bottom() - 1.0, 16.0, 16.0);
+            cv.fill(&b, 8.0, s.glass);
+            cv.icon("phone", &Rect::centered(b.cx(), b.cy(), 11.0, 11.0), s.fg, 2.4, false);
+        } else {
+            cv.shadow(&c, 17.0, &[shadow(0.0, 12.0, -2.0, s.accent)]);
+            cv.fill(&c, 17.0, linear(c, 135.0, s.accent, s.accent2));
+            cv.icon(self.icon, &Rect::centered(c.cx(), c.cy(), 18.0, 18.0), Color::WHITE, 2.0, false);
+        }
+        if let Some(left) = self.left {
+            let l = Rect::new(a + r, PILL_H - 2.5, (w - 2.0 * r) * left, 2.5);
+            cv.fill(&l, 1.25, linear(l, 90.0, s.accent, s.accent2));
+        }
         let mut x = b - 12.0;
         for (i, label) in self.buttons.iter().enumerate() {
             let bw = cv.width(label, &PILL_BTN) + 24.0;
@@ -262,8 +281,13 @@ impl Pill<'_> {
         }
         let left = a + 58.0;
         let room = (x - 8.0 - left).max(1.0);
-        cv.text(self.title, &PILL_TITLE, left, PILL_H / 2.0 - 17.5, room, s.fg);
-        cv.text(self.detail, &PILL_TEXT, left, PILL_H / 2.0 + 1.5, room, s.fg2);
+        if self.big {
+            cv.text(self.detail, &PILL_TEXT, left, PILL_H / 2.0 - 20.0, room, s.fg2);
+            cv.text(self.title, &PILL_CODE, left, PILL_H / 2.0 - 4.5, room, s.fg);
+        } else {
+            cv.text(self.title, &PILL_TITLE, left, PILL_H / 2.0 - 17.5, room, s.fg);
+            cv.text(self.detail, &PILL_TEXT, left, PILL_H / 2.0 + 1.5, room, s.fg2);
+        }
         if group {
             cv.pop();
         }
